@@ -159,13 +159,18 @@ const verdictOf = (meaning: Meaning): Verdict => {
 const tokens = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 const nameOf = (option: Option) => tokens(option.say.endsWith(LIST) ? option.say.slice(0, -LIST.length) : option.say)
 
-function saidByName({ words, options }: Question, actions: readonly Action[]): { id: string; by: string[] } | undefined {
+function saidByName(
+  { words, options }: Question,
+  actions: readonly Action[],
+  stood: ReadonlyMap<string, Meant>,
+): { id: string; by: string[] } | undefined {
   const said = tokens(words).join(' ')
   if (!said) return undefined
   const alone = (option: Option) => (option.target === undefined ? actions.find(action => action.id === option.action)?.say : undefined)
   const fits = (text: string | undefined) => text !== undefined && tokens(text).join(' ') === said
   const named = options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
-  const meant = new Set(named.map(option => option.same ?? option.id))
+  const outright = named.filter(option => !stood.has(option.id))
+  const meant = new Set((outright.length ? outright : named).map(option => option.same ?? option.id))
   return meant.size === 1 ? { id: [...meant][0], by: named.map(option => option.id) } : undefined
 }
 
@@ -180,7 +185,7 @@ export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as:
       const chosen = stood.get(from)
       if (chosen) meant(chosen, as)
     }
-    const said = saidByName(question, heard.actions)
+    const said = saidByName(question, heard.actions, stood)
     const named = said && meanings.get(said.id)
     if (said && named !== undefined) {
       if (named !== PASS && named !== NONE && said.by.every(by => stood.has(by))) for (const by of said.by) tell(by, named)

@@ -8183,6 +8183,99 @@ describe('a hold', () => {
     expect([asked, did]).toEqual([0, ['reached soup']])
   })
 
+  it('runs what can be reached by name when the words said are the very name of the row, the app has given "choose this one" those same words, and the two are not one choice since their actions hint at different things: a name said outright comes first all the same, and no model is asked', async () => {
+    const did: string[] = []
+    let asked = 0
+    const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
+    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({
+      id: 'open',
+      say: 'Open',
+      hint: 'Open the full recipe',
+      targets: rows,
+      run: to => void did.push(`reached ${to}`),
+    })
+    const voice: VoiceOptions = { transcribe: async () => 'Open Soup.', model: { choose: async () => (asked++, {}) } }
+    const { fake } = world({
+      voice,
+      words: { choose: 'Open Soup' },
+      home: () => ({ id: 'recipes', actions: () => [reached], view: () => list({ title: 'Recipes', action: shown }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, did]).toEqual([0, ['reached soup']])
+  })
+
+  it('asks first when "choose this one" is said and the app, asked whether the action is blocked, drew the list again with another row under the cursor: the row the model was told of is no longer the one on show, though nothing of it has changed', async () => {
+    const did: string[] = []
+    const mine: { shell?: Shell } = {}
+    let armed = false
+    const soup = { id: 'soup', say: 'Soup', value: 'soup' }
+    const salad = { id: 'salad', say: 'Salad', value: 'salad' }
+    let rows = [soup, salad]
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      targets: () => rows,
+      blocked: () => {
+        if (armed) {
+          armed = false
+          rows = [salad, soup]
+          mine.shell?.redraw()
+        }
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front, shell } = world({ voice, home: () => ({ id: 'recipes', view: () => list({ title: 'Recipes', action: open }) }) })
+    mine.shell = shell
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([armed, did, front()]).toEqual([false, [], 'Open: Soup?\nTap to confirm'])
+  })
+
+  it.each([
+    ['the row says something else', 'Select: Archive draft?\nTap to confirm', ['archive']],
+    ['its action says something else', 'Shred: Publish draft?\nTap to confirm', ['publish']],
+  ] as const)(
+    'asks again when a row is asked about, and by the tap %s than the glasses asked: what is confirmed is what was on show, so the tap runs nothing and the new question is put',
+    async (what, again, then) => {
+      const did: string[] = []
+      let label = 'Select'
+      let row = { id: 'draft', say: 'Publish draft', value: 'publish' }
+      const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+      Object.defineProperty(act, 'say', { get: () => label })
+      const voice: VoiceOptions = {
+        transcribe: async () => 'the draft please',
+        model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Publish draft')!.id]: 1 }) },
+      }
+      const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }) })
+      await settle()
+      await say(fake)
+      await settle(100)
+      expect(front()).toBe('Select: Publish draft?\nTap to confirm')
+      if (what === 'the row says something else') row = { id: 'draft', say: 'Archive draft', value: 'archive' }
+      else label = 'Shred'
+      fake.tap()
+      await settle()
+      expect([did, front()]).toEqual([[], again])
+      fake.tap()
+      await settle()
+      expect(did).toEqual(then)
+    },
+  )
+
   it('runs the row at a tap without reading what the row says: an app whose row opens a screen when it is asked for its label loses no tap to that', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
@@ -10364,6 +10457,49 @@ describe('a hold', () => {
       made.router.replace({ id: 'next', view: () => text({ body: 'Next' }) })
       await settle(0)
       expect(made.front()).toBe('')
+    })
+
+    it('does not carry the notice over a newer one that was given while the microphone closed as the screen changed: the newer one stays', async () => {
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.shell.notice('Checking departures')
+      await settle()
+      const answer = made.fake.bridge.audioControl.bind(made.fake.bridge)
+      made.fake.bridge.audioControl = async (on, source) => {
+        if (!on) made.shell.notice('Service suspended')
+        return answer(on, source)
+      }
+      made.router.replace({ id: 'stopped', view: () => text({ body: 'Stopped' }) })
+      await settle()
+      expect(made.front()).toBe('Service suspended')
+    })
+
+    it('leaves "Listening" on show when a new hold began on the screen to come as the microphone closed for the hold before: its notice is not carried over the new hold, and its card is not taken from it', async () => {
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      made.router.open({ id: 'card', view: () => text({ body: 'Card' }) })
+      await settle()
+      made.fake.hold('right')
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.shell.notice('Timer changed')
+      await settle()
+      const answer = made.fake.bridge.audioControl.bind(made.fake.bridge)
+      let once = true
+      made.fake.bridge.audioControl = async (on, source) => {
+        if (!on && once) {
+          once = false
+          made.fake.hold('left')
+        }
+        return answer(on, source)
+      }
+      made.router.back()
+      await settle()
+      expect([made.front().split(' ')[0], made.fake.mic]).toEqual(['Listening', 'glasses'])
     })
 
     it('does not carry the notice over when the router is closed: a card the app showed as its screen ended stays', async () => {

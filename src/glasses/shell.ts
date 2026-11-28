@@ -231,6 +231,7 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
+  #shows = 0
   #asks = 0
   #handed = false
   readonly #frames: Frames
@@ -501,7 +502,8 @@ export class Shell {
   #choose(drawn: Drawn, row: { action: Action; target: string } | undefined, said = false, pass?: () => void, asTold?: Told): void {
     if (!row) return
     if (this.#own.has(drawn.screen) && !this.#shut()) return
-    void this.#start(row.action, row.target, said, pass, asTold)
+    const on = this.#drawn
+    void this.#start(row.action, row.target, said, pass, asTold && ((risk, now) => on === this.#drawn && asTold(risk, now)))
   }
 
   notice(text: string): void {
@@ -512,6 +514,7 @@ export class Shell {
   #show(text: string, ms?: number, ofTurn = false): void {
     this.#fading?.cancel()
     this.#fading = ms === undefined ? undefined : this.#life.timeout(() => this.#clear(), ms)
+    this.#shows++
     this.#owed = undefined
     this.#asking = null
     this.#overlaid = true
@@ -643,12 +646,15 @@ export class Shell {
     this.#handed = false
     serve(() => deciding?.end(), TURN_END)
     const noted = moved ? this.#recording?.noted() : undefined
+    const shows = this.#shows
     try {
       this.#recording?.end()
     } finally {
-      if (moved ? this.#ofTurn || this.#asking : this.#overlaid) this.#clear(!moved || progressOf(this.#glasses).card() === this.#over)
-      if (carry) this.#carry(noted)
-      else this.#owed = noted
+      if (shows === this.#shows) {
+        if (moved ? this.#ofTurn || this.#asking : this.#overlaid) this.#clear(!moved || progressOf(this.#glasses).card() === this.#over)
+        if (carry) this.#carry(noted)
+        else this.#owed = noted
+      }
     }
   }
 
@@ -1030,25 +1036,38 @@ export class Shell {
     const whole = asTold && target ? asTold(risk, target) : true
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
-    const ask = (row: string | undefined) => {
-      const still = () => showings.current === showing && showings.onPath(showing)
-      const instead = pass && this.#voice?.instead
-      const asked = [
-        `${chosen.say}${row === undefined ? '' : `: ${row}`}?`,
-        this.#words.confirm,
-        ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
-      ]
-      if (moves !== this.#moves || !still() || turn !== this.#turn) return
-      this.#show(asked.join('\n'))
-      this.#asking = {
-        yes: () => void (still() && this.#run(chosen, targetId)),
-        ...(instead ? { no: () => void (still() && pass()) } : {}),
-      }
-    }
+    const still = () => showings.current === showing && showings.onPath(showing)
+    const ask = (row: string | undefined) => this.#confirm(chosen, targetId, row, pass, still, moves, turn)
     if (whole && (risk === 'safe' || (risk === 'voice' && !said))) {
       return this.#run(chosen, targetId, said, asTold && { as: asTold, ask })
     }
     ask(target?.say)
+  }
+
+  #confirm(
+    chosen: Action,
+    targetId: string | undefined,
+    row: string | undefined,
+    pass: (() => void) | undefined,
+    still: () => boolean,
+    moves: number,
+    turn: number,
+  ): void {
+    const instead = pass && this.#voice?.instead
+    const label = chosen.say
+    const asked = [
+      `${label}${row === undefined ? '' : `: ${row}`}?`,
+      this.#words.confirm,
+      ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
+    ]
+    if (moves !== this.#moves || !still() || turn !== this.#turn) return
+    this.#show(asked.join('\n'))
+    const shown: Told = (_, now) => now.say === row && chosen.say === label
+    const again = (now: string) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
+    this.#asking = {
+      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again })),
+      ...(instead ? { no: () => void (still() && pass()) } : {}),
+    }
   }
 
   // An action the shell made (choose, More, which one) starts another: it has to know the words chose it.
