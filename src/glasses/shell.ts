@@ -479,7 +479,8 @@ export class Shell {
                         hint: reading(() => listed.hint),
                         risk: reading(() => under.risk ?? listed.risk),
                       }
-                      return { listed, action: name, target: under.id, say: under.say, private: under.private, told }
+                      const say = reading(() => under.say)
+                      return { listed, action: name, target: under.id, say, private: under.private, told }
                     },
                   },
                 ),
@@ -953,7 +954,7 @@ export class Shell {
       if (!still()) return
       const name = row?.action.id
       if (!still()) return
-      const says = row && place ? drawn?.targets[place.cursor]?.say : undefined
+      const says = reading(() => (row && place ? drawn?.targets[place.cursor]?.say : undefined))
       if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.say) {
         const { told } = meant
         const named = () => reading(() => row.action.say) === told.label && reading(() => row.action.hint) === told.hint
@@ -1038,17 +1039,17 @@ export class Shell {
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
     const still = () => showings.current === showing && showings.onPath(showing)
-    const ask = (row: string | undefined) => this.#confirm(chosen, targetId, row, pass, still, moves, turn)
+    const ask = (row: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, row, pass, still, moves, turn)
     if (whole && (!asTold || through) && (risk === 'safe' || (risk === 'voice' && !said))) {
       return this.#run(chosen, targetId, said, asTold && through ? { as: asTold, ask, through } : undefined)
     }
-    ask(target?.say)
+    ask(reading(() => target?.say))
   }
 
   #confirm(
     chosen: Action,
     targetId: string | undefined,
-    row: string | undefined,
+    row: string | undefined | typeof UNREAD,
     pass: (() => void) | undefined,
     still: () => boolean,
     moves: number,
@@ -1058,7 +1059,7 @@ export class Shell {
     const label = reading(() => chosen.say)
     const run = madeHere(chosen) ? reading(() => chosen.run) : undefined
     if (moves !== this.#moves || !still() || turn !== this.#turn) return
-    if (label === UNREAD || run === UNREAD) return this.notice(this.#words.unavailable)
+    if (label === UNREAD || run === UNREAD || row === UNREAD) return this.notice(this.#words.unavailable)
     const through = run && unless(chosen, run)
     const asked = [
       `${label}${row === undefined ? '' : `: ${row}`}?`,
@@ -1067,7 +1068,7 @@ export class Shell {
     ]
     this.#show(asked.join('\n'))
     const shown: Told = (_, now) => reading(() => now.say === row && chosen.say === label) === true
-    const again = (now: string) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
+    const again = (now: string | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
     this.#asking = {
       yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
@@ -1079,7 +1080,7 @@ export class Shell {
     chosen: Action,
     targetId?: string,
     said = false,
-    told?: { as: Told; ask: (row: string) => void; through?: Unless; run?: Action['run'] },
+    told?: { as: Told; ask: (row: string | typeof UNREAD) => void; through?: Unless; run?: Action['run'] },
   ): Promise<void> {
     try {
       const moves = this.#moves

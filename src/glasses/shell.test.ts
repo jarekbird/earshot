@@ -9627,33 +9627,107 @@ describe('a hold', () => {
     expect(router.current.id).toBe('people')
   })
 
-  it('runs the row at the tap on a question though the row cannot say what it asks by then: the tap is held to what the question said, and that is all that is read for it', async () => {
+  it.each([
+    ['what it asks', 'risk'],
+    ['whether the app keeps it to itself', 'private'],
+  ] as const)(
+    'runs the row at the tap on a question though the row cannot say %s by then: the tap is held to what the question said, and that is all that is read for it',
+    async (_what, key) => {
+      const did: string[] = []
+      let armed = false
+      const row = { id: 'draft', say: 'Draft', value: 'draft' }
+      Object.defineProperty(row, key, {
+        enumerable: true,
+        get: () => {
+          if (armed) throw new Error('not just now')
+          return undefined
+        },
+      })
+      const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+      const voice: VoiceOptions = {
+        transcribe: async () => 'the draft please',
+        model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Draft')!.id]: 1 }) },
+      }
+      const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }) })
+      await settle()
+      await say(fake)
+      await settle(100)
+      expect(front()).toBe('Select: Draft?\nTap to confirm')
+      armed = true
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+      fake.tap()
+      await settle()
+      expect([did, errors.mock.calls]).toEqual([['draft'], []])
+    },
+  )
+
+  it('runs nothing, and says only that it is not available, when "choose this one" is said and the row the action has by then cannot say what it is called: it is not the row the model was told of, and the question about it cannot be written', async () => {
     const did: string[] = []
     let armed = false
-    const row = {
-      id: 'draft',
-      say: 'Draft',
-      value: 'draft',
-      get risk(): undefined {
-        if (armed) throw new Error('not just now')
-        return undefined
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    const listed = act.targets
+    Object.assign(act, {
+      targets: () =>
+        armed
+          ? [
+              {
+                id: 'draft',
+                private: false,
+                get say(): string {
+                  throw new Error('marker of something private')
+                },
+              },
+            ]
+          : listed(),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
       },
     }
-    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
-    const voice: VoiceOptions = {
-      transcribe: async () => 'the draft please',
-      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Draft')!.id]: 1 }) },
-    }
-    const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }) })
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
     await settle()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     await say(fake)
     await settle(100)
-    expect(front()).toBe('Select: Draft?\nTap to confirm')
-    armed = true
-    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    fake.tap()
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Not available here'])
+  })
+
+  it('goes back at "Go back." on a list whose row under the cursor, one the app keeps to itself, cannot say what it is called any more: what cannot be read of the row is kept as not given', async () => {
+    let armed = false
+    const row = {
+      id: 'secret',
+      private: true,
+      get say(): string {
+        if (armed) throw new Error('not just now')
+        return 'Secret'
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = { transcribe: async () => 'Go back.' }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'notes', view: () => list({ title: 'Notes', action: own }) })
     await settle()
-    expect([did, errors.mock.calls]).toEqual([['draft'], []])
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect(router.current.id).toBe('people')
   })
 
   it('runs nothing at the tap on a question, and says only that it is not available, when the row cannot say by then what it is called: what the app threw is written nowhere', async () => {
@@ -9823,6 +9897,39 @@ describe('a hold', () => {
     }
     const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
     await settle()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await say(fake)
+    await settle(100)
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Not available here'])
+  })
+
+  it('says only that it is not available when "choose this one" is said of a row the app keeps to itself that cannot say what it is called, when the model is asked or when it answers: nothing fails on reading it, and the question about it cannot be written', async () => {
+    const did: string[] = []
+    let armed = false
+    const row = {
+      id: 'secret',
+      private: true,
+      get say(): string {
+        if (armed) throw new Error('marker of something private')
+        return 'Secret'
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => [row],
+      run: async to => (did.push(to ?? ''), { done: true }),
+    }
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, front, router } = world({ voice })
+    router.open({ id: 'notes', view: () => list({ title: 'Notes', action: own }) })
+    await settle()
+    armed = true
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     await say(fake)
     await settle(100)

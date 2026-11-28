@@ -36,7 +36,7 @@ export function reading<T>(read: () => T): T | typeof UNREAD {
 interface Changed {
   done: false
   why: 'changed'
-  say: string
+  say: string | typeof UNREAD
 }
 
 export type Unless = (targetId: string | undefined, still: () => boolean, told: Told | undefined) => Promise<Outcome | Changed>
@@ -116,11 +116,17 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
     if (!target) return { done: false, why: 'gone' }
     const work = spec.run
     const { value } = target
-    const now = told && reading(() => ({ say: target.say, private: target.private ?? false }))
-    const changed = told && now && now !== UNREAD && !told(() => target.risk ?? made.risk, now)
+    const now = {
+      get say() {
+        return target.say
+      },
+      get private() {
+        return target.private ?? false
+      },
+    }
+    const changed = told && !told(() => target.risk ?? made.risk, now)
     if (!still()) return { done: false, why: 'gone' }
-    if (now === UNREAD) return { done: false, why: 'unknown' }
-    if (now && changed) return { done: false, why: 'changed', say: now.say }
+    if (changed) return { done: false, why: 'changed', say: reading(() => target.say) }
     await Reflect.apply(work, spec, [value])
     return { done: true }
   }

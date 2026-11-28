@@ -378,6 +378,24 @@ describe('the navigator', () => {
       ])
     })
 
+    it('do not count as one when the row under the cursor could not say what it is called: the question is built all the same', () => {
+      const standing = Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'welcome',
+          say: UNREAD,
+          private: false,
+          told: { label: open.say, hint: open.hint, risk: open.risk },
+        }),
+      })
+      const { question } = questionFor(heard('x', { actions: [open, standing, back, home], rolling: [] }))
+      expect([
+        says(question).includes('Open note: Welcome'),
+        question.options.find(option => option.say === 'Choose this one')?.same,
+      ]).toEqual([true, undefined])
+    })
+
     it('count as one: a vote the model split between them is one vote, and what runs is the option that names it', async () => {
       const split = answering(q => ({
         [idOf(q, 'Choose this one')]: 0.45,

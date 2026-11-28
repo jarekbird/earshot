@@ -61,7 +61,7 @@ interface Under {
   listed: Action
   action: string
   target: string
-  say: string
+  say: string | typeof UNREAD
   private: boolean
 }
 interface ToldOf {
@@ -151,7 +151,7 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
 }
 
 function oneChoice(to: Option, named: Source, { listed, say, told: { label, hint, risk } }: Meant): boolean {
-  if (label === UNREAD || to.say !== rowSay(label, say)) return false
+  if (label === UNREAD || say === UNREAD || to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
   const { action, row } = named
   return row !== undefined && to.context === hint && risk !== UNREAD && reading(() => row.risk ?? action.risk) === risk
