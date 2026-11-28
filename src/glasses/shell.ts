@@ -475,12 +475,12 @@ export class Shell {
                       const listed = view.action
                       const name = listed.id
                       const told = () => ({
+                        say: reading(() => under.say),
                         label: reading(() => listed.say),
                         hint: reading(() => listed.hint),
                         risk: reading(() => under.risk ?? listed.risk),
                       })
-                      const say = reading(() => under.say)
-                      return { listed, action: name, target: under.id, say, private: under.private, told }
+                      return { listed, action: name, target: under.id, private: under.private, told }
                     },
                   },
                 ),
@@ -950,19 +950,22 @@ export class Shell {
       const drawn = this.#drawn
       const showing = showingsOf(this.#router).current
       const place = showing && this.#places.get(showing)
-      const row = drawn && drawn.showing === showing && place ? this.#row(drawn, place, still) : undefined
+      const found = reading(() => (drawn && drawn.showing === showing && place ? this.#row(drawn, place, still) : undefined))
+      const row = found === UNREAD ? undefined : found
       if (!still()) return
       const name = reading(() => row?.action.id)
       if (!still()) return
       const says = reading(() => (row && place ? drawn?.targets[place.cursor]?.say : undefined))
-      if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.say) {
+      if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.told.say) {
         const { told } = meant
         const named = () => reading(() => row.action.say) === told.label && reading(() => row.action.hint) === told.hint
         const same = named()
         if (!still()) return
         if (same && drawn === this.#drawn) {
           const asTold: Told = (risk, now) =>
-            reading(() => now?.private === meant.private && now?.say === meant.say && named() && risk() === told.risk) === true
+            reading(
+              () => risk() === told.risk && now?.private === meant.private && now?.say === told.say && named() && risk() === told.risk,
+            ) === true
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }

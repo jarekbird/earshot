@@ -61,10 +61,10 @@ interface Under {
   listed: Action
   action: string
   target: string
-  say: string | typeof UNREAD
   private: boolean
 }
 interface ToldOf {
+  say: string | typeof UNREAD
   label: string | typeof UNREAD
   hint: string | undefined | typeof UNREAD
   risk: Risk | typeof UNREAD
@@ -172,7 +172,7 @@ function asking(heard: Heard): Asked {
   return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join }
 }
 
-function oneChoice(to: Option, named: Source, { listed, say, told: { label, hint, risk } }: Meant): boolean {
+function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint, risk } }: Meant): boolean {
   if (label === UNREAD || say === UNREAD || to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
   const { action, row } = named
@@ -214,6 +214,7 @@ export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as:
     const { question, meanings, standing, join } = asking(heard)
     const fitting = saidOutright(question, heard.actions)
     const apart = !fitting.some(option => standing.has(option.id))
+    if (heard.life?.ended) return { kind: 'none' }
     let stood = apart ? undefined : join()
     const tell = (from: string, as: Pick) => {
       const chosen = stood?.get(from)

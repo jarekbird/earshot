@@ -10058,6 +10058,161 @@ describe('a hold', () => {
     expect(did).toEqual(['Archive'])
   })
 
+  it('goes back at "Go back." without reading what the row under the cursor is called, a row the app keeps to itself: a name that does something in the app when it is read does it for no other command', async () => {
+    const mine: { router?: Router } = {}
+    let armed = false
+    let reads = 0
+    const row = {
+      id: 'secret',
+      private: true,
+      get say(): string {
+        if (armed) {
+          reads++
+          mine.router?.open({ id: 'elsewhere', view: () => text({ body: 'Elsewhere' }) })
+        }
+        return 'Secret'
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = { transcribe: async () => 'Go back.' }
+    const { fake, router } = world({ voice })
+    mine.router = router
+    router.open({ id: 'notes', view: () => list({ title: 'Notes', action: own }) })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect([reads, router.current.id]).toEqual([0, 'people'])
+  })
+
+  it('asks first when "choose this one" is said and reading what the row asks, as the action that runs it looks, made the row say something else: what the row asks is read before and after what it says, and must be the same', async () => {
+    const did: string[] = []
+    let asked = 0
+    let armed = false
+    let late = false
+    let label = 'Preview draft'
+    const row = {
+      id: 'draft',
+      value: 'draft',
+      get say(): string {
+        return label
+      },
+      get risk(): undefined {
+        if (late) label = 'Publish draft'
+        return undefined
+      },
+    }
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => (late ? [row] : [{ id: 'draft', say: 'Preview draft', value: 'draft' }]),
+      blocked: () => {
+        if (armed && ++asked === 2) late = true
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, did, front()]).toEqual([2, [], 'Select: Publish draft?\nTap to confirm'])
+  })
+
+  it('asks first before the row the model was asked about, and writes nothing of what the app threw, when "choose this one" is said and the list on show cannot give its action by the time the answer comes', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let choose = ''
+    let armed = false
+    const preview = action({
+      id: 'select',
+      say: 'Preview',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    const view = list({ title: 'Reports', action: preview })
+    Object.defineProperty(view, 'action', {
+      get: () => {
+        if (armed) throw new Error('marker of something private')
+        return preview
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: question =>
+          new Promise(done => {
+            choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+            answer = done
+          }),
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => view }) })
+    await settle()
+    await say(fake)
+    await settle()
+    armed = true
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Preview: Draft?\nTap to confirm'])
+  })
+
+  it('reads nothing more of the screen that was left when the app went back as the row under the cursor was asked which it is: the command is over, and the model is not asked', async () => {
+    const mine: { router?: Router } = {}
+    let armed = false
+    let after = 0
+    let asked = 0
+    const row = {
+      say: 'Soup',
+      private: false,
+      get id(): string {
+        if (armed) {
+          armed = false
+          mine.router?.back()
+        }
+        return 'soup'
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      get hint(): string {
+        if (mine.router?.current.id === 'people') after++
+        return 'Opens it'
+      },
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = { transcribe: async () => 'pick the highlighted entry', model: { choose: async () => (asked++, {}) } }
+    const { fake, router } = world({ voice })
+    mine.router = router
+    router.open({ id: 'recipes', view: () => list({ title: 'Recipes', action: own }) })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect([router.current.id, asked, after]).toEqual(['people', 0, 0])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
