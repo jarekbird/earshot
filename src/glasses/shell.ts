@@ -503,7 +503,7 @@ export class Shell {
     if (!row) return
     if (this.#own.has(drawn.screen) && !this.#shut()) return
     const on = this.#drawn
-    void this.#start(row.action, row.target, said, pass, asTold && ((risk, now) => on === this.#drawn && asTold(risk, now)))
+    void this.#start(row.action, row.target, said, pass, asTold && ((risk, now) => asTold(risk, now) && on === this.#drawn))
   }
 
   notice(text: string): void {
@@ -660,7 +660,7 @@ export class Shell {
 
   #carry(noted: Noted | undefined): void {
     const ms = noted ? noted.gone - Date.now() : 0
-    if (noted && ms > 0) this.#show(noted.text, ms)
+    if (noted && ms > 0 && progressOf(this.#glasses).card() === this.#over) this.#show(noted.text, ms)
   }
 
   #letGo(): void {

@@ -168,10 +168,13 @@ function saidByName(
   if (!said) return undefined
   const alone = (option: Option) => (option.target === undefined ? actions.find(action => action.id === option.action)?.say : undefined)
   const fits = (text: string | undefined) => text !== undefined && tokens(text).join(' ') === said
-  const named = options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
-  const outright = named.filter(option => !stood.has(option.id))
-  const meant = new Set((outright.length ? outright : named).map(option => option.same ?? option.id))
-  return meant.size === 1 ? { id: [...meant][0], by: named.map(option => option.id) } : undefined
+  const fitting = options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
+  const named = (option: Option) => {
+    const stands = stood.get(option.id)
+    return stands !== undefined && fitting.some(by => by.action === stands.action && by.target === stands.target)
+  }
+  const meant = new Set(fitting.filter(option => !named(option)).map(option => option.same ?? option.id))
+  return meant.size === 1 ? { id: [...meant][0], by: fitting.map(option => option.id) } : undefined
 }
 
 export function navigator(model: NavigatorModel): Agent {

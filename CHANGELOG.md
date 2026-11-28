@@ -30,7 +30,7 @@ each version's commits say: they name what a version added, and may miss a chang
 - Changed: "choose this one" asks first on a list whose action `action()` did not make (a copy of one, or an object built from the `Action` type). Such an action looks its own row up as it runs, so Earshot cannot hold that row to what the model was told. It ran at once. An app that makes its actions with `action()` sees no change.
 - "Tap to confirm" is not asked over "Listening": when a new hold began while the shell read what to ask, it asks nothing.
 - A tap on "Tap to confirm" runs only what the question named: when the row or its action says something else by the tap, the shell asks again. It ran whatever the row had become.
-- A notice shown during a hold is carried over when the next screen is on show, not as the old one is left: so not when the router is closed, or when the screen that was to take its place cannot be entered, and not over a notice the next screen gave as it was entered. It is shown for the time it has left then, and not over anything shown while the hold was being ended.
+- A notice shown during a hold is carried over when the next screen is on show, not as the old one is left: so not when the router is closed, or when the screen that was to take its place cannot be entered, and not over a notice the next screen gave as it was entered. It is shown for the time it has left then, and not over anything shown while the hold was being ended, or a card the next screen put on the glasses itself.
 
 ## 0.0.63 (2026-11-26)
 

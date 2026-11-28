@@ -8988,6 +8988,117 @@ describe('a hold', () => {
     expect([armed, did, fake.lines()[0]]).toEqual([false, [], 'Elsewhere'])
   })
 
+  it('asks first when "choose this one" is said and the last thing read of the action that runs the row, what it says, drew the list again with another row under the cursor: the draw is looked at after everything of the app was read', async () => {
+    const did: string[] = []
+    const mine: { shell?: Shell } = {}
+    let asked = 0
+    let armed = false
+    let again = false
+    const soup = { id: 'soup', say: 'Soup', value: 'soup' }
+    const salad = { id: 'salad', say: 'Salad', value: 'salad' }
+    let rows = [soup, salad]
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      targets: () => rows,
+      blocked: () => {
+        if (armed && ++asked === 2) again = true
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    Object.defineProperty(open, 'say', {
+      get: () => {
+        if (again) {
+          again = false
+          rows = [salad, soup]
+          mine.shell?.redraw()
+        }
+        return 'Open'
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front, shell } = world({ voice, home: () => ({ id: 'recipes', view: () => list({ title: 'Recipes', action: open }) }) })
+    mine.shell = shell
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, again, did, front()]).toEqual([2, false, [], 'Open: Soup?\nTap to confirm'])
+  })
+
+  it('asks the model when the words said are both what the app has "choose this one" say and the very name of another action: a name said outright comes before "choose this one" only where the two are the same row', async () => {
+    const did: string[] = []
+    let asked = 0
+    const tune = action({
+      id: 'tune',
+      say: 'Tune',
+      targets: () => [{ id: 'folk', say: 'Folk', value: 'folk' }],
+      run: to => void did.push(`tune ${to}`),
+    })
+    const play = action({ id: 'play', say: 'Play', run: () => void did.push('play') })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'Play.',
+      model: {
+        choose: async question => {
+          asked++
+          return { [question.options.find(option => option.action === 'earshot.choose')?.id ?? '']: 1 }
+        },
+      },
+    }
+    const { fake } = world({
+      voice,
+      words: { choose: 'Play' },
+      home: () => ({ id: 'stations', actions: () => [tune, play], view: () => list({ title: 'Stations', action: tune }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, did]).toEqual([1, ['tune folk']])
+  })
+
+  it.each([
+    ['the name of that row under another action', 'Save Folk', 'Save Folk.'],
+    ['the name of the action of the list by itself', 'Tune', 'Tune.'],
+  ] as const)(
+    'asks the model when the words said are both what the app has "choose this one" say and %s: only the row it stands for, by its name, comes before it',
+    async (_what, choose, words) => {
+      const did: string[] = []
+      let asked = 0
+      const rows = () => [
+        { id: 'folk', say: 'Folk', value: 'folk' },
+        { id: 'jazz', say: 'Jazz', value: 'jazz' },
+      ]
+      const tune = action({ id: 'tune', say: 'Tune', targets: rows, run: to => void did.push(`tune ${to}`) })
+      const save = action({ id: 'save', say: 'Save', targets: rows, run: to => void did.push(`save ${to}`) })
+      const voice: VoiceOptions = {
+        transcribe: async () => words,
+        model: {
+          choose: async question => {
+            asked++
+            return { [question.options.find(option => option.action === 'earshot.choose')?.id ?? '']: 1 }
+          },
+        },
+      }
+      const { fake } = world({
+        voice,
+        words: { choose },
+        home: () => ({ id: 'stations', actions: () => [tune, save], view: () => list({ title: 'Stations', action: tune }) }),
+      })
+      await settle()
+      await say(fake)
+      await settle(100)
+      expect([asked, did]).toEqual([1, ['tune folk']])
+    },
+  )
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
@@ -10586,6 +10697,26 @@ describe('a hold', () => {
       made.router.back()
       await settle()
       expect([made.front().split(' ')[0], made.fake.mic]).toEqual(['Listening', 'glasses'])
+    })
+
+    it("does not carry the notice over a card the next screen put on the glasses itself as it was entered: a card that is not the shell's is left alone", async () => {
+      const mine: { glasses?: Glasses } = {}
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      mine.glasses = made.glasses
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.shell.notice('Checking departures')
+      await settle()
+      made.router.open({
+        id: 'stopped',
+        enter: () => void mine.glasses?.overlay('Service suspended'),
+        view: () => text({ body: 'Stopped' }),
+      })
+      await settle()
+      expect(made.front()).toBe('Service suspended')
     })
 
     it('does not carry the notice over when the router is closed: a card the app showed as its screen ended stays', async () => {
