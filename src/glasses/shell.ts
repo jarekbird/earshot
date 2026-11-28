@@ -2,7 +2,17 @@ import { action, madeHere, unless, type Action, type TargetInfo, type Told, type
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
-import { matchWords, navigatorNoting, SAME, type Agent, type Meant, type NavigatorModel, type Pick, type Verdict } from '../navigator.js'
+import {
+  matchWords,
+  navigatorNoting,
+  reading,
+  SAME,
+  type Agent,
+  type Meant,
+  type NavigatorModel,
+  type Pick,
+  type Verdict,
+} from '../navigator.js'
 import type { Rolling } from '../rolling.js'
 import { showingsOf, type Router, type Screen } from '../router.js'
 import { SayError } from '../say.js'
@@ -474,7 +484,11 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      const told = () => ({ label: listed.say, hint: listed.hint, risk: under.risk ?? listed.risk })
+                      const told = {
+                        label: reading(() => listed.say),
+                        hint: reading(() => listed.hint),
+                        risk: reading(() => under.risk ?? listed.risk),
+                      }
                       return { listed, action: name, target: under.id, say: under.say, private: under.private, told }
                     },
                   },
@@ -951,8 +965,8 @@ export class Shell {
       if (!still()) return
       const says = row && place ? drawn?.targets[place.cursor]?.say : undefined
       if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.say) {
-        const told = typeof meant.told === 'function' ? meant.told() : meant.told
-        const named = () => row.action.say === told.label && row.action.hint === told.hint
+        const { told } = meant
+        const named = () => reading(() => row.action.say) === told.label && reading(() => row.action.hint) === told.hint
         const same = named()
         if (!still()) return
         if (same && drawn === this.#drawn) {

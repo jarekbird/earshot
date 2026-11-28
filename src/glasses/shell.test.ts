@@ -9481,6 +9481,131 @@ describe('a hold', () => {
     expect([did, front()]).toEqual([[], 'Delete: Soup?\nTap to confirm'])
   })
 
+  it.each([
+    ['say something else', 'say', 'Archive: Draft?\nTap to confirm'],
+    ['hint at something else', 'hint', 'Preview: Draft?\nTap to confirm'],
+    ['ask less than it did', 'risk', 'Preview: Draft?\nTap to confirm'],
+  ] as const)(
+    'asks first when "choose this one" is said of a row on a list of an action no screen offers, and that action came to %s while the model was at work: what it said, hinted and asked is kept from before the model is asked, also where the model is told none of it',
+    async (_what, changed, question) => {
+      const did: string[] = []
+      let answer: (votes: Record<string, number>) => void = () => {}
+      let choose = ''
+      const now = { say: 'Preview', hint: 'Shows it', risk: changed === 'risk' ? 'voice' : 'safe' }
+      const act = action({
+        id: 'select',
+        say: 'Preview',
+        targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+        run: to => void did.push(to),
+      })
+      for (const key of ['say', 'hint', 'risk'] as const) Object.defineProperty(act, key, { get: () => now[key] })
+      const voice: VoiceOptions = {
+        transcribe: async () => 'that one',
+        model: {
+          choose: question =>
+            new Promise(done => {
+              choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+              answer = done
+            }),
+        },
+      }
+      const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+      await settle()
+      await say(fake)
+      await settle()
+      now[changed] = { say: 'Archive', hint: 'Removes it', risk: 'safe' }[changed]
+      answer({ [choose]: 1 })
+      await settle(100)
+      expect([did, front()]).toEqual([[], question])
+    },
+  )
+
+  it.each(['say', 'hint'] as const)(
+    'runs a row the app keeps to itself when "Choose this one" is said in those words and the action of the list cannot give its %s, then or now: what cannot be read is the same as it was, and nothing fails on it',
+    async what => {
+      const did: string[] = []
+      let armed = false
+      const act = action({
+        id: 'select',
+        say: 'Select',
+        targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', private: true }],
+        run: to => void did.push(to),
+      })
+      Object.defineProperty(act, what, {
+        get: () => {
+          if (armed) throw new Error('not just now')
+          return what === 'say' ? 'Select' : undefined
+        },
+      })
+      const voice: VoiceOptions = { transcribe: async () => 'Choose this one.' }
+      const { fake } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+      await settle()
+      armed = true
+      await say(fake)
+      await settle(100)
+      expect(did).toEqual(['draft'])
+    },
+  )
+
+  it('goes back at "Go back!" on a list whose action cannot say what it is called just then, though another action of its name can be reached and offers the row by its name: the two are then not one choice, and nothing fails', async () => {
+    const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
+    const shown = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
+    const reached = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
+    let armed = false
+    Object.defineProperty(shown, 'say', {
+      get: () => {
+        if (armed) throw new Error('not just now')
+        return 'Open'
+      },
+    })
+    const voice: VoiceOptions = { transcribe: async () => 'Go back!' }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'recipes', actions: () => [reached], view: () => list({ title: 'Recipes', action: shown }) })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect(router.current.id).toBe('people')
+  })
+
+  it('asks first when "choose this one" is said and the action of the list could not give its hint when the model was asked, and can by the time it answers: nothing earlier is there to hold it to', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let choose = ''
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    Object.defineProperty(act, 'hint', {
+      get: () => {
+        if (armed) throw new Error('not just now')
+        return 'Sends it to everyone'
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: question =>
+          new Promise(done => {
+            choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+            answer = done
+          }),
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle()
+    armed = false
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Select: Draft?\nTap to confirm'])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
