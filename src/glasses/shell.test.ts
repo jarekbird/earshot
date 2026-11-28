@@ -9606,6 +9606,229 @@ describe('a hold', () => {
     expect([did, front()]).toEqual([[], 'Select: Draft?\nTap to confirm'])
   })
 
+  it('goes back at "Go back!" when the action that offers the row of the list by its name cannot say what it asks just then: whether the two are one choice is then left open, and nothing fails', async () => {
+    const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
+    const shown = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
+    const reached = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
+    let armed = false
+    Object.defineProperty(reached, 'risk', {
+      get: () => {
+        if (armed) throw new Error('not just now')
+        return 'safe'
+      },
+    })
+    const voice: VoiceOptions = { transcribe: async () => 'Go back!' }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'recipes', actions: () => [reached], view: () => list({ title: 'Recipes', action: shown }) })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect(router.current.id).toBe('people')
+  })
+
+  it('runs the row at the tap on a question though the row cannot say what it asks by then: the tap is held to what the question said, and that is all that is read for it', async () => {
+    const did: string[] = []
+    let armed = false
+    const row = {
+      id: 'draft',
+      say: 'Draft',
+      value: 'draft',
+      get risk(): undefined {
+        if (armed) throw new Error('not just now')
+        return undefined
+      },
+    }
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the draft please',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Draft')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Draft?\nTap to confirm')
+    armed = true
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fake.tap()
+    await settle()
+    expect([did, errors.mock.calls]).toEqual([['draft'], []])
+  })
+
+  it('runs nothing at the tap on a question, and says only that it is not available, when the row cannot say by then what it is called: what the app threw is written nowhere', async () => {
+    const did: string[] = []
+    let armed = false
+    const row = {
+      id: 'draft',
+      value: 'draft',
+      private: true,
+      get say(): string {
+        if (armed) throw new Error('marker of something private')
+        return 'Draft'
+      },
+    }
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Draft?\nTap to confirm')
+    armed = true
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fake.tap()
+    await settle(100)
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Not available here'])
+  })
+
+  it('runs nothing, and says only that it is not available, when "choose this one" is said and the action of the list could say what it is called when the model was asked and cannot by the time it answers: the question that would be put cannot be written', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let choose = ''
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    Object.defineProperty(act, 'say', {
+      get: () => {
+        if (armed) throw new Error('marker of something private')
+        return 'Select'
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: question =>
+          new Promise(done => {
+            choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+            answer = done
+          }),
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle()
+    armed = true
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Not available here'])
+  })
+
+  it('asks first when "choose this one" is said and the row cannot say what it asks when the action that runs it looks: what cannot be read is not what the model was told, and nothing is written of what the app threw', async () => {
+    const did: string[] = []
+    let asked = 0
+    let armed = false
+    let broken = false
+    const row = {
+      id: 'draft',
+      say: 'Draft',
+      value: 'draft',
+      get risk(): undefined {
+        if (broken) throw new Error('marker of something private')
+        return undefined
+      },
+    }
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => (broken ? [row] : [{ id: 'draft', say: 'Draft', value: 'draft' }]),
+      blocked: () => {
+        if (armed && ++asked === 2) broken = true
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await say(fake)
+    await settle(100)
+    expect([asked, did, errors.mock.calls, front()]).toEqual([2, [], [], 'Select: Draft?\nTap to confirm'])
+  })
+
+  it('runs nothing at the tap on a question, and says only that it is not available, when the action cannot say by then what it is called', async () => {
+    const did: string[] = []
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      risk: 'confirm',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    Object.defineProperty(act, 'say', {
+      get: () => {
+        if (armed) throw new Error('marker of something private')
+        return 'Select'
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Draft?\nTap to confirm')
+    armed = true
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fake.tap()
+    await settle(100)
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Not available here'])
+  })
+
+  it('runs nothing, and says only that it is not available, when "choose this one" is said and the action cannot give its work when the shell looks whether `action()` made it', async () => {
+    const did: string[] = []
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    const made = act.run
+    Object.defineProperty(act, 'run', {
+      get: () => {
+        if (armed) throw new Error('marker of something private')
+        return made
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await say(fake)
+    await settle(100)
+    expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Not available here'])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []

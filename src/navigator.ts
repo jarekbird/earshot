@@ -1,4 +1,4 @@
-import type { Action, Risk, TargetInfo } from './action.js'
+import { reading, UNREAD, type Action, type Risk, type TargetInfo } from './action.js'
 import type { Audio } from './audio.js'
 import type { Lifetime } from './lifetime.js'
 import type { RollingItem } from './rolling.js'
@@ -63,14 +63,6 @@ interface Under {
   target: string
   say: string
   private: boolean
-}
-const UNREAD = Symbol('what the app could not give when it was asked')
-export function reading<T>(read: () => T): T | typeof UNREAD {
-  try {
-    return read()
-  } catch {
-    return UNREAD
-  }
 }
 interface ToldOf {
   label: string | typeof UNREAD
@@ -161,7 +153,8 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
 function oneChoice(to: Option, named: Source, { listed, say, told: { label, hint, risk } }: Meant): boolean {
   if (label === UNREAD || to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
-  return named.row !== undefined && to.context === hint && (named.row.risk ?? named.action.risk) === risk
+  const { action, row } = named
+  return row !== undefined && to.context === hint && risk !== UNREAD && reading(() => row.risk ?? action.risk) === risk
 }
 
 const verdictOf = (meaning: Meaning): Verdict => {

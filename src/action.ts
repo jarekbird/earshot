@@ -22,7 +22,16 @@ export type Outcome =
   | { done: false; why: 'gone' }
   | { done: false; why: 'unknown' }
 
-export type Told = (risk: Risk, target: { readonly say: string; readonly private: boolean }) => boolean
+export type Told = (risk: () => Risk, target: { readonly say: string; readonly private: boolean }) => boolean
+
+export const UNREAD = Symbol('what the app could not give when it was asked')
+export function reading<T>(read: () => T): T | typeof UNREAD {
+  try {
+    return read()
+  } catch {
+    return UNREAD
+  }
+}
 
 interface Changed {
   done: false
@@ -107,13 +116,11 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
     if (!target) return { done: false, why: 'gone' }
     const work = spec.run
     const { value } = target
-    let changed: string | undefined
-    if (told) {
-      const now = { say: target.say, private: target.private ?? false }
-      if (!told(target.risk ?? made.risk, now)) changed = now.say
-    }
+    const now = told && reading(() => ({ say: target.say, private: target.private ?? false }))
+    const changed = told && now && now !== UNREAD && !told(() => target.risk ?? made.risk, now)
     if (!still()) return { done: false, why: 'gone' }
-    if (changed !== undefined) return { done: false, why: 'changed', say: changed }
+    if (now === UNREAD) return { done: false, why: 'unknown' }
+    if (now && changed) return { done: false, why: 'changed', say: now.say }
     await Reflect.apply(work, spec, [value])
     return { done: true }
   }

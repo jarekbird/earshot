@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { action } from './action.js'
+import { action, UNREAD } from './action.js'
 import { Lifetime } from './lifetime.js'
 import { MAX_OPTIONS, matchWords, navigator, questionFor, QUESTION_LIMIT, SAME, SURE_AT, type Heard, type Question } from './navigator.js'
 import type { RollingItem } from './rolling.js'
@@ -349,6 +349,32 @@ describe('the navigator', () => {
         true,
         undefined,
         'voice',
+      ])
+    })
+
+    it('do not count as one when neither the action of the list nor the one that offers the row by its name could say what it asks: two things that could not be read are not thereby the same', () => {
+      const rows = () => [{ id: 'soup', say: 'Soup', value: 1 }]
+      const listed = action({ id: 'cook', say: 'Cook', targets: rows, run: () => {} })
+      const reached = action({ id: 'cook', say: 'Cook', targets: rows, run: () => {} })
+      Object.defineProperty(reached, 'risk', {
+        get: () => {
+          throw new Error('not just now')
+        },
+      })
+      const standing = Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
+        [SAME]: () => ({
+          listed,
+          action: 'cook',
+          target: 'soup',
+          say: 'Soup',
+          private: false,
+          told: { label: 'Cook', hint: undefined, risk: UNREAD },
+        }),
+      })
+      const { question } = questionFor(heard('x', { actions: [reached, standing, back, home], rolling: [] }))
+      expect([says(question).includes('Cook: Soup'), question.options.find(option => option.say === 'Choose this one')?.same]).toEqual([
+        true,
+        undefined,
       ])
     })
 

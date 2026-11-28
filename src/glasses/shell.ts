@@ -1,18 +1,8 @@
-import { action, madeHere, unless, type Action, type TargetInfo, type Told, type Unless } from '../action.js'
+import { action, madeHere, reading, unless, UNREAD, type Action, type TargetInfo, type Told, type Unless } from '../action.js'
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
-import {
-  matchWords,
-  navigatorNoting,
-  reading,
-  SAME,
-  type Agent,
-  type Meant,
-  type NavigatorModel,
-  type Pick,
-  type Verdict,
-} from '../navigator.js'
+import { matchWords, navigatorNoting, SAME, type Agent, type Meant, type NavigatorModel, type Pick, type Verdict } from '../navigator.js'
 import type { Rolling } from '../rolling.js'
 import { showingsOf, type Router, type Screen } from '../router.js'
 import { SayError } from '../say.js'
@@ -970,7 +960,8 @@ export class Shell {
         const same = named()
         if (!still()) return
         if (same && drawn === this.#drawn) {
-          const asTold: Told = (risk, now) => risk === told.risk && now.private === meant.private && now.say === meant.say && named()
+          const asTold: Told = (risk, now) =>
+            reading(() => risk() === told.risk && now.private === meant.private && now.say === meant.say && named()) === true
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
@@ -1041,8 +1032,9 @@ export class Shell {
     }
     const target = targets?.find(candidate => candidate.id === targetId)
     const risk = target?.risk ?? chosen.risk
-    const whole = asTold && target ? asTold(risk, target) : true
-    const through = asTold && madeHere(chosen) && unless(chosen, chosen.run)
+    const whole = asTold && target ? asTold(() => risk, target) : true
+    const work = asTold && madeHere(chosen) ? reading(() => chosen.run) : UNREAD
+    const through = work !== UNREAD && unless(chosen, work)
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
     const still = () => showings.current === showing && showings.onPath(showing)
@@ -1063,17 +1055,18 @@ export class Shell {
     turn: number,
   ): void {
     const instead = pass && this.#voice?.instead
-    const label = chosen.say
-    const run = madeHere(chosen) ? chosen.run : undefined
+    const label = reading(() => chosen.say)
+    const run = madeHere(chosen) ? reading(() => chosen.run) : undefined
+    if (moves !== this.#moves || !still() || turn !== this.#turn) return
+    if (label === UNREAD || run === UNREAD) return this.notice(this.#words.unavailable)
     const through = run && unless(chosen, run)
     const asked = [
       `${label}${row === undefined ? '' : `: ${row}`}?`,
       this.#words.confirm,
       ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
     ]
-    if (moves !== this.#moves || !still() || turn !== this.#turn) return
     this.#show(asked.join('\n'))
-    const shown: Told = (_, now) => now.say === row && chosen.say === label
+    const shown: Told = (_, now) => reading(() => now.say === row && chosen.say === label) === true
     const again = (now: string) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
     this.#asking = {
       yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run })),
