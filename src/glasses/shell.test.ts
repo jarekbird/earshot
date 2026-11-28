@@ -8323,7 +8323,7 @@ describe('a hold', () => {
     let answer: (votes: Record<string, number>) => void = () => {}
     let choose = ''
     let rows = [{ id: 'bus', say: 'Bus 12', value: 'bus' }]
-    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const open = action({ id: 'open', say: 'Open', risk: 'confirm', targets: () => rows, run: to => void did.push(to) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
       model: {
@@ -8352,7 +8352,7 @@ describe('a hold', () => {
     let answer: (votes: Record<string, number>) => void = () => {}
     let choose = ''
     let rows = [{ id: 'bus', say: 'Bus 12', value: 'bus' }]
-    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const open = action({ id: 'open', say: 'Open', risk: 'confirm', targets: () => rows, run: to => void did.push(to) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
       model: {
