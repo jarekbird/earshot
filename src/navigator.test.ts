@@ -321,9 +321,33 @@ describe('the navigator', () => {
                 say: notes.find(note => note.id === target)?.say ?? '',
                 label: open.say,
                 hint: open.hint,
+                risk: open.risk,
+                private: false,
               },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
+
+    it('do not count as one when the row "choose this one" stands for is one the app keeps to itself, though a rolling item of that action and row is offered and reads the same: nothing tells the model which row is under the cursor', () => {
+      const kept = Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'voice',
+          say: 'Voice',
+          label: open.say,
+          hint: open.hint,
+          risk: open.risk,
+          private: true,
+        }),
+      })
+      const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))
+      const choose = question.options.find(option => option.say === 'Choose this one')
+      expect([says(question).includes('Open note: Voice'), choose?.same, stood.get(choose?.id ?? '')?.target]).toEqual([
+        true,
+        undefined,
+        'voice',
+      ])
+    })
 
     it('count as one: a vote the model split between them is one vote, and what runs is the option that names it', async () => {
       const split = answering(q => ({

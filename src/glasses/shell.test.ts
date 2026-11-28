@@ -9099,6 +9099,81 @@ describe('a hold', () => {
     },
   )
 
+  it('asks first before the row that was under the cursor when "choose this one" is said of a row the app keeps to itself and another row has come under the cursor by the time the answer comes: the model is told nothing of that row, and the shell still knows which it was', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let asked: Array<{ say: string; same?: string }> = []
+    let choose = ''
+    const secret = { id: 'secret', say: 'Secret', value: 'secret', private: true }
+    const plain = { id: 'plain', say: 'Plain', value: 'plain' }
+    let rows = [secret, plain]
+    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: question =>
+          new Promise(done => {
+            asked = question.options
+            choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+            answer = done
+          }),
+      },
+    }
+    const { fake, front, shell } = world({ voice, home: () => ({ id: 'notes', view: () => list({ title: 'Notes', action: open }) }) })
+    await settle()
+    await say(fake)
+    await settle()
+    rows = [plain, secret]
+    shell.redraw()
+    await settle()
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([asked.some(option => option.say.includes('Secret') || option.same !== undefined), did, front()]).toEqual([
+      false,
+      [],
+      'Open: Secret?\nTap to confirm',
+    ])
+  })
+
+  it('runs a row the app keeps to itself when "choose this one" is said and it is still the row under the cursor, as a tap on it would', async () => {
+    const did: string[] = []
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      targets: () => [{ id: 'secret', say: 'Secret', value: 'secret', private: true }],
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake } = world({ voice, home: () => ({ id: 'notes', view: () => list({ title: 'Notes', action: open }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(did).toEqual(['secret'])
+  })
+
+  it('asks first when "choose this one" is said of a row the app keeps to itself on a list of an action that `action()` did not make: what the model is not told of, the shell holds to the same', async () => {
+    const did: string[] = []
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', private: true }],
+      run: to => void did.push(to),
+    })
+    const copy = { ...act }
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: copy }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Select: Draft?\nTap to confirm'])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
@@ -10716,6 +10791,21 @@ describe('a hold', () => {
         view: () => text({ body: 'Stopped' }),
       })
       await settle()
+      expect(made.front()).toBe('Service suspended')
+    })
+
+    it("leaves a card the app put on the glasses after the carried notice when the time of the notice is up: only a card that is still the shell's is taken away", async () => {
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      made.life.own(made.router.onChange(() => void (made.router.current.id === 'stopped' && made.glasses.overlay('Service suspended'))))
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.shell.notice('Checking departures')
+      await settle()
+      made.router.open({ id: 'stopped', view: () => text({ body: 'Stopped' }) })
+      await settle(10_000)
       expect(made.front()).toBe('Service suspended')
     })
 

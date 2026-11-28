@@ -65,6 +65,7 @@ export interface Meant {
   label: string
   hint: string | undefined
   risk: Risk
+  private: boolean
 }
 type Standing = Action & { [SAME]?: () => Meant | undefined }
 interface Source {
@@ -139,7 +140,7 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
     const to = offering(stands.action, stands.target)
     const named = to && sources.get(to)
     stood.set(from.id, stands)
-    if (to && named && oneChoice(to, named, stands)) from.same = to.id
+    if (!stands.private && to && named && oneChoice(to, named, stands)) from.same = to.id
   }
   return { question: { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }, meanings, stood }
 }

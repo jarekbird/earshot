@@ -471,7 +471,7 @@ export class Shell {
                   {
                     [SAME]: () => {
                       const under = drawn.targets[place.cursor]
-                      if (!under || under.private) return undefined
+                      if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
                       return {
@@ -482,6 +482,7 @@ export class Shell {
                         label: listed.say,
                         hint: listed.hint,
                         risk: under.risk ?? listed.risk,
+                        private: under.private,
                       }
                     },
                   },
@@ -513,7 +514,7 @@ export class Shell {
 
   #show(text: string, ms?: number, ofTurn = false): void {
     this.#fading?.cancel()
-    this.#fading = ms === undefined ? undefined : this.#life.timeout(() => this.#clear(), ms)
+    this.#fading = ms === undefined ? undefined : this.#life.timeout(() => this.#clear(progressOf(this.#glasses).card() === this.#over), ms)
     this.#shows++
     this.#owed = undefined
     this.#asking = null
@@ -962,7 +963,7 @@ export class Shell {
         if (!still()) return
         if (same && drawn === this.#drawn) {
           const named = () => row.action.say === meant.label && row.action.hint === meant.hint
-          const asTold: Told = (risk, now) => risk === meant.risk && !now.private && now.say === meant.say && named()
+          const asTold: Told = (risk, now) => risk === meant.risk && now.private === meant.private && now.say === meant.say && named()
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
