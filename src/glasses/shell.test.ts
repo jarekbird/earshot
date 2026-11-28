@@ -9174,6 +9174,120 @@ describe('a hold', () => {
     expect([did, front()]).toEqual([[], 'Select: Draft?\nTap to confirm'])
   })
 
+  it('asks the model when the words said are what the app has "choose this one" say and also the name of a rolling item with the ids of the row under the cursor, a row the app keeps to itself: which row is under the cursor decides nothing before the model is asked', async () => {
+    const did: string[] = []
+    let asked = 0
+    const shown = action({
+      id: 'open',
+      say: 'Open',
+      targets: () => [{ id: 'report', say: 'Report', value: 'report', private: true }],
+      run: to => void did.push(`shown ${to}`),
+    })
+    const rolled = action({
+      id: 'open',
+      say: 'Open',
+      targets: () => [{ id: 'report', say: 'Report', value: 'report' }],
+      run: to => void did.push(`rolled ${to}`),
+    })
+    const voice: VoiceOptions = { transcribe: async () => 'Open: Report.', model: { choose: async () => (asked++, {}) } }
+    const { fake, rolling } = world({
+      voice,
+      words: { choose: 'Open: Report' },
+      home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: shown }) }),
+    })
+    rolling.add(rolled, 'report')
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, did]).toEqual([1, []])
+  })
+
+  it.each(['say', 'hint', 'risk'] as const)(
+    'goes back at "Go back!" on a list whose row under the cursor the app keeps to itself and whose action cannot give its %s just then: of such a row the shell reads only which it is',
+    async what => {
+      const open = action({
+        id: 'open',
+        say: 'Open',
+        targets: () => [{ id: 'secret', say: 'Secret', value: 'secret', private: true }],
+        run: () => {},
+      })
+      let armed = false
+      Object.defineProperty(open, what, {
+        get: () => {
+          if (armed) throw new Error('not just now')
+          return what === 'risk' ? 'safe' : 'Open'
+        },
+      })
+      const voice: VoiceOptions = { transcribe: async () => 'Go back!' }
+      const { fake, router } = world({ voice })
+      router.open({ id: 'notes', view: () => list({ title: 'Notes', action: open }) })
+      await settle()
+      armed = true
+      await say(fake)
+      await settle(100)
+      expect(router.current.id).toBe('people')
+    },
+  )
+
+  it('asks again when a row is asked about and by the tap the row says something else and the action was given other work that hands on to its own: the tap runs the row through the work the action had when the question was put', async () => {
+    const did: string[] = []
+    let row = { id: 'draft', say: 'Publish draft', value: 'publish' }
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the draft please',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Publish draft')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Publish draft?\nTap to confirm')
+    row = { id: 'draft', say: 'Archive draft', value: 'archive' }
+    const made = act.run
+    Object.assign(act, { run: (target?: string) => Reflect.apply(made, act, [target]) })
+    fake.tap()
+    await settle()
+    expect([did, front()]).toEqual([[], 'Select: Archive draft?\nTap to confirm'])
+  })
+
+  it('does not ask about a row said by name over "Listening" when reading the work of its action, to hold the tap to it, began a new hold', async () => {
+    const did: string[] = []
+    const mine: { fake?: ReturnType<typeof world>['fake'] } = {}
+    let armed = false
+    const clear = action({
+      id: 'clear',
+      say: 'Clear',
+      risk: 'confirm',
+      targets: () => [{ id: 'old', say: 'Old notes', value: 'old' }],
+      run: to => void did.push(to),
+    })
+    const made = clear.run
+    Object.defineProperty(clear, 'run', {
+      get: () => {
+        if (armed) {
+          armed = false
+          mine.fake?.hold()
+        }
+        return made
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the old notes please',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Clear: Old notes')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'notes', actions: () => [clear], view: () => text({ body: 'Notes' }) }) })
+    mine.fake = fake
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([armed, did, front().split(' ')[0], fake.mic]).toEqual([false, [], 'Listening', 'glasses'])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []

@@ -57,16 +57,19 @@ const UNSURE_FROM = 0.15
 const UNSURE_AT_MOST = 3
 const STANDARD = ['back', 'home']
 export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
-export interface Meant {
+interface Under {
   listed: Action
   action: string
   target: string
   say: string
+}
+interface ToldOf extends Under {
+  private: false
   label: string
   hint: string | undefined
   risk: Risk
-  private: boolean
 }
+export type Meant = ToldOf | (Under & { private: true })
 type Standing = Action & { [SAME]?: () => Meant | undefined }
 interface Source {
   action: Action
@@ -145,7 +148,7 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
   return { question: { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }, meanings, stood }
 }
 
-function oneChoice(to: Option, named: Source, { listed, say, label, hint, risk }: Meant): boolean {
+function oneChoice(to: Option, named: Source, { listed, say, label, hint, risk }: ToldOf): boolean {
   if (to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
   return named.row !== undefined && to.context === hint && (named.row.risk ?? named.action.risk) === risk
@@ -172,7 +175,7 @@ function saidByName(
   const fitting = options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
   const named = (option: Option) => {
     const stands = stood.get(option.id)
-    return stands !== undefined && fitting.some(by => by.action === stands.action && by.target === stands.target)
+    return stands !== undefined && !stands.private && fitting.some(by => by.action === stands.action && by.target === stands.target)
   }
   const meant = new Set(fitting.filter(option => !named(option)).map(option => option.same ?? option.id))
   return meant.size === 1 ? { id: [...meant][0], by: fitting.map(option => option.id) } : undefined

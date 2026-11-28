@@ -474,16 +474,9 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      return {
-                        listed,
-                        action: name,
-                        target: under.id,
-                        say: under.say,
-                        label: listed.say,
-                        hint: listed.hint,
-                        risk: under.risk ?? listed.risk,
-                        private: under.private,
-                      }
+                      const row = { listed, action: name, target: under.id, say: under.say }
+                      if (under.private) return { ...row, private: true }
+                      return { ...row, private: false, label: listed.say, hint: listed.hint, risk: under.risk ?? listed.risk }
                     },
                   },
                 ),
@@ -959,11 +952,12 @@ export class Shell {
       if (!still()) return
       const says = row && place ? drawn?.targets[place.cursor]?.say : undefined
       if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.say) {
-        const same = row.action.say === meant.label && row.action.hint === meant.hint
+        const same = meant.private || (row.action.say === meant.label && row.action.hint === meant.hint)
         if (!still()) return
         if (same && drawn === this.#drawn) {
-          const named = () => row.action.say === meant.label && row.action.hint === meant.hint
-          const asTold: Told = (risk, now) => risk === meant.risk && now.private === meant.private && now.say === meant.say && named()
+          const named = () => meant.private || (row.action.say === meant.label && row.action.hint === meant.hint)
+          const asTold: Told = (risk, now) =>
+            (meant.private || risk === meant.risk) && now.private === meant.private && now.say === meant.say && named()
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
@@ -1057,6 +1051,7 @@ export class Shell {
   ): void {
     const instead = pass && this.#voice?.instead
     const label = chosen.say
+    const through = unless(chosen, chosen.run)
     const asked = [
       `${label}${row === undefined ? '' : `: ${row}`}?`,
       this.#words.confirm,
@@ -1067,7 +1062,7 @@ export class Shell {
     const shown: Told = (_, now) => now.say === row && chosen.say === label
     const again = (now: string) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
     this.#asking = {
-      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again })),
+      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
     }
   }
