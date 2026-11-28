@@ -8902,6 +8902,92 @@ describe('a hold', () => {
     expect([armed, did, front().split(' ')[0], fake.mic]).toEqual([false, [], 'Listening', 'glasses'])
   })
 
+  it('asks first when "choose this one" is said on a list of an action that `action()` did not make, here a copy of one: such an action looks its own row up as it runs, so the shell cannot hold that row to what the model was told', async () => {
+    const did: string[] = []
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    const copy = { ...act }
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: copy }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Select: Draft?\nTap to confirm'])
+    fake.tap()
+    await settle()
+    expect(did).toEqual(['draft'])
+  })
+
+  it('runs the row for "choose this one" through the work the shell saw the action had, not through one the action came to give when it was asked again', async () => {
+    const did: string[] = []
+    let armed = false
+    let reads = 0
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      run: to => void did.push(to),
+    })
+    const made = act.run
+    Object.defineProperty(act, 'run', {
+      get: () => (armed && ++reads > 1 ? async () => (did.push('another'), { done: true }) : made),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(did).toEqual(['draft'])
+  })
+
+  it('runs nothing when "choose this one" is said and reading the work of the action, to see that `action()` made it, had the app open another screen', async () => {
+    const mine: { router?: Router } = {}
+    const did: string[] = []
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      blocked: () => ((armed = true), null),
+      run: to => void did.push(to),
+    })
+    const made = act.run
+    Object.defineProperty(act, 'run', {
+      get: () => {
+        if (armed) {
+          armed = false
+          mine.router?.open({ id: 'elsewhere', view: () => text({ body: 'Elsewhere' }) })
+        }
+        return made
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, router } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    mine.router = router
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([armed, did, fake.lines()[0]]).toEqual([false, [], 'Elsewhere'])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []

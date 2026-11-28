@@ -30,7 +30,7 @@ interface Changed {
   say: string
 }
 
-type Unless = (targetId: string | undefined, still: () => boolean, told: Told | undefined) => Promise<Outcome | Changed>
+export type Unless = (targetId: string | undefined, still: () => boolean, told: Told | undefined) => Promise<Outcome | Changed>
 
 const UNLESS = new WeakMap<Action, { run: Action['run']; unless: Unless }>()
 

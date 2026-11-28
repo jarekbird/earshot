@@ -1,4 +1,4 @@
-import { action, unless, type Action, type TargetInfo, type Told } from '../action.js'
+import { action, unless, type Action, type TargetInfo, type Told, type Unless } from '../action.js'
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
@@ -1034,12 +1034,13 @@ export class Shell {
     const target = targets?.find(candidate => candidate.id === targetId)
     const risk = target?.risk ?? chosen.risk
     const whole = asTold && target ? asTold(risk, target) : true
+    const through = asTold && unless(chosen, chosen.run)
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
     const still = () => showings.current === showing && showings.onPath(showing)
     const ask = (row: string | undefined) => this.#confirm(chosen, targetId, row, pass, still, moves, turn)
-    if (whole && (risk === 'safe' || (risk === 'voice' && !said))) {
-      return this.#run(chosen, targetId, said, asTold && { as: asTold, ask })
+    if (whole && (!asTold || through) && (risk === 'safe' || (risk === 'voice' && !said))) {
+      return this.#run(chosen, targetId, said, asTold && through ? { as: asTold, ask, through } : undefined)
     }
     ask(target?.say)
   }
@@ -1071,7 +1072,12 @@ export class Shell {
   }
 
   // An action the shell made (choose, More, which one) starts another: it has to know the words chose it.
-  async #run(chosen: Action, targetId?: string, said = false, told?: { as: Told; ask: (row: string) => void }): Promise<void> {
+  async #run(
+    chosen: Action,
+    targetId?: string,
+    said = false,
+    told?: { as: Told; ask: (row: string) => void; through?: Unless },
+  ): Promise<void> {
     try {
       const moves = this.#moves
       const turn = this.#turn
@@ -1080,6 +1086,7 @@ export class Shell {
       let left = false
       const still = () => (moves === this.#moves && (!told || turn === this.#turn) && !this.#life.ended) || ((left = true), false)
       const act = () => {
+        if (told?.through) return told.through(targetId, still, told.as)
         const run = chosen.run
         const asking = unless(chosen, run)
         return asking ? asking(targetId, still, told?.as) : Reflect.apply(run, chosen, [targetId])
