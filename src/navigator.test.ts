@@ -275,7 +275,14 @@ describe('the navigator', () => {
 
     it('runs what the option stands for, when it counts as another', async () => {
       const choose = Object.assign(action({ id: 'choose', say: 'Choose this one', run: () => {} }), {
-        [SAME]: () => ({ listed: open, action: 'open', target: 'welcome', say: 'Welcome', label: open.say, hint: open.hint }),
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'welcome',
+          say: 'Welcome',
+          private: false,
+          told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
+        }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
         kind: 'sure',
@@ -319,10 +326,8 @@ describe('the navigator', () => {
                 action: 'open',
                 target,
                 say: notes.find(note => note.id === target)?.say ?? '',
-                label: open.say,
-                hint: open.hint,
-                risk: open.risk,
                 private: false,
+                told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
               },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
@@ -334,10 +339,8 @@ describe('the navigator', () => {
           action: 'open',
           target: 'voice',
           say: 'Voice',
-          label: open.say,
-          hint: open.hint,
-          risk: open.risk,
           private: true,
+          told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))

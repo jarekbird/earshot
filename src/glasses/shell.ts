@@ -1,4 +1,4 @@
-import { action, unless, type Action, type TargetInfo, type Told, type Unless } from '../action.js'
+import { action, madeHere, unless, type Action, type TargetInfo, type Told, type Unless } from '../action.js'
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
@@ -474,9 +474,8 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      const row = { listed, action: name, target: under.id, say: under.say }
-                      if (under.private) return { ...row, private: true }
-                      return { ...row, private: false, label: listed.say, hint: listed.hint, risk: under.risk ?? listed.risk }
+                      const told = () => ({ label: listed.say, hint: listed.hint, risk: under.risk ?? listed.risk })
+                      return { listed, action: name, target: under.id, say: under.say, private: under.private, told }
                     },
                   },
                 ),
@@ -952,12 +951,12 @@ export class Shell {
       if (!still()) return
       const says = row && place ? drawn?.targets[place.cursor]?.say : undefined
       if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.say) {
-        const same = meant.private || (row.action.say === meant.label && row.action.hint === meant.hint)
+        const told = typeof meant.told === 'function' ? meant.told() : meant.told
+        const named = () => row.action.say === told.label && row.action.hint === told.hint
+        const same = named()
         if (!still()) return
         if (same && drawn === this.#drawn) {
-          const named = () => meant.private || (row.action.say === meant.label && row.action.hint === meant.hint)
-          const asTold: Told = (risk, now) =>
-            (meant.private || risk === meant.risk) && now.private === meant.private && now.say === meant.say && named()
+          const asTold: Told = (risk, now) => risk === told.risk && now.private === meant.private && now.say === meant.say && named()
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
@@ -1029,7 +1028,7 @@ export class Shell {
     const target = targets?.find(candidate => candidate.id === targetId)
     const risk = target?.risk ?? chosen.risk
     const whole = asTold && target ? asTold(risk, target) : true
-    const through = asTold && unless(chosen, chosen.run)
+    const through = asTold && madeHere(chosen) && unless(chosen, chosen.run)
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
     const still = () => showings.current === showing && showings.onPath(showing)
@@ -1051,7 +1050,8 @@ export class Shell {
   ): void {
     const instead = pass && this.#voice?.instead
     const label = chosen.say
-    const through = unless(chosen, chosen.run)
+    const run = madeHere(chosen) ? chosen.run : undefined
+    const through = run && unless(chosen, run)
     const asked = [
       `${label}${row === undefined ? '' : `: ${row}`}?`,
       this.#words.confirm,
@@ -1062,7 +1062,7 @@ export class Shell {
     const shown: Told = (_, now) => now.say === row && chosen.say === label
     const again = (now: string) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
     this.#asking = {
-      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through })),
+      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
     }
   }
@@ -1072,7 +1072,7 @@ export class Shell {
     chosen: Action,
     targetId?: string,
     said = false,
-    told?: { as: Told; ask: (row: string) => void; through?: Unless },
+    told?: { as: Told; ask: (row: string) => void; through?: Unless; run?: Action['run'] },
   ): Promise<void> {
     try {
       const moves = this.#moves
@@ -1083,7 +1083,7 @@ export class Shell {
       const still = () => (moves === this.#moves && (!told || turn === this.#turn) && !this.#life.ended) || ((left = true), false)
       const act = () => {
         if (told?.through) return told.through(targetId, still, told.as)
-        const run = chosen.run
+        const run = told?.run ?? chosen.run
         const asking = unless(chosen, run)
         return asking ? asking(targetId, still, told?.as) : Reflect.apply(run, chosen, [targetId])
       }

@@ -62,15 +62,20 @@ interface Under {
   action: string
   target: string
   say: string
+  private: boolean
 }
-interface ToldOf extends Under {
-  private: false
+interface ToldOf {
   label: string
   hint: string | undefined
   risk: Risk
 }
-export type Meant = ToldOf | (Under & { private: true })
-type Standing = Action & { [SAME]?: () => Meant | undefined }
+interface Stands extends Under {
+  told: () => ToldOf
+}
+export interface Meant extends Under {
+  told: ToldOf | (() => ToldOf)
+}
+type Standing = Action & { [SAME]?: () => Stands | undefined }
 interface Source {
   action: Action
   row?: TargetInfo
@@ -140,15 +145,17 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
     const stands = action[SAME]?.()
     const from = stands && offering(action.id)
     if (!stands || !from) continue
-    const to = offering(stands.action, stands.target)
+    const { told: read, ...under } = stands
+    const to = under.private ? undefined : offering(under.action, under.target)
     const named = to && sources.get(to)
-    stood.set(from.id, stands)
-    if (!stands.private && to && named && oneChoice(to, named, stands)) from.same = to.id
+    const told = named && read()
+    stood.set(from.id, { ...under, told: told ?? read })
+    if (to && named && told && oneChoice(to, named, under, told)) from.same = to.id
   }
   return { question: { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }, meanings, stood }
 }
 
-function oneChoice(to: Option, named: Source, { listed, say, label, hint, risk }: ToldOf): boolean {
+function oneChoice(to: Option, named: Source, { listed, say }: Under, { label, hint, risk }: ToldOf): boolean {
   if (to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
   return named.row !== undefined && to.context === hint && (named.row.risk ?? named.action.risk) === risk

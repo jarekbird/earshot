@@ -34,6 +34,8 @@ export type Unless = (targetId: string | undefined, still: () => boolean, told: 
 
 const UNLESS = new WeakMap<Action, { run: Action['run']; unless: Unless }>()
 
+export const madeHere = (made: Action): boolean => UNLESS.has(made)
+
 export function unless(made: Action, run: Action['run']): Unless | undefined {
   const kept = UNLESS.get(made)
   return kept?.run === run ? kept.unless : undefined
