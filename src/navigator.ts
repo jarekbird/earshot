@@ -69,10 +69,19 @@ interface ToldOf {
   hint: string | undefined | typeof UNREAD
   risk: Risk | typeof UNREAD
 }
+interface Stands extends Under {
+  told: () => ToldOf
+}
 export interface Meant extends Under {
   told: ToldOf
 }
-type Standing = Action & { [SAME]?: () => Meant | undefined }
+type Standing = Action & { [SAME]?: () => Stands | undefined }
+interface Asked {
+  question: Question
+  meanings: Map<string, Meaning>
+  standing: ReadonlySet<string>
+  join: () => Map<string, Meant>
+}
 interface Source {
   action: Action
   row?: TargetInfo
@@ -86,6 +95,11 @@ type Meaning = Pick | typeof PASS | typeof NONE
 const rowSay = (action: string, row: string) => `${action}: ${row}`
 
 export function questionFor(heard: Heard): { question: Question; meanings: Map<string, Meaning>; stood: Map<string, Meant> } {
+  const { question, meanings, join } = asking(heard)
+  return { question, meanings, stood: join() }
+}
+
+function asking(heard: Heard): Asked {
   const meanings = new Map<string, Meaning>()
   const options: Option[] = []
   let length = heard.words.length + (heard.screen?.length ?? 0)
@@ -137,17 +151,25 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
     )
   }
   const offering = (action: string, target?: string) => options.find(option => option.action === action && option.target === target)
-  const stood = new Map<string, Meant>()
+  const standing = new Map<Option, Stands>()
   for (const action of heard.actions as readonly Standing[]) {
     const stands = action[SAME]?.()
     const from = stands && offering(action.id)
-    if (!stands || !from) continue
-    const to = stands.private ? undefined : offering(stands.action, stands.target)
-    const named = to && sources.get(to)
-    stood.set(from.id, stands)
-    if (to && named && oneChoice(to, named, stands)) from.same = to.id
+    if (stands && from) standing.set(from, stands)
   }
-  return { question: { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }, meanings, stood }
+  const join = () => {
+    const stood = new Map<string, Meant>()
+    for (const [from, { told, ...under }] of standing) {
+      const stands = { ...under, told: told() }
+      const to = stands.private ? undefined : offering(stands.action, stands.target)
+      const named = to && sources.get(to)
+      stood.set(from.id, stands)
+      if (to && named && oneChoice(to, named, stands)) from.same = to.id
+    }
+    return stood
+  }
+  const question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
+  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join }
 }
 
 function oneChoice(to: Option, named: Source, { listed, say, told: { label, hint, risk } }: Meant): boolean {
@@ -166,18 +188,17 @@ const verdictOf = (meaning: Meaning): Verdict => {
 const tokens = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 const nameOf = (option: Option) => tokens(option.say.endsWith(LIST) ? option.say.slice(0, -LIST.length) : option.say)
 
-function saidByName(
-  { words, options }: Question,
-  actions: readonly Action[],
-  stood: ReadonlyMap<string, Meant>,
-): { id: string; by: string[] } | undefined {
+function saidOutright({ words, options }: Question, actions: readonly Action[]): Option[] {
   const said = tokens(words).join(' ')
-  if (!said) return undefined
+  if (!said) return []
   const alone = (option: Option) => (option.target === undefined ? actions.find(action => action.id === option.action)?.say : undefined)
   const fits = (text: string | undefined) => text !== undefined && tokens(text).join(' ') === said
-  const fitting = options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
+  return options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
+}
+
+function saidByName(fitting: readonly Option[], stood?: ReadonlyMap<string, Meant>): { id: string; by: string[] } | undefined {
   const named = (option: Option) => {
-    const stands = stood.get(option.id)
+    const stands = stood?.get(option.id)
     return stands !== undefined && !stands.private && fitting.some(by => by.action === stands.action && by.target === stands.target)
   }
   const meant = new Set(fitting.filter(option => !named(option)).map(option => option.same ?? option.id))
@@ -190,17 +211,21 @@ export function navigator(model: NavigatorModel): Agent {
 
 export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as: Pick) => void): Agent {
   return async heard => {
-    const { question, meanings, stood } = questionFor(heard)
+    const { question, meanings, standing, join } = asking(heard)
+    const fitting = saidOutright(question, heard.actions)
+    const apart = !fitting.some(option => standing.has(option.id))
+    let stood = apart ? undefined : join()
     const tell = (from: string, as: Pick) => {
-      const chosen = stood.get(from)
+      const chosen = stood?.get(from)
       if (chosen) meant(chosen, as)
     }
-    const said = saidByName(question, heard.actions, stood)
+    const said = saidByName(fitting, stood)
     const named = said && meanings.get(said.id)
     if (said && named !== undefined) {
-      if (named !== PASS && named !== NONE && said.by.every(by => stood.has(by))) for (const by of said.by) tell(by, named)
+      if (named !== PASS && named !== NONE && said.by.every(by => stood?.has(by))) for (const by of said.by) tell(by, named)
       return verdictOf(named)
     }
+    stood ??= join()
     const same = question.options.flatMap(option => (option.same === undefined ? [] : [[option.id, option.same]]))
     const chances = { ...(await model.choose(question, heard.life)) }
     const needed = new Map<string, string>()

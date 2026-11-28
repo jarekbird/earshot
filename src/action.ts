@@ -22,7 +22,7 @@ export type Outcome =
   | { done: false; why: 'gone' }
   | { done: false; why: 'unknown' }
 
-export type Told = (risk: () => Risk, target: { readonly say: string; readonly private: boolean }) => boolean
+export type Told = (risk: () => Risk, target: { readonly say: string; readonly private: boolean } | undefined) => boolean
 
 export const UNREAD = Symbol('what the app could not give when it was asked')
 export function reading<T>(read: () => T): T | typeof UNREAD {
@@ -36,7 +36,7 @@ export function reading<T>(read: () => T): T | typeof UNREAD {
 interface Changed {
   done: false
   why: 'changed'
-  say: string | typeof UNREAD
+  say: string | undefined | typeof UNREAD
 }
 
 export type Unless = (targetId: string | undefined, still: () => boolean, told: Told | undefined) => Promise<Outcome | Changed>
@@ -107,7 +107,9 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
     if (why !== null) return { done: false, why: 'blocked', say: why }
     if (!spec.targets) {
       const work = spec.run
+      const changed = told && !told(() => made.risk, undefined)
       if (!still()) return { done: false, why: 'gone' }
+      if (changed) return { done: false, why: 'changed', say: undefined }
       await Reflect.apply(work, spec, [])
       return { done: true }
     }

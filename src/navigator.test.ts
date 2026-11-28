@@ -281,7 +281,7 @@ describe('the navigator', () => {
           target: 'welcome',
           say: 'Welcome',
           private: false,
-          told: { label: open.say, hint: open.hint, risk: open.risk },
+          told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
@@ -327,7 +327,7 @@ describe('the navigator', () => {
                 target,
                 say: notes.find(note => note.id === target)?.say ?? '',
                 private: false,
-                told: { label: open.say, hint: open.hint, risk: open.risk },
+                told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
               },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
@@ -340,7 +340,7 @@ describe('the navigator', () => {
           target: 'voice',
           say: 'Voice',
           private: true,
-          told: { label: open.say, hint: open.hint, risk: open.risk },
+          told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))
@@ -368,7 +368,7 @@ describe('the navigator', () => {
           target: 'soup',
           say: 'Soup',
           private: false,
-          told: { label: 'Cook', hint: undefined, risk: UNREAD },
+          told: () => ({ label: 'Cook', hint: undefined, risk: UNREAD }),
         }),
       })
       const { question } = questionFor(heard('x', { actions: [reached, standing, back, home], rolling: [] }))
@@ -386,7 +386,7 @@ describe('the navigator', () => {
           target: 'welcome',
           say: UNREAD,
           private: false,
-          told: { label: open.say, hint: open.hint, risk: open.risk },
+          told: () => ({ label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       const { question } = questionFor(heard('x', { actions: [open, standing, back, home], rolling: [] }))

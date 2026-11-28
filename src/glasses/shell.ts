@@ -474,11 +474,11 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      const told = {
+                      const told = () => ({
                         label: reading(() => listed.say),
                         hint: reading(() => listed.hint),
                         risk: reading(() => under.risk ?? listed.risk),
-                      }
+                      })
                       const say = reading(() => under.say)
                       return { listed, action: name, target: under.id, say, private: under.private, told }
                     },
@@ -952,7 +952,7 @@ export class Shell {
       const place = showing && this.#places.get(showing)
       const row = drawn && drawn.showing === showing && place ? this.#row(drawn, place, still) : undefined
       if (!still()) return
-      const name = row?.action.id
+      const name = reading(() => row?.action.id)
       if (!still()) return
       const says = reading(() => (row && place ? drawn?.targets[place.cursor]?.say : undefined))
       if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.say) {
@@ -962,7 +962,7 @@ export class Shell {
         if (!still()) return
         if (same && drawn === this.#drawn) {
           const asTold: Told = (risk, now) =>
-            reading(() => risk() === told.risk && now.private === meant.private && now.say === meant.say && named()) === true
+            reading(() => now?.private === meant.private && now?.say === meant.say && named() && risk() === told.risk) === true
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
@@ -1067,8 +1067,8 @@ export class Shell {
       ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
     ]
     this.#show(asked.join('\n'))
-    const shown: Told = (_, now) => reading(() => now.say === row && chosen.say === label) === true
-    const again = (now: string | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
+    const shown: Told = (_, now) => reading(() => now?.say === row && chosen.say === label) === true
+    const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
     this.#asking = {
       yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
@@ -1080,7 +1080,7 @@ export class Shell {
     chosen: Action,
     targetId?: string,
     said = false,
-    told?: { as: Told; ask: (row: string | typeof UNREAD) => void; through?: Unless; run?: Action['run'] },
+    told?: { as: Told; ask: (row: string | undefined | typeof UNREAD) => void; through?: Unless; run?: Action['run'] },
   ): Promise<void> {
     try {
       const moves = this.#moves
