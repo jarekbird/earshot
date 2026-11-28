@@ -22,7 +22,15 @@ export type Outcome =
   | { done: false; why: 'gone' }
   | { done: false; why: 'unknown' }
 
-type Unless = (targetId: string | undefined, still: () => boolean) => Promise<Outcome>
+export type Told = (risk: Risk, target: { readonly say: string; readonly private: boolean }) => boolean
+
+interface Changed {
+  done: false
+  why: 'changed'
+  say: string
+}
+
+type Unless = (targetId: string | undefined, still: () => boolean, told: Told | undefined) => Promise<Outcome | Changed>
 
 const UNLESS = new WeakMap<Action, { run: Action['run']; unless: Unless }>()
 
@@ -81,7 +89,9 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
   UNLESS.set(made, { run: made.run, unless: run })
   return made
 
-  async function run(targetId: string | undefined, still: () => boolean): Promise<Outcome> {
+  function run(targetId: string | undefined, still: () => boolean): Promise<Outcome>
+  function run(targetId: string | undefined, still: () => boolean, told: Told | undefined): Promise<Outcome | Changed>
+  async function run(targetId: string | undefined, still: () => boolean, told?: Told): Promise<Outcome | Changed> {
     const why = blocked()
     if (why !== null) return { done: false, why: 'blocked', say: why }
     if (!spec.targets) {
@@ -95,7 +105,13 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
     if (!target) return { done: false, why: 'gone' }
     const work = spec.run
     const { value } = target
+    let changed: string | undefined
+    if (told) {
+      const now = { say: target.say, private: target.private ?? false }
+      if (!told(target.risk ?? made.risk, now)) changed = now.say
+    }
     if (!still()) return { done: false, why: 'gone' }
+    if (changed !== undefined) return { done: false, why: 'changed', say: changed }
     await Reflect.apply(work, spec, [value])
     return { done: true }
   }

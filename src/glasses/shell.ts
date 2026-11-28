@@ -1,4 +1,4 @@
-import { action, unless, type Action, type Risk, type TargetInfo } from '../action.js'
+import { action, unless, type Action, type TargetInfo, type Told } from '../action.js'
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
@@ -141,7 +141,6 @@ const tied = (bound: Bound): { action: Action; target?: string } => {
 const aimOf = (kind: View['kind'], action: string, target?: string): string => JSON.stringify([kind, action, target ?? null])
 
 type Meanings = (action: string, target?: string) => Meant | undefined
-type AsTold = (risk: Risk, target: TargetInfo) => boolean
 
 interface Answer {
   kind: Verdict['kind']
@@ -226,7 +225,7 @@ export class Shell {
   #deciding: Lifetime | null = null
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
-  #owed: { text: string; ms: number } | undefined
+  #owed: { text: string; gone: number } | undefined
   #asks = 0
   #handed = false
   readonly #frames: Frames
@@ -292,7 +291,7 @@ export class Shell {
           else if (this.#deciding) this.#takeDown()
           const owed = this.#owed
           this.#owed = undefined
-          this.#carry(owed)
+          this.#carry(owed && { text: owed.text, ms: owed.gone - Date.now() })
         }
       }),
     )
@@ -494,7 +493,7 @@ export class Shell {
     return still() ? { action, target: under.id } : undefined
   }
 
-  #choose(drawn: Drawn, row: { action: Action; target: string } | undefined, said = false, pass?: () => void, asTold?: AsTold): void {
+  #choose(drawn: Drawn, row: { action: Action; target: string } | undefined, said = false, pass?: () => void, asTold?: Told): void {
     if (!row) return
     if (this.#own.has(drawn.screen) && !this.#shut()) return
     void this.#start(row.action, row.target, said, pass, asTold)
@@ -644,7 +643,7 @@ export class Shell {
     } finally {
       if (moved ? this.#ofTurn || this.#asking : this.#overlaid) this.#clear(!moved || progressOf(this.#glasses).card() === this.#over)
       if (carry) this.#carry(noted)
-      else this.#owed = noted
+      else this.#owed = noted && { text: noted.text, gone: Date.now() + noted.ms }
     }
   }
 
@@ -951,7 +950,7 @@ export class Shell {
         if (!still()) return
         if (same && drawn === this.#drawn) {
           const named = () => row.action.say === meant.label && row.action.hint === meant.hint
-          const asTold: AsTold = (risk, now) => risk === meant.risk && !now.private && now.say === meant.say && named()
+          const asTold: Told = (risk, now) => risk === meant.risk && !now.private && now.say === meant.say && named()
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
@@ -971,7 +970,7 @@ export class Shell {
     said: boolean,
     pass: (() => void) | undefined,
     still: () => boolean,
-    asTold?: AsTold,
+    asTold?: Told,
   ): void {
     const row = id !== BACK && this.#own.get(this.#router.current)?.(id, targetId)
     if (!still()) return
@@ -1004,8 +1003,9 @@ export class Shell {
     void this.#start(found)
   }
 
-  async #start(chosen: Action, targetId?: string, said = false, pass?: () => void, asTold?: AsTold): Promise<void> {
+  async #start(chosen: Action, targetId?: string, said = false, pass?: () => void, asTold?: Told): Promise<void> {
     const moves = this.#moves
+    const turn = this.#turn
     const showings = showingsOf(this.#router)
     const showing = showings.current
     const why = chosen.blocked()
@@ -1022,36 +1022,42 @@ export class Shell {
     const target = targets?.find(candidate => candidate.id === targetId)
     const risk = target?.risk ?? chosen.risk
     const whole = asTold && target ? asTold(risk, target) : true
-    if (moves !== this.#moves) return
+    if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
-    if (whole && (risk === 'safe' || (risk === 'voice' && !said))) return this.#run(chosen, targetId, said)
-    const still = () => showings.current === showing && showings.onPath(showing)
-    const instead = pass && this.#voice?.instead
-    if (moves !== this.#moves || !still()) return
-    const asked = [
-      `${chosen.say}${target ? `: ${target.say}` : ''}?`,
-      this.#words.confirm,
-      ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
-    ]
-    this.#show(asked.join('\n'))
-    this.#asking = {
-      yes: () => void (still() && this.#run(chosen, targetId)),
-      ...(instead ? { no: () => void (still() && pass()) } : {}),
+    const ask = (row: string | undefined) => {
+      const still = () => showings.current === showing && showings.onPath(showing)
+      const instead = pass && this.#voice?.instead
+      if (moves !== this.#moves || !still()) return
+      const asked = [
+        `${chosen.say}${row === undefined ? '' : `: ${row}`}?`,
+        this.#words.confirm,
+        ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
+      ]
+      this.#show(asked.join('\n'))
+      this.#asking = {
+        yes: () => void (still() && this.#run(chosen, targetId)),
+        ...(instead ? { no: () => void (still() && pass()) } : {}),
+      }
     }
+    if (whole && (risk === 'safe' || (risk === 'voice' && !said))) {
+      return this.#run(chosen, targetId, said, asTold && { as: asTold, ask })
+    }
+    ask(target?.say)
   }
 
   // An action the shell made (choose, More, which one) starts another: it has to know the words chose it.
-  async #run(chosen: Action, targetId?: string, said = false): Promise<void> {
+  async #run(chosen: Action, targetId?: string, said = false, told?: { as: Told; ask: (row: string) => void }): Promise<void> {
     try {
       const moves = this.#moves
+      const turn = this.#turn
       const jumps = this.#jumps(chosen, targetId)
       if (moves !== this.#moves) return
       let left = false
-      const still = () => (moves === this.#moves && !this.#life.ended) || ((left = true), false)
+      const still = () => (moves === this.#moves && (!told || turn === this.#turn) && !this.#life.ended) || ((left = true), false)
       const act = () => {
         const run = chosen.run
         const asking = unless(chosen, run)
-        return asking ? asking(targetId, still) : Reflect.apply(run, chosen, [targetId])
+        return asking ? asking(targetId, still, told?.as) : Reflect.apply(run, chosen, [targetId])
       }
       this.#said = said
       const running = jumps ? this.#router.jumping(act) : act()
@@ -1059,6 +1065,7 @@ export class Shell {
       const outcome = await this.#life.guard(running)
       if (left) return
       if (outcome.done) return this.redraw()
+      if (outcome.why === 'changed') return told?.ask(outcome.say)
       if (outcome.why === 'blocked') return this.notice(outcome.say)
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
