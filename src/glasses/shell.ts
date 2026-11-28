@@ -114,7 +114,7 @@ interface Recording {
   showing: object | undefined
   source: HoldSource
   hear: (sound: Sound) => void
-  noted: () => { text: string; ms: number } | undefined
+  noted: () => Noted | undefined
   note: (text: string) => void
   end: () => void
 }
@@ -141,6 +141,11 @@ const tied = (bound: Bound): { action: Action; target?: string } => {
 const aimOf = (kind: View['kind'], action: string, target?: string): string => JSON.stringify([kind, action, target ?? null])
 
 type Meanings = (action: string, target?: string) => Meant | undefined
+
+interface Noted {
+  text: string
+  gone: number
+}
 
 interface Answer {
   kind: Verdict['kind']
@@ -225,7 +230,7 @@ export class Shell {
   #deciding: Lifetime | null = null
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
-  #owed: { text: string; gone: number } | undefined
+  #owed: Noted | undefined
   #asks = 0
   #handed = false
   readonly #frames: Frames
@@ -291,7 +296,7 @@ export class Shell {
           else if (this.#deciding) this.#takeDown()
           const owed = this.#owed
           this.#owed = undefined
-          this.#carry(owed && { text: owed.text, ms: owed.gone - Date.now() })
+          this.#carry(owed)
         }
       }),
     )
@@ -643,12 +648,13 @@ export class Shell {
     } finally {
       if (moved ? this.#ofTurn || this.#asking : this.#overlaid) this.#clear(!moved || progressOf(this.#glasses).card() === this.#over)
       if (carry) this.#carry(noted)
-      else this.#owed = noted && { text: noted.text, gone: Date.now() + noted.ms }
+      else this.#owed = noted
     }
   }
 
-  #carry(noted: { text: string; ms: number } | undefined): void {
-    if (noted && noted.ms > 0) this.#show(noted.text, noted.ms)
+  #carry(noted: Noted | undefined): void {
+    const ms = noted ? noted.gone - Date.now() : 0
+    if (noted && ms > 0) this.#show(noted.text, ms)
   }
 
   #letGo(): void {
@@ -715,7 +721,7 @@ export class Shell {
       chunks,
       showing,
       source,
-      noted: () => (noted === undefined ? undefined : { text: noted, ms: gone - Date.now() }),
+      noted: () => (noted === undefined ? undefined : { text: noted, gone }),
       note: (text: string) => {
         fading?.cancel()
         noted = text
@@ -1027,12 +1033,12 @@ export class Shell {
     const ask = (row: string | undefined) => {
       const still = () => showings.current === showing && showings.onPath(showing)
       const instead = pass && this.#voice?.instead
-      if (moves !== this.#moves || !still()) return
       const asked = [
         `${chosen.say}${row === undefined ? '' : `: ${row}`}?`,
         this.#words.confirm,
         ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
       ]
+      if (moves !== this.#moves || !still() || turn !== this.#turn) return
       this.#show(asked.join('\n'))
       this.#asking = {
         yes: () => void (still() && this.#run(chosen, targetId)),

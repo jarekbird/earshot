@@ -8692,6 +8692,123 @@ describe('a hold', () => {
     },
   )
 
+  it('asks nothing of the command before when "choose this one" is said, the row came to ask first as its action ran it, and a new hold began before the shell could ask: the glasses listen', async () => {
+    const did: string[] = []
+    const made: { fake?: ReturnType<typeof world>['fake'] } = {}
+    let asked = 0
+    let armed = false
+    let risk: 'confirm' | undefined
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', ...(risk ? { risk } : {}) }],
+      blocked: () => {
+        if (armed && ++asked === 2) {
+          risk = 'confirm'
+          queueMicrotask(() => made.fake?.hold())
+        }
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    made.fake = fake
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, did, front().split(' ')[0], fake.mic]).toEqual([2, [], 'Listening', 'glasses'])
+  })
+
+  it('asks nothing of the command before when "choose this one" is said, the row came to ask first as its action ran it, and reading what the action says, to ask about it, began a new hold', async () => {
+    const did: string[] = []
+    const made: { fake?: ReturnType<typeof world>['fake'] } = {}
+    let asked = 0
+    let armed = false
+    let risk: 'confirm' | undefined
+    let hold = false
+    const act = action({
+      id: 'select',
+      say: 'Select',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', ...(risk ? { risk } : {}) }],
+      blocked: () => {
+        if (armed && ++asked === 2) {
+          risk = 'confirm'
+          hold = true
+        }
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    Object.defineProperty(act, 'say', {
+      get: () => {
+        if (hold) {
+          hold = false
+          made.fake?.hold()
+        }
+        return 'Select'
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    made.fake = fake
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([asked, did, front().split(' ')[0], fake.mic]).toEqual([2, [], 'Listening', 'glasses'])
+  })
+
+  it('does not ask about a row said by name over "Listening" when a new hold began as its action was asked whether it is blocked: for as long as a hold records, the glasses say so (E20)', async () => {
+    const did: string[] = []
+    const made: { fake?: ReturnType<typeof world>['fake'] } = {}
+    let armed = false
+    const clear = action({
+      id: 'clear',
+      say: 'Clear',
+      risk: 'confirm',
+      targets: () => [{ id: 'old', say: 'Old notes', value: 'old' }],
+      blocked: () => {
+        if (armed) {
+          armed = false
+          made.fake?.hold()
+        }
+        return null
+      },
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the old notes please',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Clear: Old notes')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'notes', actions: () => [clear], view: () => text({ body: 'Notes' }) }) })
+    made.fake = fake
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([armed, did, front().split(' ')[0], fake.mic]).toEqual([false, [], 'Listening', 'glasses'])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
@@ -10173,13 +10290,16 @@ describe('a hold', () => {
       await settle(400)
       made.shell.notice('Checking departures')
       await settle()
+      const asked: Array<string | null> = []
+      const overlay = made.glasses.overlay.bind(made.glasses)
+      made.glasses.overlay = over => (asked.push(over), overlay(over))
       made.router.replace({
         id: 'slow',
         enter: () => void vi.setSystemTime(Date.now() + 10_000),
         view: () => text({ body: 'Slow' }),
       })
       await settle(0)
-      expect(made.front()).toBe('')
+      expect([asked.includes('Checking departures'), made.front()]).toEqual([false, ''])
     })
 
     it('carries the notice over for the time it has left by then, when the next screen took a while to enter', async () => {
@@ -10223,6 +10343,25 @@ describe('a hold', () => {
       ).toThrow('no such timer')
       await settle(10_000)
       made.router.open({ id: 'about', view: () => text({ body: 'Earshot' }) })
+      await settle(0)
+      expect(made.front()).toBe('')
+    })
+
+    it('does not carry the notice over once its time is up, also when it was the microphone that took that long to close as the screen changed', async () => {
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.shell.notice('Checking departures')
+      await settle(2_000)
+      const answer = made.fake.bridge.audioControl.bind(made.fake.bridge)
+      made.fake.bridge.audioControl = async (on, source) => {
+        if (!on) vi.setSystemTime(Date.now() + 2_000)
+        return answer(on, source)
+      }
+      made.router.replace({ id: 'next', view: () => text({ body: 'Next' }) })
       await settle(0)
       expect(made.front()).toBe('')
     })
