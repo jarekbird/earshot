@@ -25,10 +25,8 @@ each version's commits say: they name what a version added, and may miss a chang
   two could run an action of the same name that asks nothing, where the row on show asks first.
 - A vote that needed both, and "choose this one" by itself, run the row on show, as a tap on it would. When
   something else is on show by the time the model answers (another row, another label or hint, another risk),
-  the shell asks before it runs the row that was meant. A lone "choose this one" ran whatever row had come under
-  the cursor. A candidate that "choose this one" gave its vote to is that row too, when it is tapped.
-- A notice shown during a hold is carried over when the next screen is on show, not as the old one is left: so
-  not when the router is closed, or when the screen that was to take its place cannot be entered.
+  the shell asks before it runs the row that was meant, and says at once when that row is gone. A lone "choose this one" ran whatever row had come under the cursor. A candidate that "choose this one" gave its vote to is that row too, when it is tapped.
+- A notice shown during a hold is carried over when the next screen is on show, not as the old one is left: so not when the router is closed, or when the screen that was to take its place cannot be entered, and not over a notice the next screen gave as it was entered.
 
 ## 0.0.63 (2026-11-26)
 

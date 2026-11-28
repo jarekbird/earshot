@@ -7302,11 +7302,11 @@ describe('a hold', () => {
   })
 
   it.each([
-    ['keeps the row on show to itself', 'kept'],
-    ['has the row on show no more', 'gone'],
+    ['asks first before the row on show', 'keeps the row on show to itself', 'kept'],
+    ['says that the row is gone, and runs the row of no other action,', 'has the row on show no more', 'gone'],
   ] as const)(
-    'asks first before the row on show when the vote was split between "choose this one" and the row by name, and the action of the list %s by now, though it showed it when the list was drawn',
-    async (_what, how) => {
+    '%s when the vote was split between "choose this one" and the row by name, and the action of the list %s by now, though it showed it when the list was drawn',
+    async (_does, _what, how) => {
       const did: string[] = []
       let now: 'there' | 'kept' | 'gone' = 'there'
       const shown = action({
@@ -7342,7 +7342,7 @@ describe('a hold', () => {
       await settle(100)
       expect([did, front(), asked.filter(option => option.say === 'Choose this one').map(option => option.same === undefined)]).toEqual([
         [],
-        how === 'kept' ? 'Clear: Old notes?\nTap to confirm' : 'Clear?\nTap to confirm',
+        how === 'kept' ? 'Clear: Old notes?\nTap to confirm' : 'That is gone',
         [false],
       ])
     },
@@ -8215,6 +8215,167 @@ describe('a hold', () => {
     fake.tap()
     await settle()
     expect(did).toHaveLength(1)
+  })
+
+  it('runs nothing when "choose this one" is said and reading what the row says by now, to see that it is still what the model was told, had the app open another screen', async () => {
+    const made: { router?: Router } = {}
+    const did: string[] = []
+    let armed = false
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
+      blocked: () => ((armed = true), null),
+      run: to => void did.push(to),
+    })
+    Object.defineProperty(open, 'targets', {
+      value: () => [
+        {
+          id: 'soup',
+          private: false,
+          get say() {
+            if (armed) {
+              armed = false
+              made.router?.open({ id: 'elsewhere', view: () => text({ body: 'Elsewhere' }) })
+            }
+            return 'Soup'
+          },
+        },
+      ],
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }) },
+    }
+    const { fake, router } = world({ voice, home: () => ({ id: 'recipes', view: () => list({ title: 'Recipes', action: open }) }) })
+    made.router = router
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([armed, did, fake.lines()[0]]).toEqual([false, [], 'Elsewhere'])
+  })
+
+  it('asks first when "choose this one" is said and the action of the list, asked whether it is blocked, came to say something else itself: the action is held to what the model was told after the app was last asked, as its row is', async () => {
+    const did: string[] = []
+    let label = 'Preview'
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Preview',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      blocked: () => {
+        if (armed) label = 'Publish'
+        return null
+      },
+      run: () => void did.push(label),
+    })
+    Object.defineProperty(act, 'say', { get: () => label })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Publish: Draft?\nTap to confirm'])
+  })
+
+  it('asks first when "choose this one" is said and the action of the list, asked whether it is blocked, came to give another hint of what it does: the hint the model read is not the one it has', async () => {
+    const did: string[] = []
+    let hint = 'Shows the draft'
+    let armed = false
+    const act = action({
+      id: 'select',
+      say: 'Send',
+      hint: 'Shows the draft',
+      targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
+      blocked: () => {
+        if (armed) hint = 'Sends the draft to everyone'
+        return null
+      },
+      run: () => void did.push(hint),
+    })
+    Object.defineProperty(act, 'hint', { get: () => hint })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: async question => {
+          armed = true
+          return { [question.options.find(option => option.say === 'Choose this one')!.id]: 1 }
+        },
+      },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', view: () => list({ title: 'Reports', action: act }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Send: Draft?\nTap to confirm'])
+  })
+
+  it('says at once that the row is gone when "choose this one" is said and the action of the list has that row no more by the time the answer comes: nothing is left to ask a tap for', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let choose = ''
+    let rows = [{ id: 'bus', say: 'Bus 12', value: 'bus' }]
+    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: question =>
+          new Promise(done => {
+            choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+            answer = done
+          }),
+      },
+    }
+    const { fake, front } = world({
+      voice,
+      home: () => ({ id: 'stops', actions: () => [open], view: () => list({ title: 'Stops', action: open }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle()
+    rows = []
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'That is gone'])
+  })
+
+  it('says at once that the row is gone when "choose this one" is said and the list, drawn again before the answer came, has that row no more: the row the model was told of is not asked a tap for either', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let choose = ''
+    let rows = [{ id: 'bus', say: 'Bus 12', value: 'bus' }]
+    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: {
+        choose: question =>
+          new Promise(done => {
+            choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+            answer = done
+          }),
+      },
+    }
+    const { fake, front, shell } = world({
+      voice,
+      home: () => ({ id: 'stops', actions: () => [open], view: () => list({ title: 'Stops', action: open }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle()
+    rows = []
+    shell.redraw()
+    await settle()
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'That is gone'])
   })
 
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
@@ -9667,6 +9828,26 @@ describe('a hold', () => {
       ).toThrow('no such timer')
       await settle()
       expect(made.front()).toBe('Timer stopped')
+    })
+
+    it('does not carry the notice over a newer one: a notice the next screen gave as it was entered is the one that stays', async () => {
+      const mine: { shell?: Shell } = {}
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      mine.shell = made.shell
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.shell.notice('Checking departures')
+      await settle()
+      made.router.replace({
+        id: 'stopped',
+        enter: () => void mine.shell?.notice('Service suspended'),
+        view: () => text({ body: 'Stopped' }),
+      })
+      await settle()
+      expect(made.front()).toBe('Service suspended')
     })
 
     it('does not carry the notice over when the router is closed: a card the app showed as its screen ended stays', async () => {

@@ -141,7 +141,7 @@ const tied = (bound: Bound): { action: Action; target?: string } => {
 const aimOf = (kind: View['kind'], action: string, target?: string): string => JSON.stringify([kind, action, target ?? null])
 
 type Meanings = (action: string, target?: string) => Meant | undefined
-type AsIs = (risk: Risk, target: TargetInfo | undefined) => boolean
+type AsTold = (risk: Risk, target: TargetInfo) => boolean
 
 interface Answer {
   kind: Verdict['kind']
@@ -494,10 +494,10 @@ export class Shell {
     return still() ? { action, target: under.id } : undefined
   }
 
-  #choose(drawn: Drawn, row: { action: Action; target: string } | undefined, said = false, pass?: () => void, asIs?: AsIs): void {
+  #choose(drawn: Drawn, row: { action: Action; target: string } | undefined, said = false, pass?: () => void, asTold?: AsTold): void {
     if (!row) return
     if (this.#own.has(drawn.screen) && !this.#shut()) return
-    void this.#start(row.action, row.target, said, pass, asIs)
+    void this.#start(row.action, row.target, said, pass, asTold)
   }
 
   notice(text: string): void {
@@ -508,6 +508,7 @@ export class Shell {
   #show(text: string, ms?: number, ofTurn = false): void {
     this.#fading?.cancel()
     this.#fading = ms === undefined ? undefined : this.#life.timeout(() => this.#clear(), ms)
+    this.#owed = undefined
     this.#asking = null
     this.#overlaid = true
     this.#ofTurn = ofTurn
@@ -949,7 +950,9 @@ export class Shell {
         const same = row.action.say === meant.label && row.action.hint === meant.hint
         if (!still()) return
         if (same && drawn === this.#drawn) {
-          return this.#choose(drawn, row, said, pass, (risk, now) => risk === meant.risk && !now?.private && now?.say === meant.say)
+          const named = () => row.action.say === meant.label && row.action.hint === meant.hint
+          const asTold: AsTold = (risk, now) => risk === meant.risk && !now.private && now.say === meant.say && named()
+          return this.#choose(drawn, row, said, pass, asTold)
         }
       }
       return this.#begin(meant.listed, meant.action, meant.target, said, pass, still, () => false)
@@ -968,12 +971,12 @@ export class Shell {
     said: boolean,
     pass: (() => void) | undefined,
     still: () => boolean,
-    asIs?: AsIs,
+    asTold?: AsTold,
   ): void {
     const row = id !== BACK && this.#own.get(this.#router.current)?.(id, targetId)
     if (!still()) return
     if (row && !this.#shut()) return
-    void this.#start(found, targetId, said, pass, asIs)
+    void this.#start(found, targetId, said, pass, asTold)
   }
 
   #jumps(chosen: Action, targetId?: string): boolean {
@@ -1001,7 +1004,7 @@ export class Shell {
     void this.#start(found)
   }
 
-  async #start(chosen: Action, targetId?: string, said = false, pass?: () => void, asIs: AsIs = () => true): Promise<void> {
+  async #start(chosen: Action, targetId?: string, said = false, pass?: () => void, asTold?: AsTold): Promise<void> {
     const moves = this.#moves
     const showings = showingsOf(this.#router)
     const showing = showings.current
@@ -1018,8 +1021,10 @@ export class Shell {
     }
     const target = targets?.find(candidate => candidate.id === targetId)
     const risk = target?.risk ?? chosen.risk
+    const whole = asTold && target ? asTold(risk, target) : true
     if (moves !== this.#moves) return
-    if (asIs(risk, target) && (risk === 'safe' || (risk === 'voice' && !said))) return this.#run(chosen, targetId, said)
+    if (asTold && !target) return this.notice(this.#words.gone)
+    if (whole && (risk === 'safe' || (risk === 'voice' && !said))) return this.#run(chosen, targetId, said)
     const still = () => showings.current === showing && showings.onPath(showing)
     const instead = pass && this.#voice?.instead
     if (moves !== this.#moves || !still()) return
