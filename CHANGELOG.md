@@ -6,7 +6,7 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
-## 0.0.64 (2026-11-27)
+## 0.0.65 (2026-11-28)
 
 - Live speech from Flux numbers the turns it tells itself, one by one and on across lines. Before, an id was made
   from the speech service's own number, and one number gone wild hid every turn after it, for the rest of the
@@ -14,6 +14,14 @@ each version's commits say: they name what a version added, and may miss a chang
 - A turn the service numbers more than 2^32 ahead of the newest of its line is not told: no line has that many.
 - `Turn.id` still counts up and stays the same while a turn grows. Where the service's numbers skip, the ids no
   longer do.
+
+## 0.0.64 (2026-11-28)
+
+- Every action says its `risk`: `safe`, `confirm` or `voice`. An action without one counted as `safe`, so it ran
+  at once whenever the navigator's model was sure of it, though the model reads names and context that someone
+  else may have written. An action made without a risk is now refused, by the types and when it is made.
+- **An app must** give each `action({ ... })` a `risk`. `safe` keeps what an action without one did, `voice` asks
+  for a tap to confirm when words chose it, and `confirm` asks from a touch as well.
 
 ## 0.0.63 (2026-11-26)
 
