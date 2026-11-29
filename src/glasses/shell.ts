@@ -951,7 +951,7 @@ export class Shell {
         hasNext: index < agents.length - 1,
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
         ...(first.screen ? { screen: first.screen } : {}),
-        ...(line ? { [WROTE]: (kept: boolean) => (kept || other() ? line : undefined) } : {}),
+        ...(line ? { [WROTE]: (kept: boolean) => ((own && kept) || other() ? line : undefined) } : {}),
         [LEFT]: () => began !== this.#moves,
         [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
       }

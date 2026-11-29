@@ -12970,6 +12970,38 @@ describe('a hold', () => {
     expect([offered.includes('Open: Soup'), told]).toEqual([true, undefined])
   })
 
+  it('tells the model of an agent of the app the line about the row under the cursor when that row is still under the cursor, though the app took a row before it off the list while the agent was at work: the line goes only when the shell would not write it now, whatever an action the agent hands on stands for by then', async () => {
+    const mine: { shell?: Shell } = {}
+    let told: string | undefined = 'none'
+    let rows = [
+      { id: 'tea', say: 'Tea', value: 'tea' },
+      { id: 'soup', say: 'Soup', value: 'soup' },
+    ]
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: () => {} })
+    const second = navigator({ choose: async question => ((told = question.screen), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'find the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          rows = rows.slice(1)
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({ id: 'kitchen', actions: () => [open], view: () => list({ title: 'Kitchen', action: open }) })
+    await settle()
+    fake.down()
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(told).toBe('Selected: Soup')
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
