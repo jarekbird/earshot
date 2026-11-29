@@ -233,7 +233,7 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
-  #wrote: { row: TargetInfo; plain: string } | undefined
+  #wrote: { row: TargetInfo; line: string } | undefined
   #shows = 0
   #asks = 0
   #handed = false
@@ -488,11 +488,12 @@ export class Shell {
                         const kept = read(() => under.private)
                         return { private: kept, say, label, hint, risk }
                       }
-                      const written = (kept: boolean) => {
+                      const after = (first: boolean) => {
+                        const kept = first || reading(() => under.private) !== false
                         const wrote = this.#wrote
-                        return wrote && (kept || wrote.row !== under) ? wrote.plain : undefined
+                        return { kept, line: wrote && (kept || wrote.row !== under) ? wrote.line : undefined }
                       }
-                      return { listed, action: name, target: under.id, told, written }
+                      return { listed, action: name, target: under.id, told, after }
                     },
                   },
                 ),
@@ -887,7 +888,7 @@ export class Shell {
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const plain = current.context?.() ?? ''
-    this.#wrote = under && selected ? { row: under, plain: plain.slice(-ITEM_LIMIT) } : undefined
+    this.#wrote = under && selected ? { row: under, line: selected } : undefined
     return [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
   }
 

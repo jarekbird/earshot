@@ -71,7 +71,7 @@ interface ToldOf {
 }
 interface Stands extends Under {
   told: () => ToldOf
-  written: (kept: boolean) => string | undefined
+  after: (kept: boolean) => { kept: boolean; line: string | undefined }
 }
 export interface Meant extends Under {
   told: ToldOf
@@ -162,24 +162,32 @@ function asking(heard: Heard): Asked {
   const over = () => heard.life?.ended === true
   const join = () => {
     const stood = new Map<string, Meant>()
-    for (const [from, { told, written, ...under }] of standing) {
+    for (const [from, { told, after, ...under }] of standing) {
       const stands = { ...under, told: told() }
-      const kept = stands.told.private !== false
-      const bare = written(kept)
       stood.set(from.id, stands)
-      if (bare !== undefined) {
-        if (bare) question.screen = bare
+      const first = stands.told.private !== false
+      const to = first || over() ? undefined : offering(stands.action, stands.target)
+      const named = to && sources.get(to)
+      const one = to !== undefined && named !== undefined && oneChoice(to, named, stands, over)
+      if (over()) continue
+      const { kept, line } = after(first)
+      const screen = question.screen
+      if (line !== undefined && screen !== undefined) {
+        const rest = screen.endsWith(line) ? screen.slice(0, -line.length).replace(/\n$/, '') : line.endsWith(screen) ? '' : screen
+        if (rest) question.screen = rest
         else delete question.screen
       }
       if (kept) {
-        const from = (option: Option) => sources.get(option)
-        const named = options.filter(option => from(option)?.action === stands.listed && from(option)?.row?.id === stands.target)
+        const names = (option: Option) => {
+          const source = sources.get(option)
+          if (!source?.row || option.action !== stands.action || option.target !== stands.target) return false
+          const { row } = source
+          return source.action === stands.listed || reading(() => row.private) !== false
+        }
+        const named = options.filter(names)
         for (const option of named) meanings.delete(option.id)
         options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
-      }
-      const to = kept || over() ? undefined : offering(stands.action, stands.target)
-      const named = to && sources.get(to)
-      if (to && named && oneChoice(to, named, stands, over)) from.same = to.id
+      } else if (one) from.same = to.id
     }
     return stood
   }
@@ -240,13 +248,17 @@ export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as:
       const chosen = stood?.get(from)
       if (chosen) meant(chosen, as)
     }
-    const said = saidByName(fitting, stood)
+    const said = saidByName(
+      fitting.filter(option => question.options.includes(option)),
+      stood,
+    )
     const named = said && meanings.get(said.id)
     if (said && named !== undefined) {
       if (named !== PASS && named !== NONE && said.by.every(by => stood?.has(by))) for (const by of said.by) tell(by, named)
       return verdictOf(named)
     }
     stood ??= join()
+    if (heard.life?.ended) return { kind: 'none' }
     const same = question.options.flatMap(option => (option.same === undefined ? [] : [[option.id, option.same]]))
     const chances = { ...(await model.choose(question, heard.life)) }
     const needed = new Map<string, string>()
