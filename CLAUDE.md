@@ -7,7 +7,8 @@ against it. `check`, `sim` and the relay's Node server need Node.
 
 ## Rules
 
-Checks cite these IDs. Changing one needs Jarek's OK.
+Checks cite these IDs. Changing one needs Jarek's OK. A rule is what every feature must obey. What one feature or one
+module must do is no rule: it is written in `docs/design.md` and held by its tests. An ID that left is not used again.
 
 - **E1** Only `src/glasses` imports the Even SDK. The rest runs anywhere.
 - **E2** The framework connects only to hosts the app lists: it holds no address of its own, and only
@@ -24,24 +25,10 @@ Checks cite these IDs. Changing one needs Jarek's OK.
 - **E10** Double tap goes up. The stack is the path from home to the screen on show, never a history. A screen opens
   as a child of the one on show; a jump from anywhere (an action of the app, a rolling item, an alert) replaces the
   path.
-- **E11** A page the glasses are known to show is rebuilt only when its boxes, its pictures' boxes or its menu change.
-  Text and brightness change in place, and the overlay rebuilds nothing. A page that is not known is built: the
-  first one, one that an earlier load of the app left, and the next after a rebuild the glasses refused.
-- **E12** After an `await`, the shell runs nothing and asks no further agent unless the command, the screen and the
-  target are still the ones it began with: an answer that was for another screen is dropped. It may still say what
-  was already done or tried (what an agent that handled the words has to say, why an action that ran could not
-  finish), and it draws the screen on show again.
-- **E13** The relay's hosts, the Node server and the example's Worker, are one server: each only hands requests to
-  `relay`, and a setting or a feature of one is in the other in the same change. Only where a host listens, and how
-  it takes and opens a WebSocket, is its own.
 - **E14** Input that Earshot could not read in full runs nothing. A gesture, a pick or a value it does not know,
   cannot parse, or stopped reading before the end of, is no input: never a default, never a guess.
 - **E15** A touch acts only on what the glasses are known to show: not on a row a notice still covers, and not as
   the answer to a question that is not on show yet.
-- **E20** While the shell records for a hold, "Listening" is what it has the glasses show. Nothing is drawn over it:
-  a notice goes under it, and a hold that cannot go on ends and lets go of the microphone. Leaving the app ends the
-  hold and what still waits on its words. A microphone Earshot opened is closed once nothing listens, in whatever
-  order the opens, the closes and the glasses' answers to them came.
 - **E21** Every action says its risk, and none is taken for safe. One that is not `safe` never runs on the
   navigator's word alone: when words chose it, also through a list they led to, it asks first and only a tap
   confirms.
@@ -67,6 +54,7 @@ and this section and the skills are not its to run.
 Follow skill `develop` for every feature and fix; it reviews with skill `review-loop` and ends with skill `release`.
 Write each test first and see it fail. `npm run check` before every commit.
 Nothing reaches `main` but through a pull request with every required check green, and no agent merges on its own. When
-Jarek corrects an agent, make the correction a rule here and a check, as high up as it can go: architecture, types,
-tests, then prose. The repository is public: no secrets, and nothing about the apps that use it beyond what their own
-READMEs say.
+Jarek corrects an agent, make the correction a check, as high up as it can go: architecture, types, then tests. What
+it asks of one feature or one module is written in `docs/design.md`, never added to the rules; propose a rule only for
+what every feature must obey. The repository is public: no secrets, and nothing about the apps that use it beyond what
+their own READMEs say.
