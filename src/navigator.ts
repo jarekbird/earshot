@@ -171,16 +171,17 @@ function asking(heard: Heard): Asked {
       const one = to !== undefined && named !== undefined && oneChoice(to, named, stands, over)
       if (over()) continue
       const { kept, line } = after(first)
+      if (kept && !first) stands.told.private = true
       const screen = question.screen
       if (line !== undefined && screen !== undefined) {
-        const rest = screen.endsWith(line) ? screen.slice(0, -line.length).replace(/\n$/, '') : line.endsWith(screen) ? '' : screen
+        const rest = `\n${screen}\n`.split(`\n${line}\n`).join('\n').slice(1, -1)
         if (rest) question.screen = rest
         else delete question.screen
       }
       if (kept) {
         const names = (option: Option) => {
           const source = sources.get(option)
-          if (!source?.row || option.action !== stands.action || option.target !== stands.target) return false
+          if (!source?.row || option.target !== stands.target) return false
           const { row } = source
           return source.action === stands.listed || reading(() => row.private) !== false
         }
@@ -248,17 +249,22 @@ export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as:
       const chosen = stood?.get(from)
       if (chosen) meant(chosen, as)
     }
-    const said = saidByName(
-      fitting.filter(option => question.options.includes(option)),
-      stood,
-    )
-    const named = said && meanings.get(said.id)
-    if (said && named !== undefined) {
+    const outright = (): Verdict | undefined => {
+      if (heard.life?.ended) return { kind: 'none' }
+      const left = fitting.filter(option => question.options.includes(option))
+      const said = saidByName(left, stood)
+      const named = said && meanings.get(said.id)
+      if (!said || named === undefined) return undefined
       if (named !== PASS && named !== NONE && said.by.every(by => stood?.has(by))) for (const by of said.by) tell(by, named)
       return verdictOf(named)
     }
-    stood ??= join()
-    if (heard.life?.ended) return { kind: 'none' }
+    const first = outright()
+    if (first) return first
+    if (!stood) {
+      stood = join()
+      const second = outright()
+      if (second) return second
+    }
     const same = question.options.flatMap(option => (option.same === undefined ? [] : [[option.id, option.same]]))
     const chances = { ...(await model.choose(question, heard.life)) }
     const needed = new Map<string, string>()

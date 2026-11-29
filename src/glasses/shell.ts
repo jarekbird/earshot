@@ -888,8 +888,9 @@ export class Shell {
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const plain = current.context?.() ?? ''
-    this.#wrote = under && selected ? { row: under, line: selected } : undefined
-    return [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
+    const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
+    this.#wrote = under && selected ? { row: under, line: selected.slice(-screen.length) } : undefined
+    return screen
   }
 
   async #ask(

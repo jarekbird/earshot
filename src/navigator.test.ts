@@ -442,9 +442,11 @@ describe('the navigator', () => {
     })
 
     it.each([
-      ['what is left of it where the screen text was cut short', 'cted: Welcome', undefined],
+      ['the line where it is all there is', 'Selected: Welcome', undefined],
       ['nothing where an agent wrote something else of the screen', 'Kitchen inventory', 'Kitchen inventory'],
+      ['nothing where what is written only ends as the line does', 'Welcome', 'Welcome'],
       ['the line and the break before it', 'Notes of the week\nSelected: Welcome', 'Notes of the week'],
+      ['the line from between what stands before and after it', 'Notes\nSelected: Welcome\nKitchen', 'Notes\nKitchen'],
     ] as const)('take out of what the model is told of the screen, for a row that turned out to be kept, %s', (_what, screen, left) => {
       const kept = Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
         [SAME]: () => ({
