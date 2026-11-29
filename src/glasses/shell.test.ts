@@ -12668,7 +12668,7 @@ describe('a hold', () => {
     expect([during, models]).toEqual([0, 0])
   })
 
-  it('E22: runs the row on show for "choose this one" when an agent of the app hands its navigator a list of actions it picked out before the app drew another list: an action of the shell\'s among them is the one the shell would hand over now, and its line about the row that was under the cursor goes', async () => {
+  it('E22: asks first before the row its model was asked about when an agent of the app hands its navigator a "choose this one" it picked out before the app drew another list: the action is handed on as the agent picked it, it stands for the row it stood for then, and the shell\'s line about that row goes', async () => {
     const mine: { shell?: Shell } = {}
     const did: string[] = []
     let told: string | undefined = 'none'
@@ -12708,13 +12708,13 @@ describe('a hold', () => {
         },
       ],
     }
-    const { fake, router, shell } = world({ voice })
+    const { fake, router, shell, front } = world({ voice })
     mine.shell = shell
     router.open({ id: 'kitchen', view: () => now })
     await settle()
     await say(fake)
     await settle(100)
-    expect([told, did, offered.includes('Move down')]).toEqual([undefined, ['other egg'], false])
+    expect([told, did, offered.includes('Move down'), front()]).toEqual([undefined, [], false, 'Open: Soup?\nTap to confirm'])
   })
 
   it('tells the model of an agent of the app nothing of the screen when the agent hands its navigator an empty text of the screen, though the shell handed it none and the screen has one by then: no text and an empty text are not the same, and what an agent wrote stays', async () => {
@@ -12766,41 +12766,6 @@ describe('a hold', () => {
     await say(fake)
     await settle(100)
     expect([offered.includes('Keep as a note'), offered.includes('Delete the note')]).toEqual([true, false])
-  })
-
-  it('offers the model of an agent of the app no "choose this one" when the agent picked it out and an action of the app has that id by the time its navigator is asked: the shell\'s action gives way only to one of the shell\'s', async () => {
-    const mine: { shell?: Shell } = {}
-    let offered: string[] = []
-    const open = action({
-      id: 'open',
-      say: 'Open',
-      risk: 'safe',
-      targets: () => [{ id: 'one', say: 'Soup', value: 'soup' }],
-      run: () => {},
-    })
-    let extra: Action[] = []
-    const second = navigator({ choose: async question => ((offered = question.options.map(option => option.say)), {}) })
-    const voice: VoiceOptions = {
-      transcribe: async () => 'tell me more of this',
-      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
-      agents: [
-        async heard => {
-          const picked = heard.actions.filter(found => found.say === 'Choose this one')
-          const [choose] = picked
-          await Promise.resolve()
-          extra = choose ? [action({ id: choose.id, say: 'Erase all', risk: 'confirm', run: () => {} })] : []
-          mine.shell?.redraw()
-          return second({ ...heard, actions: picked })
-        },
-      ],
-    }
-    const { fake, router, shell } = world({ voice })
-    mine.shell = shell
-    router.open({ id: 'kitchen', actions: () => extra, view: () => list({ title: 'Kitchen', action: open }) })
-    await settle()
-    await say(fake)
-    await settle(100)
-    expect(offered.filter(say => say === 'Erase all' || say === 'Choose this one')).toEqual([])
   })
 
   it("offers the model of an agent of the app the action a tap was bound to when the agent picked it out, as it picked it, though the app has bound another of the same id by the time its navigator is asked: an action a tap is bound to is the app's, not the shell's", async () => {
@@ -12889,6 +12854,44 @@ describe('a hold', () => {
       expect([told, offered.includes('Open the oven')]).toEqual(['Kitchen', true])
     },
   )
+
+  it('tells the model of an agent of the app nothing of the row that came under the cursor while the agent was at work: when the app put its rows in another order and the agent hands on what it heard, "choose this one" is not counted with the row under the cursor now, and the line about the row that was there goes', async () => {
+    const mine: { shell?: Shell } = {}
+    let counted: string | undefined = 'none'
+    let told: string | undefined = 'none'
+    const rows = [
+      { id: 'soup', say: 'Soup', value: 'soup' },
+      { id: 'tea', say: 'Tea', value: 'tea' },
+    ]
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: () => {} })
+    const second = navigator({
+      choose: async question => {
+        const choose = question.options.find(option => option.say === 'Choose this one')
+        counted = question.options.find(option => option.id === choose?.same)?.target
+        told = question.screen
+        return {}
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'find the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          rows.reverse()
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({ id: 'kitchen', actions: () => [open], view: () => list({ title: 'Kitchen', action: open }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([counted === 'tea', told]).toEqual([false, undefined])
+  })
 
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}

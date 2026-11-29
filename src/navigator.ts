@@ -61,8 +61,6 @@ export const NOTE = Symbol('where a navigator says which row "choose this one" s
 type Noted = (stood: Meant, of: object) => void
 export const WROTE = Symbol('what the shell wrote of the row under the cursor, where it has to go')
 type Wrote = (kept: boolean) => { line: string; whole: string } | undefined
-export type Fresh = (given: Heard) => { actions: readonly Action[]; wrote: Wrote } | undefined
-export const FRESH = Symbol('what a navigator hears, as it is now, where the agent that hands it on has waited')
 export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
 interface Under {
   listed: Action
@@ -92,7 +90,6 @@ interface Asked {
   join: () => Map<string, Meant>
   over: () => boolean
   keptNow: ReadonlySet<string>
-  actions: readonly Action[]
 }
 interface Source {
   action: Action
@@ -111,8 +108,7 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
   return { question, meanings, stood: join() }
 }
 
-function asking(heard: Heard, now?: ReturnType<Fresh>): Asked {
-  const actions = now?.actions ?? heard.actions
+function asking(heard: Heard): Asked {
   const meanings = new Map<string, Meaning>()
   const options: Option[] = []
   let length = heard.words.length + (heard.screen?.length ?? 0)
@@ -147,10 +143,10 @@ function asking(heard: Heard, now?: ReturnType<Fresh>): Asked {
     }
   }
 
-  for (const id of STANDARD) actions.filter(action => action.id === id).forEach(offerAction)
+  for (const id of STANDARD) heard.actions.filter(action => action.id === id).forEach(offerAction)
   if (heard.hasNext) offer(PASS, { say: heard.otherwise ?? 'Not a navigation command', role: 'pass' })
   offer(NONE, { say: 'None of these', role: 'none' })
-  actions.filter(action => !STANDARD.includes(action.id)).forEach(offerAction)
+  heard.actions.filter(action => !STANDARD.includes(action.id)).forEach(offerAction)
 
   let full = false
   const rolling = heard.rolling.filter(item => !offered.has(`${item.action.id}\n${item.target}`))
@@ -165,7 +161,7 @@ function asking(heard: Heard, now?: ReturnType<Fresh>): Asked {
   }
   const offering = (action: string, target?: string) => options.find(option => option.action === action && option.target === target)
   const standing = new Map<Option, Stands>()
-  for (const action of actions as readonly Standing[]) {
+  for (const action of heard.actions as readonly Standing[]) {
     const stands = action[SAME]?.()
     const from = stands && offering(action.id)
     if (stands && from) standing.set(from, stands)
@@ -200,7 +196,7 @@ function asking(heard: Heard, now?: ReturnType<Fresh>): Asked {
         options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
       } else if (one) from.same = to.id
     }
-    const wrote = over() ? undefined : (now ? now.wrote : (heard as Heard & { [WROTE]?: Wrote })[WROTE])?.(hidden)
+    const wrote = over() ? undefined : (heard as Heard & { [WROTE]?: Wrote })[WROTE]?.(hidden)
     const screen = question.screen
     if (wrote && screen !== undefined) {
       const bare = wrote.whole.slice(0, -wrote.line.length).replace(/\n$/, '')
@@ -211,7 +207,7 @@ function asking(heard: Heard, now?: ReturnType<Fresh>): Asked {
     }
     return stood
   }
-  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join, over, keptNow, actions }
+  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join, over, keptNow }
 }
 
 function without(text: string, line: string, put: string): string {
@@ -272,10 +268,9 @@ function saidByName(
 
 export function navigator(model: NavigatorModel): Agent {
   return async heard => {
-    const now = (heard as Heard & { [FRESH]?: Fresh })[FRESH]?.(heard)
     const meant = (heard as Heard & { [NOTE]?: Noted })[NOTE] ?? (() => {})
-    const { question, meanings, standing, join, over, keptNow, actions } = asking(heard, now)
-    const fitting = saidOutright(question, actions)
+    const { question, meanings, standing, join, over, keptNow } = asking(heard)
+    const fitting = saidOutright(question, heard.actions)
     const apart = !fitting.some(option => standing.has(option.id))
     if (over()) return { kind: 'none' }
     let stood = apart ? undefined : join()

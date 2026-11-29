@@ -6,13 +6,10 @@ import {
   LEFT,
   matchWords,
   navigator,
-  FRESH,
   NOTE,
   SAME,
   WROTE,
   type Agent,
-  type Fresh,
-  type Heard,
   type Meant,
   type NavigatorModel,
   type Pick,
@@ -257,7 +254,6 @@ export class Shell {
   #inputs = 0
   #asks = 0
   #handed = false
-  readonly #made = new WeakSet<Action>()
   readonly #frames: Frames
   #pending: number[] = []
   #moves = 0
@@ -517,7 +513,6 @@ export class Shell {
                 ),
               ]
     const taken = new Set(actions.map(a => a.id))
-    if (view.kind !== 'boxes') for (const made of own) this.#made.add(made)
     return [...actions, ...own.filter(a => !taken.has(a.id) && (taken.add(a.id), true))]
   }
 
@@ -945,29 +940,18 @@ export class Shell {
       const offered = this.#reachable()
       const first = { ...this.#context(), actions: offered, rolling: voice.rolling?.items() ?? [] }
       const own = navigate && index === 0
-      const shown = ({ screen, wrote }: { screen: string; wrote?: { line: string; whole: string } }) => ({
-        ...(screen ? { screen } : {}),
-        ...(wrote ? { [WROTE]: (kept: boolean) => (kept ? wrote : undefined) } : {}),
-      })
+      const line = first.wrote
+      const other = () => this.#selected(true) !== first.selected
       const heard = {
         ...said,
         actions: first.actions,
         rolling: first.rolling,
         hasNext: index < agents.length - 1,
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
-        ...shown(first),
+        ...(first.screen ? { screen: first.screen } : {}),
+        ...(line ? { [WROTE]: (kept: boolean) => (kept || other() ? line : undefined) } : {}),
         [LEFT]: () => began !== this.#moves,
         [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
-        [FRESH]: (heard: Heard): ReturnType<Fresh> => {
-          if (own || began !== this.#moves || said.life.ended) return undefined
-          const line = first.wrote
-          const other = line && this.#selected(true) !== first.selected
-          const mine = this.#reachable().filter(found => this.#made.has(found))
-          return {
-            actions: heard.actions.flatMap(given => (this.#made.has(given) ? mine.filter(found => found.id === given.id) : [given])),
-            wrote: kept => (kept || other ? line : undefined),
-          }
-        },
       }
       if (gone()) throw new LifetimeEnded()
       if (!own) this.#handed = true
