@@ -280,7 +280,9 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: false, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, line: undefined }),
+          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          row: notes[0],
+          left: () => false,
         }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
@@ -331,7 +333,9 @@ describe('the navigator', () => {
                   hint: open.hint,
                   risk: open.risk,
                 }),
-                after: (kept: boolean) => ({ kept, line: undefined }),
+                after: (kept: boolean) => ({ kept, wrote: undefined }),
+                row: notes[0],
+                left: () => false,
               },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
@@ -343,7 +347,9 @@ describe('the navigator', () => {
           action: 'open',
           target: 'voice',
           told: () => ({ private: true, say: 'Voice', label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, line: undefined }),
+          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          row: notes[0],
+          left: () => false,
         }),
       })
       const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))
@@ -370,7 +376,9 @@ describe('the navigator', () => {
           action: 'cook',
           target: 'soup',
           told: () => ({ private: false, say: 'Soup', label: 'Cook', hint: undefined, risk: UNREAD }),
-          after: (kept: boolean) => ({ kept, line: undefined }),
+          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          row: notes[0],
+          left: () => false,
         }),
       })
       const { question } = questionFor(heard('x', { actions: [reached, standing, back, home], rolling: [] }))
@@ -387,7 +395,9 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: false, say: UNREAD, label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, line: undefined }),
+          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          row: notes[0],
+          left: () => false,
         }),
       })
       const { question } = questionFor(heard('x', { actions: [open, standing, back, home], rolling: [] }))
@@ -404,7 +414,9 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: UNREAD, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, line: undefined }),
+          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          row: notes[0],
+          left: () => false,
         }),
       })
       let asked = 0
@@ -426,7 +438,9 @@ describe('the navigator', () => {
             action: 'open',
             target: 'welcome',
             told: () => ({ private: hidden, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-            after: (kept: boolean) => ({ kept, line: kept ? 'Selected: Welcome' : undefined }),
+            row: notes[0],
+            left: () => false,
+            after: (kept: boolean) => ({ kept, wrote: kept ? { line: 'Selected: Welcome', whole: 'Selected: Welcome' } : undefined }),
           }),
         })
       const hears = (hidden: boolean) => heard('x', { actions: [open, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' })
@@ -442,23 +456,51 @@ describe('the navigator', () => {
     })
 
     it.each([
-      ['the line where it is all there is', 'Selected: Welcome', undefined],
-      ['nothing where an agent wrote something else of the screen', 'Kitchen inventory', 'Kitchen inventory'],
-      ['nothing where what is written only ends as the line does', 'Welcome', 'Welcome'],
-      ['the line and the break before it', 'Notes of the week\nSelected: Welcome', 'Notes of the week'],
-      ['the line from between what stands before and after it', 'Notes\nSelected: Welcome\nKitchen', 'Notes\nKitchen'],
-    ] as const)('take out of what the model is told of the screen, for a row that turned out to be kept, %s', (_what, screen, left) => {
-      const kept = Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
-        [SAME]: () => ({
-          listed: open,
-          action: 'open',
-          target: 'welcome',
-          told: () => ({ private: true, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-          after: () => ({ kept: true, line: 'Selected: Welcome' }),
-        }),
-      })
-      expect(questionFor(heard('x', { actions: [open, kept, back, home], rolling: [], screen })).question.screen).toBe(left)
-    })
+      ['the line where it is all there is', 'Selected: Welcome', 'Selected: Welcome', undefined],
+      ['nothing where an agent wrote something else of the screen', 'Selected: Welcome', 'Kitchen inventory', 'Kitchen inventory'],
+      ['nothing where what is written only ends as the line does', 'Selected: Welcome', 'Welcome', 'Welcome'],
+      [
+        'the line and the break before it',
+        'Notes of the week\nSelected: Welcome',
+        'Notes of the week\nSelected: Welcome',
+        'Notes of the week',
+      ],
+      ['the line from what an agent wrote around it', 'Selected: Welcome', 'Notes\nSelected: Welcome\nKitchen', 'Notes\nKitchen'],
+      [
+        'only the line the shell added, where the app wrote one like it before',
+        'Selected: Welcome\nNotes\nSelected: Welcome',
+        'Selected: Welcome\nNotes\nSelected: Welcome',
+        'Selected: Welcome\nNotes',
+      ],
+      [
+        'the line the shell added from every copy of what it wrote, where an agent wrote that twice',
+        'Notes\nSelected: Welcome',
+        'Notes\nSelected: Welcome\nNotes\nSelected: Welcome\nKitchen',
+        'Notes\nNotes\nKitchen',
+      ],
+      [
+        'every line like it where what the shell wrote is no longer there as it was',
+        'Notes\nSelected: Welcome',
+        'Selected: Welcome\nSelected: Welcome\nKitchen',
+        'Kitchen',
+      ],
+    ] as const)(
+      'take out of what the model is told of the screen, for a row that turned out to be kept, %s',
+      (_what, whole, screen, left) => {
+        const kept = Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
+          [SAME]: () => ({
+            listed: open,
+            action: 'open',
+            target: 'welcome',
+            row: notes[0],
+            left: () => false,
+            told: () => ({ private: true, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+            after: () => ({ kept: true, wrote: { line: 'Selected: Welcome', whole } }),
+          }),
+        })
+        expect(questionFor(heard('x', { actions: [open, kept, back, home], rolling: [], screen })).question.screen).toBe(left)
+      },
+    )
 
     it("leave in the question a row of the same names that another action offers and does not keep to itself, when the row under the cursor is kept: that row is the other action's to tell, as on `main`", () => {
       const listed = action({ id: 'open', say: 'Open note', targets: () => notes.map(note => ({ ...note, private: true })), run: () => {} })
@@ -468,7 +510,9 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: true, say: 'Welcome', label: 'Open note', hint: undefined, risk: 'safe' as const }),
-          after: () => ({ kept: true, line: undefined }),
+          row: notes[0],
+          left: () => false,
+          after: () => ({ kept: true, wrote: undefined }),
         }),
       })
       const { question } = questionFor(heard('x', { actions: [open, kept, back, home], rolling: [] }))

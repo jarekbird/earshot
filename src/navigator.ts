@@ -70,8 +70,10 @@ interface ToldOf {
   risk: Risk | typeof UNREAD
 }
 interface Stands extends Under {
-  told: () => ToldOf
-  after: (kept: boolean) => { kept: boolean; line: string | undefined }
+  row: TargetInfo
+  told: (over: () => boolean) => ToldOf
+  after: (kept: boolean) => { kept: boolean; wrote: { line: string; whole: string } | undefined }
+  left: () => boolean
 }
 export interface Meant extends Under {
   told: ToldOf
@@ -82,6 +84,7 @@ interface Asked {
   meanings: Map<string, Meaning>
   standing: ReadonlySet<string>
   join: () => Map<string, Meant>
+  over: () => boolean
 }
 interface Source {
   action: Action
@@ -159,40 +162,49 @@ function asking(heard: Heard): Asked {
     if (stands && from) standing.set(from, stands)
   }
   const question: Question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
-  const over = () => heard.life?.ended === true
+  const over = () => heard.life?.ended === true || [...standing.values()].some(stands => stands.left())
   const join = () => {
     const stood = new Map<string, Meant>()
-    for (const [from, { told, after, ...under }] of standing) {
-      const stands = { ...under, told: told() }
+    for (const [from, { told, after, left: _, row: under, ...names }] of standing) {
+      const stands = { ...names, told: told(over) }
       stood.set(from.id, stands)
       const first = stands.told.private !== false
       const to = first || over() ? undefined : offering(stands.action, stands.target)
       const named = to && sources.get(to)
       const one = to !== undefined && named !== undefined && oneChoice(to, named, stands, over)
       if (over()) continue
-      const { kept, line } = after(first)
+      const { kept, wrote } = after(first)
       if (kept && !first) stands.told.private = true
       const screen = question.screen
-      if (line !== undefined && screen !== undefined) {
-        const rest = `\n${screen}\n`.split(`\n${line}\n`).join('\n').slice(1, -1)
+      if (wrote && screen !== undefined) {
+        const bare = wrote.whole.slice(0, -wrote.line.length).replace(/\n$/, '')
+        const whole = `\n${screen}\n`.includes(`\n${wrote.whole}\n`)
+        const rest = whole ? without(screen, wrote.whole, bare) : without(screen, wrote.line, '')
         if (rest) question.screen = rest
         else delete question.screen
       }
       if (kept) {
-        const names = (option: Option) => {
-          const source = sources.get(option)
-          if (!source?.row || option.target !== stands.target) return false
-          const { row } = source
-          return source.action === stands.listed || reading(() => row.private) !== false
+        const built = (option: Option) => {
+          const row = sources.get(option)?.row
+          if (!row || row === under) return row === under
+          if (option.target !== stands.target) return false
+          return sources.get(option)?.action === stands.listed || reading(() => row.private) !== false
         }
-        const named = options.filter(names)
+        const named = options.filter(built)
         for (const option of named) meanings.delete(option.id)
         options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
       } else if (one) from.same = to.id
     }
     return stood
   }
-  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join }
+  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join, over }
+}
+
+function without(text: string, line: string, put: string): string {
+  const [found, instead] = [`\n${line}\n`, put ? `\n${put}\n` : '\n']
+  let rest = `\n${text}\n`
+  while (rest.includes(found)) rest = rest.replace(found, instead)
+  return rest.slice(1, -1)
 }
 
 function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint, risk } }: Meant, over: () => boolean): boolean {
@@ -240,17 +252,17 @@ export function navigator(model: NavigatorModel): Agent {
 
 export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as: Pick) => void): Agent {
   return async heard => {
-    const { question, meanings, standing, join } = asking(heard)
+    const { question, meanings, standing, join, over } = asking(heard)
     const fitting = saidOutright(question, heard.actions)
     const apart = !fitting.some(option => standing.has(option.id))
-    if (heard.life?.ended) return { kind: 'none' }
+    if (over()) return { kind: 'none' }
     let stood = apart ? undefined : join()
     const tell = (from: string, as: Pick) => {
       const chosen = stood?.get(from)
       if (chosen) meant(chosen, as)
     }
     const outright = (): Verdict | undefined => {
-      if (heard.life?.ended) return { kind: 'none' }
+      if (over()) return { kind: 'none' }
       const left = fitting.filter(option => question.options.includes(option))
       const said = saidByName(left, stood)
       const named = said && meanings.get(said.id)

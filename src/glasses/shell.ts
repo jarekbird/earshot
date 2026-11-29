@@ -233,7 +233,7 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
-  #wrote: { row: TargetInfo; line: string } | undefined
+  #wrote: { row: TargetInfo; line: string; whole: string } | undefined
   #shows = 0
   #asks = 0
   #handed = false
@@ -477,9 +477,9 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      const told = () => {
-                        const moves = this.#moves
-                        const read = <T>(of: () => T) => (moves === this.#moves ? reading(of) : UNREAD)
+                      const began = this.#moves
+                      const told = (over: () => boolean) => {
+                        const read = <T>(of: () => T) => (over() ? UNREAD : reading(of))
                         const say = read(() => under.say)
                         const label = read(() => listed.say)
                         const hint = read(() => listed.hint)
@@ -491,9 +491,9 @@ export class Shell {
                       const after = (first: boolean) => {
                         const kept = first || reading(() => under.private) !== false
                         const wrote = this.#wrote
-                        return { kept, line: wrote && (kept || wrote.row !== under) ? wrote.line : undefined }
+                        return { kept, wrote: wrote && (kept || wrote.row !== under) ? wrote : undefined }
                       }
-                      return { listed, action: name, target: under.id, told, after }
+                      return { listed, action: name, target: under.id, row: under, told, after, left: () => began !== this.#moves }
                     },
                   },
                 ),
@@ -889,7 +889,7 @@ export class Shell {
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const plain = current.context?.() ?? ''
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
-    this.#wrote = under && selected ? { row: under, line: selected.slice(-screen.length) } : undefined
+    this.#wrote = under && selected ? { row: under, line: selected.slice(-screen.length), whole: screen } : undefined
     return screen
   }
 

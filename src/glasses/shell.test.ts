@@ -11241,6 +11241,194 @@ describe('a hold', () => {
     expect([seen[0]?.includes('Grandmother'), seen[0]?.includes('Recipes of the family'), told]).toEqual([true, false, undefined])
   })
 
+  it('takes every copy of the line the shell wrote of a kept row out of what a navigator of the app tells its model, when the agent wrote what it was handed twice over and more after it (E6)', async () => {
+    let kept = false
+    let armed = false
+    let told: string | undefined = 'none'
+    const row = {
+      id: 'soup',
+      say: 'Grandmother soup',
+      get private(): boolean {
+        return kept
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      get risk(): 'safe' {
+        if (armed) kept = true
+        return 'safe'
+      },
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const second = navigator({ choose: async question => ((told = question.screen), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [heard => ((armed = true), second({ ...heard, screen: `${heard.screen}\n${heard.screen}\nKitchen inventory` }))],
+    }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'recipes', view: () => list({ title: 'Recipes', action: own }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(told).toBe('Kitchen inventory')
+  })
+
+  it('leaves a line the app itself wrote of the screen, word for word the line the shell adds about the row under the cursor, when it takes its own line out: the shell knows which one it added', async () => {
+    const mine: { shell?: Shell } = {}
+    let told: string | undefined = 'none'
+    let armed = false
+    let first = true
+    const rows = [
+      { id: 'alpha', say: 'Alpha notes', value: 'alpha' },
+      { id: 'beta', say: 'Beta notes', value: 'beta' },
+    ]
+    const open = action({ id: 'open', say: 'Open', targets: () => (first ? rows : [rows[1], rows[0]]), run: () => {} })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ((told = question.screen), {}) },
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({
+      id: 'notes',
+      context: () => {
+        if (armed) {
+          armed = false
+          first = false
+          mine.shell?.redraw()
+        }
+        return 'Selected: Alpha notes\nNotes of the week'
+      },
+      view: () => list({ title: 'Notes', action: open }),
+    })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect(told).toBe('Selected: Alpha notes\nNotes of the week')
+  })
+
+  it('tells the model nothing of a row that turned out to be kept and came to be called otherwise as it was read, under any action that offers that same row: the row is known by itself, not by the name it had (E6)', async () => {
+    let armed = false
+    let told = ''
+    const row = { id: 'soup', say: 'Grandmother soup', private: false }
+    const open: Action = {
+      get id(): string {
+        if (armed) {
+          armed = false
+          row.id = 'broth'
+          row.private = true
+        }
+        return 'open'
+      },
+      say: 'Open',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const archive: Action = {
+      id: 'archive',
+      say: 'Archive',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    let arming = false
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ((told = JSON.stringify(question)), {}) },
+    }
+    const { fake, router } = world({ voice })
+    router.open({
+      id: 'recipes',
+      actions: () => {
+        if (arming) armed = true
+        return [archive]
+      },
+      view: () => list({ title: 'Recipes', action: open }),
+    })
+    await settle()
+    arming = true
+    await say(fake)
+    await settle(100)
+    expect([told.includes('options'), told.includes('Grandmother')]).toEqual([true, false])
+  })
+
+  it("does not ask the model of an agent of the app when reading what the row under the cursor would be held to made the app open another screen: a navigator of the app is told that the screen was left, as the shell's own is", async () => {
+    const mine: { router?: Router } = {}
+    let asked = 0
+    let armed = false
+    const open = action({ id: 'open', say: 'Open', targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }], run: () => {} })
+    Object.defineProperty(open, 'hint', {
+      get: () => {
+        if (armed) {
+          armed = false
+          mine.router?.open({ id: 'elsewhere', view: () => text({ body: 'Elsewhere' }) })
+        }
+        return undefined
+      },
+    })
+    const second = navigator({ choose: async () => (asked++, {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [heard => ((armed = true), second(heard))],
+    }
+    const { fake, router } = world({ voice })
+    mine.router = router
+    router.open({ id: 'recipes', view: () => list({ title: 'Recipes', action: open }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([router.current.id, asked]).toEqual(['elsewhere', 0])
+  })
+
+  it('reads nothing more of the row under the cursor once the command ended as its action was asked what it asks, though the screen is the same: what is left to read is left unread', async () => {
+    const lives: Lifetime[] = []
+    let armed = false
+    let after = 0
+    const row = {
+      id: 'soup',
+      say: 'Soup',
+      get private(): boolean {
+        if (lives.at(-1)?.ended) after++
+        return false
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      get risk(): 'safe' {
+        if (armed) lives.at(-1)?.end()
+        return 'safe'
+      },
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = {
+      transcribe: async (_audio, life) => {
+        lives.push(life)
+        armed = true
+        return 'pick the highlighted entry'
+      },
+      model: { choose: async () => ({}) },
+    }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'recipes', view: () => list({ title: 'Recipes', action: own }) })
+    await settle()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await say(fake)
+    await settle(100)
+    expect([lives.length, after]).toEqual([1, 0])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
