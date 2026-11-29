@@ -45,6 +45,12 @@ Checks cite these IDs. Changing one needs Jarek's OK.
 - **E21** Every action says its risk, and none is taken for safe. One that is not `safe` never runs on the
   navigator's word alone: when words chose it, also through a list they led to, it asks first and only a tap
   confirms.
+- **E22** What Earshot reads of an app is an answer, not an act. The properties of an action, a row and a screen,
+  and what `blocked`, `targets`, `actions`, `context` and `view` return, may be read at any moment, in any order
+  and more than once while one input is handled. Earshot's promises hold for the answers it was given, and across
+  whatever changes while it waits: for the model, for a tap, for an action to finish. They are not promised for an
+  app whose answer throws, or changes the app as it is given: one that opens a screen, changes or hides a row, or
+  starts or ends a command. An app acts in `run`, in `enter`, and in what it starts itself.
 
 ## Code rules
 

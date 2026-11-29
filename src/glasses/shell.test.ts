@@ -9622,7 +9622,7 @@ describe('a hold', () => {
     },
   )
 
-  it('asks first when "choose this one" is said of a row the model was also offered by its name, and the action of both came to say something else while the model was at work: what the model read is what the row is held to', async () => {
+  it('E22: asks first when "choose this one" is said of a row the model was also offered by its name, and the action of both came to say something else while the model was at work: what the model read is what the row is held to', async () => {
     const did: string[] = []
     let answer: (votes: Record<string, number>) => void = () => {}
     let choose = ''
@@ -10198,7 +10198,7 @@ describe('a hold', () => {
     expect([did, errors.mock.calls, front()]).toEqual([[], [], 'Preview: Draft?\nTap to confirm'])
   })
 
-  it('goes back at "Go back." without reading what the action of the list hints: what is said in the very words of something else is that, and nothing of the row under the cursor is read for it', async () => {
+  it('E22: goes back at "Go back." without reading what the action of the list hints: what is said in the very words of something else is that, and nothing of the row under the cursor is read for it', async () => {
     let reads = 0
     const open = action({
       id: 'open',

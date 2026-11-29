@@ -81,6 +81,8 @@ await stop.run() // { done: false, why: 'blocked', say: 'Not running.' }
 await open.run('t2') // { done: true }
 ```
 
+What you hand Earshot is read as an answer: the fields of an action, a target and a screen, and what `blocked`, `targets`, `actions`, `context` and `view` return, may be read at any time and more than once while one command is handled, so let them say what is so and do your work in `run` and `enter`. Earshot holds its promises across what changes while it waits for the model or for a tap; it does not promise them for an answer that throws, or that changes your app as it is given.
+
 A target is chosen by id and found again when the action runs. If it left in the meantime, the outcome is `{ done: false, why: 'gone' }` and nothing runs. Mark a target `private: true` to keep its name on the device once a model is choosing.
 
 Every action says its `risk`: there is no default, and an action made without one is refused.
