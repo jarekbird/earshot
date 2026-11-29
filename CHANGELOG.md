@@ -16,8 +16,12 @@ each version's commits say: they name what a version added, and may miss a chang
   say what it did, as in 0.0.46, and nothing else of the turn runs.
   A screen opened again after it was left starts at its beginning.
 - One press of a touchpad records once, and a closed router sends the glasses nothing more.
-- Live speech from Flux numbers the turns it tells itself, one by one and on across lines, so one number gone wild
-  no longer hides the turns after it. A turn numbered more than 2^32 ahead of the newest of its line is not told.
+- Live speech from Flux numbers the turns it tells itself, one by one and on across lines. Before, an id was made
+  from the speech service's own number, and one number gone wild hid every turn after it, for the rest of the
+  session.
+- A turn the service numbers more than 2^32 ahead of the newest of its line is not told: no line has that many.
+- `Turn.id` still counts up and stays the same while a turn grows. Where the service's numbers skip, the ids no
+  longer do.
 - The router tells every listener of a change of screen, also when one of them throws.
 - "Choose this one" and the row by name are one choice only when the model is told the same of both and both
   ask as much before they run: the row by name reads as the row on show does, and is of the list's very action
