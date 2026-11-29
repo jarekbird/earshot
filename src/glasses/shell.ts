@@ -6,10 +6,12 @@ import {
   LEFT,
   matchWords,
   navigator,
+  FRESH,
   NOTE,
   SAME,
   WROTE,
   type Agent,
+  type Heard,
   type Meant,
   type NavigatorModel,
   type Pick,
@@ -895,17 +897,14 @@ export class Shell {
     }
   }
 
-  #context(): { screen: string; wrote: ((kept: boolean) => { line: string; whole: string } | undefined) | undefined } {
+  #context(): { screen: string; wrote?: { line: string; whole: string } } {
     const plain = this.#router.current.context?.() ?? ''
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
-    if (!drawn || !under || !selected) return { screen, wrote: undefined }
-    const of = { line: selected.slice(-screen.length), whole: screen }
-    const id = under.id
-    return { screen, wrote: kept => (kept || this.#keptNow(id) ? of : undefined) }
+    return selected ? { screen, wrote: { line: selected.slice(-screen.length), whole: screen } } : { screen }
   }
 
   #keptNow(id: string): boolean {
@@ -934,20 +933,47 @@ export class Shell {
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
       const began = this.#moves
-      const { screen, wrote } = this.#context()
+      const hear = () => {
+        const actions = this.#reachable()
+        return { ...this.#context(), actions, rolling: voice.rolling?.items() ?? [] }
+      }
+      const first = hear()
+      const own = navigate && index === 0
+      const shown = ({ screen, wrote }: { screen: string; wrote?: { line: string; whole: string } }) => ({
+        ...(screen ? { screen } : {}),
+        ...(wrote ? { [WROTE]: (kept: boolean) => (kept ? wrote : undefined) } : {}),
+      })
       const heard = {
         ...said,
-        actions: this.#reachable(),
-        rolling: voice.rolling?.items() ?? [],
+        actions: first.actions,
+        rolling: first.rolling,
         hasNext: index < agents.length - 1,
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
-        ...(screen ? { screen } : {}),
+        ...shown(first),
         [LEFT]: () => began !== this.#moves,
         [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
-        ...(wrote ? { [WROTE]: wrote } : {}),
+        [FRESH]: (heard: Heard): Heard => {
+          if (own || began !== this.#moves) return heard
+          const { screen, [WROTE]: _, ...given } = heard as Heard & { [WROTE]?: unknown }
+          const now = hear()
+          const line = first.wrote
+          const about =
+            (screen ?? '') === first.screen
+              ? shown(now)
+              : {
+                  ...(screen === undefined ? {} : { screen }),
+                  ...(line ? { [WROTE]: (kept: boolean) => (kept || now.wrote?.line !== line.line ? line : undefined) } : {}),
+                }
+          return {
+            ...given,
+            actions: given.actions === first.actions ? now.actions : given.actions,
+            rolling: given.rolling === first.rolling ? now.rolling : given.rolling,
+            ...about,
+          }
+        },
       }
       if (gone()) throw new LifetimeEnded()
-      if (!(navigate && index === 0)) this.#handed = true
+      if (!own) this.#handed = true
       const given = await agent(heard)
       if (!mine()) throw new LifetimeEnded()
       const answer = once(given, mine, candidate => {

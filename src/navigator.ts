@@ -61,6 +61,7 @@ export const NOTE = Symbol('where a navigator says which row "choose this one" s
 type Noted = (stood: Meant, of: object) => void
 export const WROTE = Symbol('what the shell wrote of the row under the cursor, where it has to go')
 type Wrote = (kept: boolean) => { line: string; whole: string } | undefined
+export const FRESH = Symbol('what a navigator hears, as it is now, where the agent that hands it on has waited')
 export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
 interface Under {
   listed: Action
@@ -89,6 +90,7 @@ interface Asked {
   standing: ReadonlySet<string>
   join: () => Map<string, Meant>
   over: () => boolean
+  keptNow: ReadonlySet<string>
 }
 interface Source {
   action: Action
@@ -168,6 +170,7 @@ function asking(heard: Heard): Asked {
   const question: Question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
   const left = (heard as Heard & { [LEFT]?: () => boolean })[LEFT]
   const over = () => heard.life?.ended === true || left?.() === true
+  const keptNow = new Set<string>()
   const join = () => {
     const stood = new Map<string, Meant>()
     let hidden = false
@@ -181,7 +184,7 @@ function asking(heard: Heard): Asked {
       if (over()) continue
       const kept = after(first)
       hidden ||= kept
-      if (kept && !first) stands.told.private = true
+      if (kept) keptNow.add(from.id)
       if (kept) {
         const built = (option: Option) => {
           const row = sources.get(option)?.row
@@ -205,7 +208,7 @@ function asking(heard: Heard): Asked {
     }
     return stood
   }
-  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join, over }
+  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join, over, keptNow }
 }
 
 function without(text: string, line: string, put: string): string {
@@ -246,12 +249,17 @@ function saidOutright({ words, options }: Question, actions: readonly Action[]):
   return options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
 }
 
-function saidByName(fitting: readonly Option[], stood?: ReadonlyMap<string, Meant>): { id: string; by: string[] } | undefined {
+function saidByName(
+  fitting: readonly Option[],
+  stood: ReadonlyMap<string, Meant> | undefined,
+  keptNow: ReadonlySet<string>,
+): { id: string; by: string[] } | undefined {
   const named = (option: Option) => {
     const stands = stood?.get(option.id)
     return (
       stands !== undefined &&
       stands.told.private === false &&
+      !keptNow.has(option.id) &&
       fitting.some(by => by.action === stands.action && by.target === stands.target)
     )
   }
@@ -260,9 +268,10 @@ function saidByName(fitting: readonly Option[], stood?: ReadonlyMap<string, Mean
 }
 
 export function navigator(model: NavigatorModel): Agent {
-  return async heard => {
+  return async given => {
+    const heard = (given as Heard & { [FRESH]?: (given: Heard) => Heard })[FRESH]?.(given) ?? given
     const meant = (heard as Heard & { [NOTE]?: Noted })[NOTE] ?? (() => {})
-    const { question, meanings, standing, join, over } = asking(heard)
+    const { question, meanings, standing, join, over, keptNow } = asking(heard)
     const fitting = saidOutright(question, heard.actions)
     const apart = !fitting.some(option => standing.has(option.id))
     if (over()) return { kind: 'none' }
@@ -274,7 +283,7 @@ export function navigator(model: NavigatorModel): Agent {
     const outright = (): Verdict | undefined => {
       if (over()) return { kind: 'none' }
       const left = fitting.filter(option => question.options.includes(option))
-      const said = saidByName(left, stood)
+      const said = saidByName(left, stood, keptNow)
       const named = said && meanings.get(said.id)
       if (!said || named === undefined) return undefined
       const verdict = verdictOf(named)
