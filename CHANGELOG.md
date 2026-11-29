@@ -8,12 +8,36 @@ each version's commits say: they name what a version added, and may miss a chang
 
 ## 0.0.65 (2026-11-28)
 
+- A swipe on a text counts from what the wearer has read. A swipe made before the glasses have drawn the last one
+  goes on from where that one reached, and text that came in the meantime is laid out after them.
+- What belongs to a screen ends with it: a hold and a question that waits for a tap are called off when the
+  screen changes, and a menu pick from the screen before does not reach the next one. A voice turn that is being
+  decided is called off too, unless its words were already handed to an agent of the app: that agent may finish and
+  say what it did, as in 0.0.46, and nothing else of the turn runs.
+  A screen opened again after it was left starts at its beginning.
+- One press of a touchpad records once, and a closed router sends the glasses nothing more.
 - Live speech from Flux numbers the turns it tells itself, one by one and on across lines. Before, an id was made
   from the speech service's own number, and one number gone wild hid every turn after it, for the rest of the
   session.
 - A turn the service numbers more than 2^32 ahead of the newest of its line is not told: no line has that many.
 - `Turn.id` still counts up and stays the same while a turn grows. Where the service's numbers skip, the ids no
   longer do.
+- The router tells every listener of a change of screen, also when one of them throws.
+- "Choose this one" and the row by name are one choice only when the model is told the same of both and both
+  ask as much before they run: the row by name reads as the row on show does, and is of the list's very action
+  or of another with the same hint and risk; never a rolling item of another action. They were one choice whenever the names matched, so a vote split between the
+  two could run an action of the same name that asks nothing, where the row on show asks first.
+- A vote that needed both, and "choose this one" by itself, run the row on show, as a tap on it would. When
+  something else is on show by the time the model answers (another row, another label or hint, another risk),
+  the shell asks before it runs the row that was meant, and says at once when that row is gone. The row is held to what the model was told as its action runs it, and nothing runs once a new hold has begun.
+  A lone "choose this one" ran whatever row had come under the cursor. A candidate that "choose this one" gave its vote to is that row too, when it is tapped. So it is for a row the app keeps to itself, of which the model is still told nothing.
+- Changed: "choose this one" asks first on a list whose action `action()` did not make (a copy of one, or an object built from the `Action` type). Such an action looks its own row up as it runs, so Earshot cannot hold that row to what the model was told. It ran at once. An app that makes its actions with `action()` sees no change.
+- What Earshot reads of an app is an answer, not an act (E22): the fields of an action, a target and a screen, and what `blocked`, `targets`, `actions`, `context` and `view` return, may be read at any time and more than once. Its promises hold across what changes while it waits for the model or a tap, and are not made for an answer that throws or that changes the app as it is given.
+- A `navigator()` you call from one of your agents hears what you hand it, as before. The shell takes back only what it wrote itself: its line about the row under the cursor goes when that row is private, gone or no longer under the cursor by then. Its "choose this one" is held to the row its model was asked about, as the shell's own is.
+- "Tap to confirm" is not asked over "Listening": when a new hold began while the shell read what to ask, it asks nothing.
+- A tap on "Tap to confirm" runs only what the question named: when the row or its action says something else by the tap, the shell asks again. It ran whatever the row had become.
+- A notice shown during a hold is carried over when the next screen is on show, not as the old one is left: so not when the router is closed, or when the screen that was to take its place cannot be entered, and not over a notice the next screen gave as it was entered. It is shown for the time it has left then, and not over anything shown while the hold was being ended, or a card the next screen put on the glasses itself.
+- A notice whose time is up no longer takes away a card the app has put on the glasses since.
 
 ## 0.0.64 (2026-11-28)
 

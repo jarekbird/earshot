@@ -1,4 +1,4 @@
-import type { Action } from './action.js'
+import { reading, UNREAD, type Action, type Risk, type TargetInfo } from './action.js'
 import type { Audio } from './audio.js'
 import type { Lifetime } from './lifetime.js'
 import type { RollingItem } from './rolling.js'
@@ -56,24 +56,71 @@ export const SURE_AT = 0.7
 const UNSURE_FROM = 0.15
 const UNSURE_AT_MOST = 3
 const STANDARD = ['back', 'home']
-export const SAME = Symbol('what an action stands for: the action and the target it would run')
-type Standing = Action & { [SAME]?: () => { action: string; target: string } | undefined }
+export const LEFT = Symbol('whether the screen the words were heard on has been left since')
+export const NOTE = Symbol('where a navigator says which row "choose this one" stood for')
+type Noted = (stood: Meant, of: object) => void
+export const WROTE = Symbol('what the shell wrote of the row under the cursor, where it has to go')
+type Wrote = (kept: boolean) => { line: string; whole: string } | undefined
+export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
+interface Under {
+  listed: Action
+  action: string
+  target: string
+}
+interface ToldOf {
+  private: boolean | typeof UNREAD
+  say: string | typeof UNREAD
+  label: string | typeof UNREAD
+  hint: string | undefined | typeof UNREAD
+  risk: Risk | typeof UNREAD
+}
+interface Stands extends Under {
+  row: TargetInfo
+  told: (over: () => boolean) => ToldOf
+  after: (kept: boolean) => 'kept' | 'gone' | false
+}
+export interface Meant extends Under {
+  told: ToldOf
+}
+type Standing = Action & { [SAME]?: () => Stands | undefined }
+interface Asked {
+  question: Question
+  meanings: Map<string, Meaning>
+  standing: ReadonlySet<string>
+  join: () => Map<string, Meant>
+  over: () => boolean
+  keptNow: ReadonlySet<string>
+}
+interface Source {
+  action: Action
+  row?: TargetInfo
+}
 const PASS = 'pass'
 const LIST = ' (show the list)'
 const NONE = 'none'
 
 type Meaning = Pick | typeof PASS | typeof NONE
 
-export function questionFor(heard: Heard): { question: Question; meanings: Map<string, Meaning> } {
+const rowSay = (action: string, row: string) => `${action}: ${row}`
+
+export function questionFor(heard: Heard): { question: Question; meanings: Map<string, Meaning>; stood: Map<string, Meant> } {
+  const { question, meanings, join } = asking(heard)
+  return { question, meanings, stood: join() }
+}
+
+function asking(heard: Heard): Asked {
   const meanings = new Map<string, Meaning>()
   const options: Option[] = []
   let length = heard.words.length + (heard.screen?.length ?? 0)
-  const offer = (meaning: Meaning, option: Omit<Option, 'id' | 'action' | 'target' | 'same'>) => {
+  const sources = new Map<Option, Source>()
+  const offer = (meaning: Meaning, option: Omit<Option, 'id' | 'action' | 'target' | 'same'>, source?: Source) => {
     const id = `o${options.length}`
     const runs =
       typeof meaning === 'object' ? { action: meaning.action, ...(meaning.target === undefined ? {} : { target: meaning.target }) } : {}
+    const made = { id, ...option, ...runs }
     meanings.set(id, meaning)
-    options.push({ id, ...option, ...runs })
+    options.push(made)
+    if (source) sources.set(made, source)
     length += option.say.length + (option.context?.length ?? 0)
   }
   const offered = new Set<string>()
@@ -85,10 +132,14 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
     if (targets.length !== 1 || named.length !== 1) offer({ action: action.id, say: action.say }, { say: alone, ...hint })
     for (const target of named) {
       if (options.length >= MAX_OPTIONS) return
-      const say = `${action.say}: ${target.say}`
+      const say = rowSay(action.say, target.say)
       const rolled = heard.rolling.find(item => item.action.id === action.id && item.target === target.id)
       offered.add(`${action.id}\n${target.id}`)
-      offer({ action: action.id, target: target.id, say }, { say, ...(rolled?.context ? { context: rolled.context } : hint) })
+      offer(
+        { action: action.id, target: target.id, say },
+        { say, ...(rolled?.context ? { context: rolled.context } : hint) },
+        { action, row: target },
+      )
     }
   }
 
@@ -102,15 +153,83 @@ export function questionFor(heard: Heard): { question: Question; meanings: Map<s
   for (const item of rolling.slice(0, Math.max(0, MAX_OPTIONS - options.length))) {
     const context = item.context || item.action.hint || ''
     full ||= length + item.say.length + context.length > QUESTION_LIMIT
-    offer({ action: item.action.id, target: item.target, say: item.say }, { say: item.say, ...(context && !full ? { context } : {}) })
+    offer(
+      { action: item.action.id, target: item.target, say: item.say },
+      { say: item.say, ...(context && !full ? { context } : {}) },
+      { action: item.action },
+    )
   }
   const offering = (action: string, target?: string) => options.find(option => option.action === action && option.target === target)
+  const standing = new Map<Option, Stands>()
   for (const action of heard.actions as readonly Standing[]) {
     const stands = action[SAME]?.()
-    const [from, to] = stands ? [offering(action.id), offering(stands.action, stands.target)] : []
-    if (from && to) from.same = to.id
+    const from = stands && offering(action.id)
+    if (stands && from) standing.set(from, stands)
   }
-  return { question: { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }, meanings }
+  const question: Question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
+  const left = (heard as Heard & { [LEFT]?: () => boolean })[LEFT]
+  const over = () => heard.life?.ended === true || left?.() === true
+  const keptNow = new Set<string>()
+  const join = () => {
+    const stood = new Map<string, Meant>()
+    let hidden = false
+    for (const [from, { told, after, row: under, ...names }] of standing) {
+      const stands = { ...names, told: told(over) }
+      stood.set(from.id, stands)
+      const first = stands.told.private !== false
+      const to = first || over() ? undefined : offering(stands.action, stands.target)
+      const named = to && sources.get(to)
+      const one = to !== undefined && named !== undefined && oneChoice(to, named, stands, over)
+      if (over()) continue
+      const now = after(first)
+      const kept = now !== false
+      hidden ||= kept
+      if (kept) keptNow.add(from.id)
+      if (now === 'kept') {
+        const built = (option: Option) => {
+          const row = sources.get(option)?.row
+          if (!row || row === under) return row === under
+          if (option.target !== stands.target) return false
+          return reading(() => row.private) !== false
+        }
+        const named = options.filter(built)
+        for (const option of named) meanings.delete(option.id)
+        options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
+      } else if (!kept && one) from.same = to.id
+    }
+    const wrote = over() ? undefined : (heard as Heard & { [WROTE]?: Wrote })[WROTE]?.(hidden)
+    const screen = question.screen
+    if (wrote && screen !== undefined) {
+      const bare = wrote.whole.slice(0, -wrote.line.length).replace(/\n$/, '')
+      const whole = `\n${screen}\n`.includes(`\n${wrote.whole}\n`)
+      const rest = whole ? without(screen, wrote.whole, bare) : without(screen, wrote.line, '')
+      if (rest) question.screen = rest
+      else delete question.screen
+    }
+    return stood
+  }
+  return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join, over, keptNow }
+}
+
+function without(text: string, line: string, put: string): string {
+  const [found, instead] = [`\n${line}\n`, put ? `\n${put}\n` : '\n']
+  const whole = `\n${text}\n`
+  let rest = ''
+  let at = 0
+  for (let next = whole.indexOf(found); next >= 0; next = whole.indexOf(found, at)) {
+    rest += whole.slice(at, next) + instead.slice(0, -1)
+    at = next + found.length - 1
+  }
+  return (rest + whole.slice(at)).slice(1, -1)
+}
+
+function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint, risk } }: Meant, over: () => boolean): boolean {
+  if (label === UNREAD || say === UNREAD || to.say !== rowSay(label, say)) return false
+  if (named.action === listed) return true
+  const { action, row } = named
+  if (row === undefined || risk === UNREAD || (to.context ?? '') !== (hint ?? '')) return false
+  const own = reading(() => row.risk)
+  return own === undefined ? !over() && reading(() => action.risk) === risk : own === risk
 }
 
 const verdictOf = (meaning: Meaning): Verdict => {
@@ -122,40 +241,89 @@ const verdictOf = (meaning: Meaning): Verdict => {
 const tokens = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
 const nameOf = (option: Option) => tokens(option.say.endsWith(LIST) ? option.say.slice(0, -LIST.length) : option.say)
 
-function saidByName({ words, options }: Question, actions: readonly Action[]): string | undefined {
+function saidOutright({ words, options }: Question, actions: readonly Action[]): Option[] {
   const said = tokens(words).join(' ')
-  if (!said) return undefined
+  if (!said) return []
   const alone = (option: Option) => (option.target === undefined ? actions.find(action => action.id === option.action)?.say : undefined)
   const fits = (text: string | undefined) => text !== undefined && tokens(text).join(' ') === said
-  const named = options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
-  const meant = new Set(named.map(option => option.same ?? option.id))
-  return meant.size === 1 ? [...meant][0] : undefined
+  return options.filter(option => option.role === undefined && (fits(option.say) || fits(alone(option))))
+}
+
+function saidByName(
+  fitting: readonly Option[],
+  stood: ReadonlyMap<string, Meant> | undefined,
+  keptNow: ReadonlySet<string>,
+): { id: string; by: string[] } | undefined {
+  const named = (option: Option) => {
+    const stands = stood?.get(option.id)
+    return (
+      stands !== undefined &&
+      stands.told.private === false &&
+      !keptNow.has(option.id) &&
+      fitting.some(by => by.action === stands.action && by.target === stands.target)
+    )
+  }
+  const meant = new Set(fitting.filter(option => !named(option)).map(option => option.same ?? option.id))
+  return meant.size === 1 ? { id: [...meant][0], by: fitting.map(option => option.id) } : undefined
 }
 
 export function navigator(model: NavigatorModel): Agent {
   return async heard => {
-    const { question, meanings } = questionFor(heard)
-    const named = meanings.get(saidByName(question, heard.actions) ?? '')
-    if (named !== undefined) return verdictOf(named)
+    const meant = (heard as Heard & { [NOTE]?: Noted })[NOTE] ?? (() => {})
+    const { question, meanings, standing, join, over, keptNow } = asking(heard)
+    const fitting = saidOutright(question, heard.actions)
+    const apart = !fitting.some(option => standing.has(option.id))
+    if (over()) return { kind: 'none' }
+    let stood = apart ? undefined : join()
+    const tell = (from: string, of: object) => {
+      const chosen = stood?.get(from)
+      if (chosen) meant(chosen, of)
+    }
+    const outright = (): Verdict | undefined => {
+      if (over()) return { kind: 'none' }
+      const left = fitting.filter(option => question.options.includes(option))
+      const said = saidByName(left, stood, keptNow)
+      const named = said && meanings.get(said.id)
+      if (!said || named === undefined) return undefined
+      const verdict = verdictOf(named)
+      if (named !== PASS && named !== NONE && said.by.every(by => stood?.has(by))) for (const by of said.by) tell(by, verdict)
+      return verdict
+    }
+    const first = outright()
+    if (first) return first
+    if (!stood) {
+      stood = join()
+      const second = outright()
+      if (second) return second
+    }
     const same = question.options.flatMap(option => (option.same === undefined ? [] : [[option.id, option.same]]))
     const chances = { ...(await model.choose(question, heard.life)) }
+    const needed = new Map<string, string>()
     for (const [from, to] of same) {
       if (!Object.hasOwn(chances, from)) continue
-      chances[to] = (Object.hasOwn(chances, to) ? chances[to] : 0) + chances[from]
+      const named = Object.hasOwn(chances, to) ? chances[to] : 0
+      if (named < SURE_AT && chances[from] > 0) needed.set(to, from)
+      chances[to] = named + chances[from]
       delete chances[from]
     }
     const ranked = Object.entries(chances)
       .flatMap(([id, chance]) => {
         const meaning = meanings.get(id)
-        return meaning === undefined ? [] : [{ meaning, chance }]
+        return meaning === undefined ? [] : [{ id, meaning, chance }]
       })
       .sort((a, b) => b.chance - a.chance)
     if (ranked.length === 0) return { kind: 'none' }
-    if (ranked[0].chance >= SURE_AT) return verdictOf(ranked[0].meaning)
+    if (ranked[0].chance >= SURE_AT) {
+      const { id, meaning } = ranked[0]
+      const verdict = verdictOf(meaning)
+      if (meaning !== PASS && meaning !== NONE) tell(needed.get(id) ?? id, verdict)
+      return verdict
+    }
     const candidates = ranked
       .filter(({ chance }) => chance >= UNSURE_FROM)
-      .flatMap(({ meaning }) => (meaning === PASS || meaning === NONE ? [] : [meaning]))
+      .flatMap(({ id, meaning }) => (meaning === PASS || meaning === NONE ? [] : [{ id, meaning }]))
       .slice(0, UNSURE_AT_MOST)
+      .map(({ id, meaning }) => (tell(needed.get(id) ?? id, meaning), meaning))
     if (candidates.length) return { kind: 'unsure', candidates }
     return ranked[0].meaning === PASS ? { kind: 'notMine' } : { kind: 'none' }
   }
