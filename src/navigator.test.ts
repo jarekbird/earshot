@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { action } from './action.js'
+import { action, UNREAD, type Action } from './action.js'
 import { Lifetime } from './lifetime.js'
-import { MAX_OPTIONS, matchWords, navigator, questionFor, QUESTION_LIMIT, SAME, SURE_AT, type Heard, type Question } from './navigator.js'
+import {
+  MAX_OPTIONS,
+  matchWords,
+  navigator,
+  questionFor,
+  QUESTION_LIMIT,
+  SAME,
+  SURE_AT,
+  WROTE,
+  type Heard,
+  type Question,
+} from './navigator.js'
 import type { RollingItem } from './rolling.js'
 
 const back = action({ id: 'back', say: 'Go back', risk: 'safe', run: () => {} })
@@ -296,7 +307,15 @@ describe('the navigator', () => {
 
     it('runs what the option stands for, when it counts as another', async () => {
       const choose = Object.assign(action({ id: 'choose', say: 'Choose this one', risk: 'safe', run: () => {} }), {
-        [SAME]: () => ({ action: 'open', target: 'welcome' }),
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'welcome',
+          told: () => ({ private: false, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+          after: (kept: boolean) => kept && ('kept' as const),
+          row: notes[0],
+          left: () => false,
+        }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
         kind: 'sure',
@@ -332,9 +351,226 @@ describe('the navigator', () => {
   describe('two options that would do the same thing', () => {
     const standingFor = (target: string | undefined) =>
       Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
-        [SAME]: () => (target === undefined ? undefined : { action: 'open', target }),
+        [SAME]: () =>
+          target === undefined
+            ? undefined
+            : {
+                listed: open,
+                action: 'open',
+                target,
+                told: () => ({
+                  private: false,
+                  say: notes.find(note => note.id === target)?.say ?? '',
+                  label: open.say,
+                  hint: open.hint,
+                  risk: open.risk,
+                }),
+                after: (kept: boolean) => kept && ('kept' as const),
+                row: notes[0],
+                left: () => false,
+              },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
+
+    it('do not count as one when the row "choose this one" stands for is one the app keeps to itself, though a rolling item of that action and row is offered and reads the same: nothing tells the model which row is under the cursor', () => {
+      const kept = Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'voice',
+          told: () => ({ private: true, say: 'Voice', label: open.say, hint: open.hint, risk: open.risk }),
+          after: (kept: boolean) => kept && ('kept' as const),
+          row: notes[0],
+          left: () => false,
+        }),
+      })
+      const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))
+      const choose = question.options.find(option => option.say === 'Choose this one')
+      expect([says(question).includes('Open note: Voice'), choose?.same, stood.get(choose?.id ?? '')?.target]).toEqual([
+        true,
+        undefined,
+        'voice',
+      ])
+    })
+
+    it('do not count as one when neither the action of the list nor the one that offers the row by its name could say what it asks: two things that could not be read are not thereby the same', () => {
+      const rows = () => [{ id: 'soup', say: 'Soup', value: 1 }]
+      const listed = action({ id: 'cook', say: 'Cook', risk: 'safe', targets: rows, run: () => {} })
+      const reached = action({ id: 'cook', say: 'Cook', risk: 'safe', targets: rows, run: () => {} })
+      Object.defineProperty(reached, 'risk', {
+        get: () => {
+          throw new Error('not just now')
+        },
+      })
+      const standing = Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
+        [SAME]: () => ({
+          listed,
+          action: 'cook',
+          target: 'soup',
+          told: () => ({ private: false, say: 'Soup', label: 'Cook', hint: undefined, risk: UNREAD }),
+          after: (kept: boolean) => kept && ('kept' as const),
+          row: notes[0],
+          left: () => false,
+        }),
+      })
+      const { question } = questionFor(heard('x', { actions: [reached, standing, back, home], rolling: [] }))
+      expect([says(question).includes('Cook: Soup'), question.options.find(option => option.say === 'Choose this one')?.same]).toEqual([
+        true,
+        undefined,
+      ])
+    })
+
+    it('do not count as one when the row under the cursor could not say what it is called: the question is built all the same', () => {
+      const standing = Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'welcome',
+          told: () => ({ private: false, say: UNREAD, label: open.say, hint: open.hint, risk: open.risk }),
+          after: (kept: boolean) => kept && ('kept' as const),
+          row: notes[0],
+          left: () => false,
+        }),
+      })
+      const { question } = questionFor(heard('x', { actions: [open, standing, back, home], rolling: [] }))
+      expect([
+        says(question).includes('Open note: Welcome'),
+        question.options.find(option => option.say === 'Choose this one')?.same,
+      ]).toEqual([true, undefined])
+    })
+
+    it('do not count as one, and the row gives way to no name said outright, when the row under the cursor could not say whether the app keeps it to itself: it is then taken to be kept, and the row by name, which the action offers as it is now, is another choice', async () => {
+      const unsure = Object.assign(action({ id: 'this', say: 'Open note: Welcome', risk: 'safe', run: () => {} }), {
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'welcome',
+          told: () => ({ private: UNREAD, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+          after: (kept: boolean) => kept && ('kept' as const),
+          row: notes[0],
+          left: () => false,
+        }),
+      })
+      let asked = 0
+      const agent = navigator({ choose: async () => (asked++, {}) })
+      const hears = heard('Open note: Welcome', { actions: [open, unsure, back, home], rolling: [] })
+      const { question } = questionFor(hears)
+      expect(question.options.filter(option => option.same !== undefined)).toEqual([])
+      return expect(Promise.resolve(agent(hears)).then(verdict => [verdict.kind, asked])).resolves.toEqual(['none', 1])
+    })
+
+    it('take out of the question the option built from the very row that turned out to be kept, and a vote for it means nothing', async () => {
+      const row = { id: 'welcome', say: 'Welcome', private: false }
+      const listed: Action = {
+        id: 'open',
+        say: 'Open note',
+        risk: 'safe',
+        blocked: () => null,
+        targets: () => [row, { id: 'voice', say: 'Voice', private: false }],
+        run: async () => ({ done: true }),
+      }
+      const kept = (hidden: boolean) =>
+        Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
+          [SAME]: () => ({
+            listed,
+            action: 'open',
+            target: 'welcome',
+            row,
+            told: () => ({ private: false, say: 'Welcome', label: 'Open note', hint: undefined, risk: 'safe' as const }),
+            after: () => hidden && ('kept' as const),
+          }),
+        })
+      const wrote = (now: boolean) => (now ? { line: 'Selected: Welcome', whole: 'Selected: Welcome' } : undefined)
+      const hears = (hidden: boolean) =>
+        ({
+          ...heard('x', { actions: [listed, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' }),
+          [WROTE]: wrote,
+        }) as Heard
+      const named = questionFor(hears(false)).question.options.find(option => option.say === 'Open note: Welcome')?.id ?? ''
+      const { question } = questionFor(hears(true))
+      const agent = navigator({ choose: async () => ({ [named]: 1 }) })
+      expect([
+        named !== '',
+        says(question).includes('Open note: Welcome'),
+        says(question).includes('Open note: Voice'),
+        question.screen,
+      ]).toEqual([true, false, true, undefined])
+      expect(await agent(hears(true))).toEqual({ kind: 'none' })
+    })
+
+    it.each([
+      ['the line where it is all there is', 'Selected: Welcome', 'Selected: Welcome', undefined],
+      ['nothing where an agent wrote something else of the screen', 'Selected: Welcome', 'Kitchen inventory', 'Kitchen inventory'],
+      ['nothing where what is written only ends as the line does', 'Selected: Welcome', 'Welcome', 'Welcome'],
+      [
+        'the line and the break before it',
+        'Notes of the week\nSelected: Welcome',
+        'Notes of the week\nSelected: Welcome',
+        'Notes of the week',
+      ],
+      ['the line from what an agent wrote around it', 'Selected: Welcome', 'Notes\nSelected: Welcome\nKitchen', 'Notes\nKitchen'],
+      [
+        'only the line the shell added, where the app wrote one like it before',
+        'Selected: Welcome\nNotes\nSelected: Welcome',
+        'Selected: Welcome\nNotes\nSelected: Welcome',
+        'Selected: Welcome\nNotes',
+      ],
+      [
+        'the line the shell added from every copy of what it wrote, where an agent wrote that twice',
+        'Notes\nSelected: Welcome',
+        'Notes\nSelected: Welcome\nNotes\nSelected: Welcome\nKitchen',
+        'Notes\nNotes\nKitchen',
+      ],
+      [
+        'every line like it where what the shell wrote is no longer there as it was',
+        'Notes\nSelected: Welcome',
+        'Selected: Welcome\nSelected: Welcome\nKitchen',
+        'Kitchen',
+      ],
+    ] as const)(
+      'take out of what the model is told of the screen, for a row that turned out to be kept, %s',
+      (_what, whole, screen, left) => {
+        const kept = Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
+          [SAME]: () => ({
+            listed: open,
+            action: 'open',
+            target: 'welcome',
+            row: notes[0],
+            left: () => false,
+            told: () => ({ private: true, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+            after: () => 'kept' as const,
+          }),
+        })
+        const hears = {
+          ...heard('x', { actions: [open, kept, back, home], rolling: [], screen }),
+          [WROTE]: () => ({ line: 'Selected: Welcome', whole }),
+        }
+        expect(questionFor(hears as Heard).question.screen).toBe(left)
+      },
+    )
+
+    it("leave in the question a row of the same names that another action offers and does not keep to itself, when the row under the cursor is kept: that row is the other action's to tell, as on `main`", () => {
+      const listed = action({
+        id: 'open',
+        say: 'Open note',
+        risk: 'safe',
+        targets: () => notes.map(note => ({ ...note, private: true })),
+        run: () => {},
+      })
+      const kept = Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
+        [SAME]: () => ({
+          listed,
+          action: 'open',
+          target: 'welcome',
+          told: () => ({ private: true, say: 'Welcome', label: 'Open note', hint: undefined, risk: 'safe' as const }),
+          row: notes[0],
+          left: () => false,
+          after: () => 'kept' as const,
+        }),
+      })
+      const { question } = questionFor(heard('x', { actions: [open, kept, back, home], rolling: [] }))
+      expect(says(question).includes('Open note: Welcome')).toBe(true)
+    })
 
     it('count as one: a vote the model split between them is one vote, and what runs is the option that names it', async () => {
       const split = answering(q => ({
