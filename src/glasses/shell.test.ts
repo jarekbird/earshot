@@ -8474,6 +8474,27 @@ describe('a hold', () => {
     expect([did, front()]).toEqual([[], 'Timer expired'])
   })
 
+  it('does not ask again once the wearer has run something else: when the row said something else at the tap and a pick from the menu ran an action that shows no card before the shell came to ask again, the old question does not come back', async () => {
+    const did: string[] = []
+    let rows = [{ id: 'draft', say: 'Preview', value: 'preview' }]
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => rows, run: to => void did.push(to) })
+    const clear = action({ id: 'clear', say: 'Clear selection', risk: 'safe', run: () => void ((rows = []), did.push('clear')) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the draft please',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Preview')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act, clear], view: () => text({ body: 'Reports' }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Preview?\nTap to confirm')
+    rows = [{ id: 'draft', say: 'Publish', value: 'publish' }]
+    fake.tap()
+    fake.pick('Clear selection')
+    await settle()
+    expect([did, front()]).toEqual([['clear'], ''])
+  })
+
   it('runs the row at a tap without reading what the row says: an app whose row opens a screen when it is asked for its label loses no tap to that', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
