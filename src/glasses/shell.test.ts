@@ -4,7 +4,7 @@ import { Lifetime } from '../lifetime.js'
 import { matchWords, navigator, type Heard, type Verdict } from '../navigator.js'
 import { Rolling } from '../rolling.js'
 import { Router, type Screen } from '../router.js'
-import { boxes, list, text } from '../view.js'
+import { boxes, list, text, type View } from '../view.js'
 import { fakeBridge } from './fake.js'
 import { Glasses, MIC_SILENT_MS, OVERLAY_DIM, type Drawing } from './glasses.js'
 import { SayError } from '../say.js'
@@ -12891,6 +12891,41 @@ describe('a hold', () => {
     await say(fake)
     await settle(100)
     expect([counted === 'tea', told]).toEqual([false, undefined])
+  })
+
+  it("offers the model of an agent of the app a row by its name when the list it was under the cursor of is no longer on show: the app drew the screen as a text while the agent was at work, the row is still the app's to offer, and only the line the shell wrote about it goes", async () => {
+    const mine: { shell?: Shell } = {}
+    let told: string | undefined = 'none'
+    let offered: string[] = []
+    const rows = [{ id: 'soup', say: 'Soup', private: false }]
+    const open: Action = { ...action({ id: 'open', say: 'Open', risk: 'safe', run: () => {} }), targets: () => rows }
+    let now: View = list({ title: 'Kitchen', action: open })
+    const second = navigator({
+      choose: async question => {
+        told = question.screen
+        offered = question.options.map(option => option.say)
+        return {}
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'find the public recipe',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          now = text({ body: 'Kitchen' })
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({ id: 'kitchen', actions: () => [open], view: () => now })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([offered.includes('Open: Soup'), told]).toEqual([true, undefined])
   })
 
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {

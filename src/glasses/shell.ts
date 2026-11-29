@@ -506,7 +506,7 @@ export class Shell {
                         const kept = read(() => under.private)
                         return { private: kept, say, label, hint, risk }
                       }
-                      const after = (first: boolean) => first || this.#keptNow(under.id)
+                      const after = (first: boolean) => (first ? 'kept' : this.#rowNow(under.id))
                       return { listed, action: name, target: under.id, row: under, told, after }
                     },
                   },
@@ -901,7 +901,7 @@ export class Shell {
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
-    return under && !under.private && !(now && this.#keptNow(under.id)) ? `${this.#words.selected}: ${under.say}` : ''
+    return under && !under.private && !(now && this.#rowNow(under.id)) ? `${this.#words.selected}: ${under.say}` : ''
   }
 
   #context(): { screen: string; selected: string; wrote?: { line: string; whole: string } } {
@@ -911,9 +911,10 @@ export class Shell {
     return selected ? { screen, selected, wrote: { line: selected.slice(-screen.length), whole: screen } } : { screen, selected }
   }
 
-  #keptNow(id: string): boolean {
+  #rowNow(id: string): 'kept' | 'gone' | false {
     const view = this.#drawn?.view
-    return view?.kind !== 'list' || reading(() => view.action.targets()?.find(row => row.id === id)?.private) !== false
+    const kept = view?.kind === 'list' ? reading(() => view.action.targets()?.find(row => row.id === id)?.private) : undefined
+    return kept === undefined ? 'gone' : kept === false ? false : 'kept'
   }
 
   async #ask(

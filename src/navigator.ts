@@ -77,7 +77,7 @@ interface ToldOf {
 interface Stands extends Under {
   row: TargetInfo
   told: (over: () => boolean) => ToldOf
-  after: (kept: boolean) => boolean
+  after: (kept: boolean) => 'kept' | 'gone' | false
 }
 export interface Meant extends Under {
   told: ToldOf
@@ -181,10 +181,11 @@ function asking(heard: Heard): Asked {
       const named = to && sources.get(to)
       const one = to !== undefined && named !== undefined && oneChoice(to, named, stands, over)
       if (over()) continue
-      const kept = after(first)
+      const now = after(first)
+      const kept = now !== false
       hidden ||= kept
       if (kept) keptNow.add(from.id)
-      if (kept) {
+      if (now === 'kept') {
         const built = (option: Option) => {
           const row = sources.get(option)?.row
           if (!row || row === under) return row === under
@@ -194,7 +195,7 @@ function asking(heard: Heard): Asked {
         const named = options.filter(built)
         for (const option of named) meanings.delete(option.id)
         options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
-      } else if (one) from.same = to.id
+      } else if (!kept && one) from.same = to.id
     }
     const wrote = over() ? undefined : (heard as Heard & { [WROTE]?: Wrote })[WROTE]?.(hidden)
     const screen = question.screen
