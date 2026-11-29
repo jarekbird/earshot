@@ -42,13 +42,14 @@ function world(
   const open: Action = action({
     id: 'open',
     say: 'Open',
+    risk: 'safe',
     targets: () => people.map(name => ({ id: name.toLowerCase(), say: name, value: name })),
     run: name => {
       ran.push(`open ${name}`)
       router.open({ id: 'person', view: () => text({ title: name, body: Array.from({ length: 30 }, (_, n) => `Line ${n}`).join('\n') }) })
     },
   })
-  const refresh = action({ id: 'refresh', say: 'Refresh', run: () => void ran.push('refresh') })
+  const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void ran.push('refresh') })
   const rolling = new Rolling(life)
   for (const name of people) rolling.add(open, name.toLowerCase())
   const parts: Parts = { open, refresh, ran, people, rolling }
@@ -220,7 +221,13 @@ describe('drawing', () => {
     const places: { router?: Router } = {}
     const ran: string[] = []
     let closing = false
-    const shut = action({ id: 'shut', say: 'Shut', blocked: () => ((closing = true), null), run: () => void ran.push('shut') })
+    const shut = action({
+      id: 'shut',
+      say: 'Shut',
+      risk: 'safe',
+      blocked: () => ((closing = true), null),
+      run: () => void ran.push('shut'),
+    })
     const { fake, router } = world({
       home: () => ({
         id: 'home',
@@ -271,10 +278,17 @@ describe('drawing', () => {
       places.router?.open({ id: 'child', view: () => text({ body: 'Child' }) })
       places.router?.back()
     }
-    const rows = action({ id: 'rows', say: 'Rows', blocked: () => (at === 'rows' && leave(), null), run: () => void ran.push('rows') })
+    const rows = action({
+      id: 'rows',
+      say: 'Rows',
+      risk: 'safe',
+      blocked: () => (at === 'rows' && leave(), null),
+      run: () => void ran.push('rows'),
+    })
     const jump = action({
       id: 'jump',
       say: 'Jump',
+      risk: 'safe',
       blocked: () => (at === 'jump' && (at = 'jumping'), null),
       run: () => void ran.push('jump'),
     })
@@ -314,6 +328,7 @@ describe('drawing', () => {
     const act = action({
       id: 'act',
       say: 'Act',
+      risk: 'safe',
       blocked: () => {
         if (++asked === 2) places.router?.replace({ id: 'other', view: () => text({ body: 'Other' }) })
         return null
@@ -336,6 +351,7 @@ describe('drawing', () => {
     const pick = action({
       id: 'pick',
       say: 'Pick',
+      risk: 'safe',
       targets: () => {
         if (++asked === 2) places.router?.replace({ id: 'other', view: () => text({ body: 'Other' }) })
         return [{ id: 'a', say: 'A', value: 'a' }]
@@ -358,7 +374,7 @@ describe('drawing', () => {
 
   it('runs what an app wrapped around an action, never the action under it', async () => {
     const ran: string[] = []
-    const base = action({ id: 'act', say: 'Act', run: () => void ran.push('act') })
+    const base = action({ id: 'act', say: 'Act', risk: 'safe', run: () => void ran.push('act') })
     const locked: Action = { ...base, run: async () => ({ done: false, why: 'blocked', say: 'Locked' }) }
     const { fake, front } = world({ home: () => ({ id: 'home', view: () => text({ body: 'Home' }), actions: () => [locked] }) })
     await settle()
@@ -380,7 +396,7 @@ describe('drawing', () => {
         return 'a'
       },
     }
-    const pick = action({ id: 'pick', say: 'Pick', targets: () => [row], run: value => void ran.push(value) })
+    const pick = action({ id: 'pick', say: 'Pick', risk: 'safe', targets: () => [row], run: value => void ran.push(value) })
     const { fake, router } = world({
       home: () => ({
         id: 'home',
@@ -402,6 +418,7 @@ describe('drawing', () => {
     const spec = {
       id: 'act',
       say: 'Act',
+      risk: 'safe' as const,
       name: 'own',
       get run() {
         if (armed) places.router?.replace({ id: 'other', view: () => text({ body: 'Other' }) })
@@ -449,7 +466,7 @@ describe('drawing', () => {
 
   it("runs the work an app put in place of an action's own, on the very object the action was made as", async () => {
     const ran: string[] = []
-    const act = action({ id: 'act', say: 'Act', run: () => void ran.push('first') })
+    const act = action({ id: 'act', say: 'Act', risk: 'safe', run: () => void ran.push('first') })
     act.run = async () => (ran.push('put in its place'), { done: true })
     const { fake, router } = world({ home: () => ({ id: 'home', view: () => text({ body: 'Home' }), actions: () => [act] }) })
     await settle()
@@ -492,6 +509,7 @@ describe('drawing', () => {
     const act = action({
       id: 'act',
       say: 'Act',
+      risk: 'safe',
       get run() {
         mine.end()
         return () => void ran.push('act')
@@ -574,7 +592,7 @@ describe('drawing', () => {
   it('asks an action for its work once at a tap, also one made by `action()` whose work the app then gave through a getter', async () => {
     const ran: number[] = []
     let asked = 0
-    const act = action({ id: 'act', say: 'Act', run: () => {} })
+    const act = action({ id: 'act', say: 'Act', risk: 'safe', run: () => {} })
     Object.defineProperty(act, 'run', {
       get: () => {
         const at = ++asked
@@ -594,6 +612,7 @@ describe('drawing', () => {
     const act = action({
       id: 'act',
       say: 'Act',
+      risk: 'safe',
       targets: () => [
         {
           id: 'a',
@@ -656,6 +675,7 @@ describe('drawing', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => {
         const few = armed
         if (armed) {
@@ -1137,13 +1157,13 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
   it('counts a swipe from text the glasses wrote in place while a rebuild of the page was held back', async () => {
     const log = Array.from({ length: 30 }, (_, at) => `Line ${at + 1}`)
     const { fake, glasses, router, shell } = world()
-    const offered = [action({ id: 'mark', say: 'Mark', run: () => {} })]
+    const offered = [action({ id: 'mark', say: 'Mark', risk: 'safe', run: () => {} })]
     router.open({ id: 'log', actions: () => offered, view: () => text({ title: 'Log', body: log.join('\n'), end: true }) })
     await settle()
     let done = () => {}
     glasses.holdRebuilds(new Promise<void>(go => (done = go)))
     for (let at = 31; at <= 40; at++) log.push(`Line ${at}`)
-    offered[0] = action({ id: 'clear', say: 'Clear', run: () => {} })
+    offered[0] = action({ id: 'clear', say: 'Clear', risk: 'safe', run: () => {} })
     shell.redraw()
     await settle()
     expect(fake.lines().at(-1)).toBe('Line 40')
@@ -1257,13 +1277,13 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
       shell.redraw()
     }
     const { fake, glasses, router, shell } = world({ watch })
-    const offered = [action({ id: 'mark', say: 'Mark', run: () => {} })]
+    const offered = [action({ id: 'mark', say: 'Mark', risk: 'safe', run: () => {} })]
     router.open({ id: 'log', actions: () => offered, view: () => text({ title: 'Log', body: log.join('\n'), end: true }) })
     await settle()
     let done = () => {}
     glasses.holdRebuilds(new Promise<void>(go => (done = go)))
     for (let at = 31; at <= 40; at++) log.push(`Line ${at}`)
-    offered[0] = action({ id: 'clear', say: 'Clear', run: () => {} })
+    offered[0] = action({ id: 'clear', say: 'Clear', risk: 'safe', run: () => {} })
     again = true
     const real = fake.bridge.textContainerUpgrade
     let writes = 0
@@ -1338,7 +1358,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
     const ran: string[] = []
     const { fake, router } = world()
     await settle()
-    const go = action({ id: 'go', say: 'Go', run: () => void ran.push('go') })
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => void ran.push('go') })
     fake.refuse('picture', 100)
     router.open({
       id: 'card',
@@ -1514,7 +1534,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
   it('E15: runs no control while a picture beside it is refused, and runs it once the glasses show the whole frame', async () => {
     const ran: string[] = []
     const { fake, router } = world()
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
     fake.refuse('picture', 3)
     router.open({
       id: 'player',
@@ -1682,6 +1702,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
     const rows = action({
       id: 'rows',
       say: 'Rows',
+      risk: 'safe',
       targets: () => {
         if (!moved) {
           moved = true
@@ -1755,7 +1776,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
   it('runs nothing for a tap or a swipe once the router is closed', async () => {
     const ran: string[] = []
     const { fake, router } = world()
-    const count = action({ id: 'count', say: 'Count', run: () => void ran.push('count') })
+    const count = action({ id: 'count', say: 'Count', risk: 'safe', run: () => void ran.push('count') })
     router.open({
       id: 'card',
       view: () => boxes([{ id: 'title', x: 0, y: 0, w: 200, h: 40, text: 'Card' }], { on: { tap: count, up: count } }),
@@ -1793,6 +1814,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
     const pick = action({
       id: 'pick',
       say: 'Pick',
+      risk: 'safe',
       targets: () => {
         if (!moved) {
           moved = true
@@ -1810,7 +1832,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
   it('runs a pick for the screen whose words the glasses show under a menu that did not change, though its picture is still refused', async () => {
     const ran: string[] = []
     const { fake, router } = world()
-    const refresh = action({ id: 'refresh', say: 'Refresh', run: () => void ran.push(router.current.id) })
+    const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void ran.push(router.current.id) })
     const card = (id: string) => ({
       id,
       actions: () => [refresh],
@@ -1859,7 +1881,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
       fake.pick('Refresh')
     }
     const { fake, router } = world({ watch })
-    const refresh = action({ id: 'refresh', say: 'Refresh', run: () => void ran.push(router.current.id) })
+    const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void ran.push(router.current.id) })
     const card = (id: string) => ({
       id,
       actions: () => [refresh],
@@ -1878,7 +1900,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
     const { fake, router } = world()
     router.open({
       id: 'card',
-      actions: () => [action({ id: 'go', say: 'Go', run: () => void ran.push('go') })],
+      actions: () => [action({ id: 'go', say: 'Go', risk: 'safe', run: () => void ran.push('go') })],
       view: () => text({ body: 'Card' }),
     })
     await settle()
@@ -1894,13 +1916,13 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
     const { fake, menu, router } = world()
     const index = {
       id: 'index',
-      actions: () => [action({ id: 'preview', say: 'Preview index', run: () => void ran.push('index') })],
+      actions: () => [action({ id: 'preview', say: 'Preview index', risk: 'safe', run: () => void ran.push('index') })],
       view: () => text({ body: 'Index' }),
     }
     let moved = false
     const recipe: Screen = {
       id: 'recipe',
-      actions: () => [action({ id: 'preview', say: 'Preview recipe', run: () => void ran.push('recipe') })],
+      actions: () => [action({ id: 'preview', say: 'Preview recipe', risk: 'safe', run: () => void ran.push('recipe') })],
       view: () => {
         if (!moved) {
           moved = true
@@ -1944,7 +1966,7 @@ describe('a text that stays at its end, swiped twice before the glasses have dra
     const ran: string[] = []
     const { fake, router } = world()
     let record = 'old'
-    const go = action({ id: 'go', say: 'Go', run: () => void ran.push(record) })
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => void ran.push(record) })
     const card = { id: 'card', actions: () => [go], view: () => text({ title: 'Card', body: record }) }
     router.open(card)
     await settle()
@@ -2152,8 +2174,8 @@ describe('a screen of boxes', () => {
   const custom = (more: { blocked?: () => string | null } = {}) => {
     const made = world({
       home: ({ ran, refresh, open }) => {
-        const count = action({ id: 'count', say: 'Count', run: () => void ran.push('count') })
-        const older = action({ id: 'older', say: 'Older', blocked: more.blocked, run: () => void ran.push('older') })
+        const count = action({ id: 'count', say: 'Count', risk: 'safe', run: () => void ran.push('count') })
+        const older = action({ id: 'older', say: 'Older', risk: 'safe', blocked: more.blocked, run: () => void ran.push('older') })
         return {
           id: 'custom',
           actions: () => [refresh],
@@ -2288,7 +2310,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
 
   it('E15: draws a screen of boxes that leaves a gesture unbound by naming it with nothing, and runs nothing on it', async () => {
     const paused: string[] = []
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void paused.push('pause') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void paused.push('pause') })
     const on: { tap?: Action; up?: Action } = { up: pause }
     Object.assign(on, { tap: undefined })
     const { fake } = world({
@@ -2303,8 +2325,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
 
   it('E15: runs nothing on a gesture of a screen of boxes while the glasses show, whole, the frame that tied it to something else', async () => {
     const did: string[] = []
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void did.push('pause') })
-    const resume = action({ id: 'resume', say: 'Resume', run: () => void did.push('resume') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void did.push('pause') })
+    const resume = action({ id: 'resume', say: 'Resume', risk: 'safe', run: () => void did.push('resume') })
     let running = true
     const { fake, shell } = world({
       home: () => ({
@@ -2338,6 +2360,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const go = action({
       id: 'go',
       say: 'Go',
+      risk: 'safe',
       targets: () => ['north', 'south'].map(id => ({ id, say: id, value: id })),
       run: to => void went.push(to),
     })
@@ -2359,7 +2382,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   })
 
   it('E15: draws a screen of boxes whose gesture is given through a getter that later gives nothing: each draw reads it once', async () => {
-    const pause = action({ id: 'pause', say: 'Pause', run: () => {} })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => {} })
     let reads = 0
     const on = {
       get tap() {
@@ -2389,6 +2412,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const go: Action = action({
       id: 'go',
       say: 'Go',
+      risk: 'safe',
       targets: () => ['north', 'south'].map(id => ({ id, say: id, value: id })),
       run: to => void went.push(to),
     })
@@ -2404,8 +2428,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: runs a tap on a list with the very action it was checked for, though the list would name another when read again', async () => {
     const did: string[] = []
     const targets = () => [{ id: 'note', say: 'Note', value: 'note' }]
-    const open = action({ id: 'open', say: 'Open', targets, run: () => void did.push('open') })
-    const remove = action({ id: 'remove', say: 'Remove', targets, run: () => void did.push('remove') })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets, run: () => void did.push('open') })
+    const remove = action({ id: 'remove', say: 'Remove', risk: 'safe', targets, run: () => void did.push('remove') })
     let armed = false
     let reads = 0
     const view = list({ title: 'Notes', action: open })
@@ -2421,7 +2445,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: reads nothing of a list on a tap when it has no row: there is nothing the tap could run', async () => {
     const made: { router?: Router } = {}
     let armed = false
-    const open = action({ id: 'open', say: 'Open', targets: () => [], run: () => {} })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => [], run: () => {} })
     const view = list({ title: 'Stock', action: open, empty: 'Nothing here' })
     Object.defineProperty(view, 'action', {
       get: () => {
@@ -2442,7 +2466,13 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: reads nothing of a binding for a touch it drops because the glasses show no whole frame', async () => {
     let reads = 0
     let label = 'Pause'
-    const pause = action({ id: 'pause', say: 'Pause', targets: () => [{ id: 'now', say: 'Now', value: 'now' }], run: () => {} })
+    const pause = action({
+      id: 'pause',
+      say: 'Pause',
+      risk: 'safe',
+      targets: () => [{ id: 'now', say: 'Now', value: 'now' }],
+      run: () => {},
+    })
     const tap = {
       action: pause,
       get target() {
@@ -2470,7 +2500,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: reads nothing of a row for a tap it drops because the glasses show no whole frame', async () => {
     let reads = 0
     let title = 'Trail'
-    const go = action({ id: 'go', say: 'Go', targets: () => [{ id: 'north', say: 'North', value: 'north' }], run: () => {} })
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', targets: () => [{ id: 'north', say: 'North', value: 'north' }], run: () => {} })
     Object.defineProperty(go, 'targets', {
       value: () => [
         {
@@ -2500,8 +2530,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: reads the action of a list once at a draw, for its rows, its menu and what a tap runs, so a tap runs the action whose rows are shown', async () => {
     const did: string[] = []
     const targets = () => [{ id: 'note', say: 'Note', value: 'note' }]
-    const open = action({ id: 'open', say: 'Open', targets, run: () => void did.push('open') })
-    const remove = action({ id: 'remove', say: 'Remove', targets, run: () => void did.push('remove') })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets, run: () => void did.push('open') })
+    const remove = action({ id: 'remove', say: 'Remove', risk: 'safe', targets, run: () => void did.push('remove') })
     let reads = 0
     const view = list({ title: 'Notes', action: open })
     Object.defineProperty(view, 'action', { get: () => (++reads === 3 ? remove : open) })
@@ -2516,8 +2546,15 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: asks the action a list has now, when the app put another of the same name in its place without a redraw: a blocked one says why and nothing runs', async () => {
     const went: string[] = []
     const rows = () => [{ id: 'north', say: 'North', value: 'north' }]
-    const open = action({ id: 'go', say: 'Go', targets: rows, run: to => void went.push(to) })
-    const closed = action({ id: 'go', say: 'Go', targets: rows, blocked: () => 'Route closed', run: to => void went.push(`closed ${to}`) })
+    const open = action({ id: 'go', say: 'Go', risk: 'safe', targets: rows, run: to => void went.push(to) })
+    const closed = action({
+      id: 'go',
+      say: 'Go',
+      risk: 'safe',
+      targets: rows,
+      blocked: () => 'Route closed',
+      run: to => void went.push(`closed ${to}`),
+    })
     const view = list({ title: 'Trail', action: open })
     const { fake, front } = world({ home: () => ({ id: 'trail', view: () => view }) })
     await settle()
@@ -2529,7 +2566,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
 
   it('E15: runs nothing on a gesture the frame on show ties to nothing, though the app has tied it to something since, without a redraw', async () => {
     const did: string[] = []
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void did.push('pause') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void did.push('pause') })
     const on: { tap?: Action } = {}
     const { fake } = world({
       home: () => ({ id: 'timer', view: () => boxes([{ id: 'go', x: 0, y: 0, w: 200, h: 40, text: '10:00' }], { on }) }),
@@ -2543,8 +2580,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
 
   it('runs what a screen of boxes ties a gesture to now, when the app tied it to something else without a redraw: the glasses show the frame last asked for, whole', async () => {
     const did: string[] = []
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void did.push('pause') })
-    const resume = action({ id: 'resume', say: 'Resume', run: () => void did.push('resume') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void did.push('pause') })
+    const resume = action({ id: 'resume', say: 'Resume', risk: 'safe', run: () => void did.push('resume') })
     const on: { tap: Action } = { tap: pause }
     const { fake } = world({
       home: () => ({ id: 'timer', view: () => boxes([{ id: 'go', x: 0, y: 0, w: 200, h: 40, text: 'Tap to toggle' }], { on }) }),
@@ -2559,8 +2596,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('runs the action a list has now on the row the glasses show, when the app put one of another name in its place without a redraw', async () => {
     const went: string[] = []
     const rows = () => [{ id: 'step', say: 'Step one', value: 'step' }]
-    const open = action({ id: 'open', say: 'Open', targets: rows, run: to => void went.push(`open ${to}`) })
-    const read = action({ id: 'read', say: 'Read', targets: rows, run: to => void went.push(`read ${to}`) })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void went.push(`open ${to}`) })
+    const read = action({ id: 'read', say: 'Read', risk: 'safe', targets: rows, run: to => void went.push(`read ${to}`) })
     const view = list({ title: 'Recipe', action: open })
     const { fake } = world({ home: () => ({ id: 'recipe', view: () => view }) })
     await settle()
@@ -2575,12 +2612,14 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'north', say: 'Open North', value: 'north' }],
       run: to => void went.push(`open ${to}`),
     })
     const remove = action({
       id: 'remove',
       say: 'Remove',
+      risk: 'safe',
       targets: () => [{ id: 'north', say: 'Remove North', value: 'north' }],
       run: to => void went.push(`remove ${to}`),
     })
@@ -2600,8 +2639,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: runs nothing on a tap while the glasses still show a list, though the screen now ties a tap of its boxes to an action and a target of the same names', async () => {
     const went: string[] = []
     const rows = () => [{ id: 'bin-a', say: 'Bin A', value: 'bin-a' }]
-    const open = action({ id: 'open', say: 'Open', targets: rows, run: to => void went.push(`row ${to}`) })
-    const focus = action({ id: 'open', say: 'Open', targets: rows, run: to => void went.push(`box ${to}`) })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void went.push(`row ${to}`) })
+    const focus = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void went.push(`box ${to}`) })
     let focused = false
     const { fake, shell } = world({
       home: () => ({
@@ -2644,6 +2683,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [
         { id: 'a', say: 'Row A', value: 'a' },
         { id: 'b', say: 'Row B', value: 'b' },
@@ -2666,8 +2706,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   it('E15: runs nothing on a tap when reading the view it was about to act on had the app ask for yet another frame: the binding is of a draw that is no longer the newest', async () => {
     const did: string[] = []
     const made: { shell?: Shell } = {}
-    const keep = action({ id: 'keep', say: 'Keep', run: () => void did.push('keep') })
-    const archive = action({ id: 'archive', say: 'Archive', run: () => void did.push('archive') })
+    const keep = action({ id: 'keep', say: 'Keep', risk: 'safe', run: () => void did.push('keep') })
+    const archive = action({ id: 'archive', say: 'Archive', risk: 'safe', run: () => void did.push('archive') })
     const viewFor = (chosen: Action) => boxes([{ id: 'control', x: 0, y: 0, w: 200, h: 40, text: chosen.say }], { on: { tap: chosen } })
     let view = viewFor(keep)
     let armed = false
@@ -2697,7 +2737,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const did: string[] = []
     const made: { shell?: Shell } = {}
     let armed = false
-    const keep = action({ id: 'keep', say: 'Keep', run: () => void did.push('keep') })
+    const keep = action({ id: 'keep', say: 'Keep', risk: 'safe', run: () => void did.push('keep') })
     const on = {
       get tap() {
         if (armed) {
@@ -2780,7 +2820,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
       const made: { shell?: Shell } = {}
       let armed = false
       let reads = 0
-      const keep = action({ id: 'keep', say: 'Keep', run: () => {} })
+      const keep = action({ id: 'keep', say: 'Keep', risk: 'safe', run: () => {} })
       const redraws = () => armed && ((armed = false), made.shell?.redraw(), true)
       const { fake, shell } = world({
         home: ({ open }) => {
@@ -2804,8 +2844,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { fake?: ReturnType<typeof fakeBridge> } = {}
     let armed = false
     let label = 'Open'
-    const open = action({ id: 'open', say: 'Open', run: () => void did.push('open') })
-    const remove = action({ id: 'remove', say: 'Remove', run: () => void did.push('remove') })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', run: () => void did.push('open') })
+    const remove = action({ id: 'remove', say: 'Remove', risk: 'safe', run: () => void did.push('remove') })
     const on: { tap: Action } = { tap: open }
     const { fake, shell } = world({
       watch: event => {
@@ -2830,8 +2870,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { fake?: ReturnType<typeof fakeBridge> } = {}
     let armed = false
     let label = 'Open'
-    const open = action({ id: 'open', say: 'Open', run: () => void did.push('open') })
-    const remove = action({ id: 'remove', say: 'Remove', run: () => void did.push('remove') })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', run: () => void did.push('open') })
+    const remove = action({ id: 'remove', say: 'Remove', risk: 'safe', run: () => void did.push('remove') })
     const on: { tap: Action } = { tap: open }
     const { fake, shell } = world({
       home: () => ({
@@ -2859,7 +2899,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { shell?: Shell } = {}
     let armed = false
     let taps = 0
-    const keep = action({ id: 'keep', say: 'Keep', run: () => {} })
+    const keep = action({ id: 'keep', say: 'Keep', risk: 'safe', run: () => {} })
     const on = {}
     Object.defineProperty(on, 'tap', { enumerable: true, get: () => (taps++, keep) })
     const view = boxes([{ id: 'control', x: 0, y: 0, w: 200, h: 40, text: 'Keep' }], { on })
@@ -2938,6 +2978,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const keep = action({
       id: 'keep',
       say: 'Keep',
+      risk: 'safe',
       targets: () => [{ id: 'one', say: 'One', value: 'one' }],
       run: to => void did.push(to),
     })
@@ -2978,7 +3019,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
       let kinds = 0
       let during = -1
       let label = 'Play'
-      const play = action({ id: 'play', say: 'Play', run: () => {} })
+      const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => {} })
       const taps = () => {
         if (!armed) return
         armed = false
@@ -3009,7 +3050,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { shell?: Shell } = {}
     let armed = false
     let ons = 0
-    const keep = action({ id: 'keep', say: 'Keep', run: () => {} })
+    const keep = action({ id: 'keep', say: 'Keep', risk: 'safe', run: () => {} })
     const on = { tap: keep }
     const view = boxes([{ id: 'control', x: 0, y: 0, w: 200, h: 40, text: 'Keep' }], { on })
     Object.defineProperty(view, 'on', { get: () => (ons++, on) })
@@ -3047,6 +3088,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
       const keep = action({
         id: 'keep',
         say: 'Keep',
+        risk: 'safe',
         targets: () => [{ id: 'one', say: 'One', value: 'one' }],
         run: () => void did.push('keep'),
       })
@@ -3096,6 +3138,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'rope', say: 'Rope', value: 'rope' }],
       run: to => void went.push(to),
     })
@@ -3127,8 +3170,14 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { fake?: ReturnType<typeof fakeBridge> } = {}
     let armed = false
     const rows = (say: string) => () => [{ id: 'north', say, value: 'north' }]
-    const open = action({ id: 'open', say: 'Open', targets: rows('Open North'), run: to => void went.push(`open ${to}`) })
-    const remove = action({ id: 'remove', say: 'Remove', targets: rows('Remove North'), run: to => void went.push(`remove ${to}`) })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows('Open North'), run: to => void went.push(`open ${to}`) })
+    const remove = action({
+      id: 'remove',
+      say: 'Remove',
+      risk: 'safe',
+      targets: rows('Remove North'),
+      run: to => void went.push(`remove ${to}`),
+    })
     const view = list({ title: 'Trail', action: open })
     const { fake, shell } = world({
       watch: event => {
@@ -3151,7 +3200,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { shell?: Shell } = {}
     let armed = false
     let targets = 0
-    const keep = action({ id: 'keep', say: 'Keep', targets: () => [{ id: 'one', say: 'One', value: 'one' }], run: () => {} })
+    const keep = action({ id: 'keep', say: 'Keep', risk: 'safe', targets: () => [{ id: 'one', say: 'One', value: 'one' }], run: () => {} })
     const on = {}
     Object.defineProperty(on, 'tap', {
       enumerable: true,
@@ -3183,7 +3232,13 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { shell?: Shell } = {}
     let armed = false
     let ids = 0
-    const open = action({ id: 'open', say: 'Open', targets: () => [{ id: 'rope', say: 'Rope', value: 'rope' }], run: () => {} })
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'rope', say: 'Rope', value: 'rope' }],
+      run: () => {},
+    })
     Object.defineProperty(open, 'targets', {
       value: () => [
         {
@@ -3222,8 +3277,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     let armed = false
     let asked = false
     let paused = false
-    const play = action({ id: 'play', say: 'Play', run: () => void did.push('play') })
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void did.push('pause') })
+    const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void did.push('play') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void did.push('pause') })
     const { fake, shell } = world({
       watch: event => void (event.at === 'ask' && armed && (asked = true)),
       home: () => ({
@@ -3268,6 +3323,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'rope', say: 'Rope', value: 'rope' }],
       run: to => void went.push(to),
     })
@@ -3292,7 +3348,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const made: { router?: Router } = {}
     let armed = false
     const rows: Array<{ id: string; say: string; private: boolean }> = []
-    const open = action({ id: 'open', say: 'Open', targets: () => [], run: () => {} })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => [], run: () => {} })
     Object.defineProperty(open, 'targets', { value: () => rows })
     const view = list({ title: 'Stock', action: open, empty: 'Nothing here' })
     Object.defineProperty(view, 'action', {
@@ -3318,6 +3374,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => stock.map(item => ({ id: item, say: item, value: item })),
       run: () => {},
     })
@@ -3334,7 +3391,7 @@ describe('a tap while a redraw is on its way to the glasses', () => {
 
   it('E15: runs the gesture a screen of boxes gives through a getter, once the glasses show its frame whole', async () => {
     const paused: string[] = []
-    const pause = action({ id: 'pause', say: 'Pause', run: () => void paused.push('pause') })
+    const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void paused.push('pause') })
     class Controls {
       get tap() {
         return pause
@@ -3416,8 +3473,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     let playing = false
     const { fake, ran, shell } = world({
       home: ({ ran }) => {
-        const play = action({ id: 'play', say: 'Play', run: () => void ran.push('play') })
-        const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+        const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void ran.push('play') })
+        const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
         return {
           id: 'player',
           actions: () => [],
@@ -3449,8 +3506,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     let playing = false
     const { fake, ran, shell } = world({
       home: ({ ran }) => {
-        const play = action({ id: 'play', say: 'Play', run: () => void ran.push('play') })
-        const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+        const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void ran.push('play') })
+        const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
         return {
           id: 'player',
           actions: () => [],
@@ -3493,8 +3550,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   const player = (shows: () => { text: string; picture: string; playing: boolean }) =>
     world({
       home: ({ ran }) => {
-        const play = action({ id: 'play', say: 'Play', run: () => void ran.push('play') })
-        const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+        const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void ran.push('play') })
+        const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
         return {
           id: 'player',
           actions: () => [],
@@ -3589,7 +3646,7 @@ describe('a double tap', () => {
 
 describe("Even's menu", () => {
   it("lists the screen's and the app's other actions, without the one a tap runs", async () => {
-    const about = action({ id: 'about', say: 'About', run: () => {} })
+    const about = action({ id: 'about', say: 'About', risk: 'safe', run: () => {} })
     const { menu } = world({ appActions: () => [about] })
     await settle()
     expect(menu()).toEqual(['Refresh', 'About', 'Go back', 'Go home'])
@@ -3627,7 +3684,7 @@ describe("Even's menu", () => {
     const refreshItem = fake.menuItems().find(item => item.name === 'Refresh')!.id
     router.open({
       id: 'other',
-      actions: () => [action({ id: 'delete', say: 'Delete', run: () => void ran.push('delete') })],
+      actions: () => [action({ id: 'delete', say: 'Delete', risk: 'safe', run: () => void ran.push('delete') })],
       view: () => text({ body: 'x' }),
     })
     await settle()
@@ -3644,7 +3701,7 @@ describe("Even's menu", () => {
     const refresh = fake.menuItems().find(item => item.name === 'Refresh')!
     router.open({
       id: 'other',
-      actions: () => [action({ id: 'refresh', say: 'Refresh', run: () => void ran.push('other refresh') })],
+      actions: () => [action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void ran.push('other refresh') })],
       view: () => text({ body: 'Other' }),
     })
     fake.menu(refresh.id)
@@ -3656,11 +3713,11 @@ describe("Even's menu", () => {
   })
 
   it('folds what is over ten into a list behind More', async () => {
-    const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, run: () => {} }))
+    const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, risk: 'safe', run: () => {} }))
     const { fake, menu, ran } = world({
       home: () => ({
         id: 'many',
-        actions: () => [...many.slice(0, 11), action({ id: 'last', say: 'Last', run: () => void ran.push('last') })],
+        actions: () => [...many.slice(0, 11), action({ id: 'last', say: 'Last', risk: 'safe', run: () => void ran.push('last') })],
         view: () => text({ body: 'x' }),
       }),
     })
@@ -3682,7 +3739,7 @@ describe("Even's menu", () => {
 describe('an action that cannot run', () => {
   const blockedHome = (why: () => string | null) => () => ({
     id: 'home',
-    actions: () => [action({ id: 'send', say: 'Send', blocked: why, run: () => {} })],
+    actions: () => [action({ id: 'send', say: 'Send', risk: 'safe', blocked: why, run: () => {} })],
     view: () => text({ title: 'Home', body: 'Hello' }),
   })
 
@@ -3902,6 +3959,7 @@ describe('an action that cannot run', () => {
           action({
             id: 'send',
             say: 'Send',
+            risk: 'safe',
             run: () => {
               throw new Error('offline')
             },
@@ -4245,6 +4303,7 @@ describe('a hold', () => {
     const rows = action({
       id: 'rows',
       say: 'Rows',
+      risk: 'safe',
       targets: () => {
         if (!moved) {
           moved = true
@@ -4895,7 +4954,7 @@ describe('a hold', () => {
     const said: string[] = []
     const ran: string[] = []
     const strange = <Given extends (...given: never[]) => unknown>(given: Given): Given => Object.assign(given, { call: undefined })
-    const act = action({ id: 'refresh', say: 'Refresh', run: strange(() => void ran.push('refresh')) })
+    const act = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: strange(() => void ran.push('refresh')) })
     const { fake } = world({
       voice: { transcribe: strange(async () => (said.push('heard'), 'refresh')) },
       home: () => ({ id: 'home', view: () => text({ body: 'Home' }), actions: () => [act] }),
@@ -5270,7 +5329,7 @@ describe('a hold', () => {
   it('says what an agent has to say when it only makes its answer a handled one as the turn ends, also after it went to another screen and came back', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
-    const preview = action({ id: 'preview', say: 'Preview', run: () => void did.push('preview') })
+    const preview = action({ id: 'preview', say: 'Preview', risk: 'safe', run: () => void did.push('preview') })
     const { voice } = hearing('do it', 'do it')
     voice.agents = [
       ({ life }) => {
@@ -5935,8 +5994,8 @@ describe('a hold', () => {
 
   it('runs the action an agent names as it stands once what the agent left behind has run: one it withdrew there is not run, one it changed there is', async () => {
     const did: string[] = []
-    const preview = action({ id: 'preview', say: 'Preview', run: () => void did.push('preview') })
-    const commit = action({ id: 'commit', say: 'Commit', run: () => void did.push('commit') })
+    const preview = action({ id: 'preview', say: 'Preview', risk: 'safe', run: () => void did.push('preview') })
+    const commit = action({ id: 'commit', say: 'Commit', risk: 'safe', run: () => void did.push('commit') })
     const answers = ['commit', 'gone']
     const { voice } = hearing('do it', 'do it')
     voice.transcribe = async () => null
@@ -5960,7 +6019,7 @@ describe('a hold', () => {
 
   it('runs nothing an agent named when what the agent left behind makes its answer one of none as the turn ends', async () => {
     const did: string[] = []
-    const preview = action({ id: 'preview', say: 'Preview', run: () => void did.push('preview') })
+    const preview = action({ id: 'preview', say: 'Preview', risk: 'safe', run: () => void did.push('preview') })
     const { voice } = hearing('do it', 'do it')
     voice.agents = [
       ({ life }) => {
@@ -6032,8 +6091,8 @@ describe('a hold', () => {
     async (_what, answer) => {
       const made: { router?: Router } = {}
       const did: string[] = []
-      const commit = action({ id: 'commit', say: 'Commit', run: () => void did.push('commit here') })
-      const other = action({ id: 'commit', say: 'Commit', run: () => void did.push('commit there') })
+      const commit = action({ id: 'commit', say: 'Commit', risk: 'safe', run: () => void did.push('commit here') })
+      const other = action({ id: 'commit', say: 'Commit', risk: 'safe', run: () => void did.push('commit there') })
       const { voice } = hearing('do it', 'do it')
       voice.agents = [() => answer(() => made.router?.open({ id: 'there', actions: () => [other], view: () => text({ body: 'There' }) }))]
       const { fake, front, router } = world({
@@ -6080,7 +6139,7 @@ describe('a hold', () => {
     const made: { router?: Router } = {}
     let kinds = 0
     let named = 0
-    const commit = action({ id: 'commit', say: 'Commit', run: () => {} })
+    const commit = action({ id: 'commit', say: 'Commit', risk: 'safe', run: () => {} })
     const { voice } = hearing('do it', 'do it')
     voice.agents = [
       () => ({
@@ -6106,7 +6165,7 @@ describe('a hold', () => {
     const made: { life?: Lifetime } = {}
     const did: string[] = []
     let kinds = 0
-    const commit = action({ id: 'commit', say: 'Commit', run: () => void did.push('commit') })
+    const commit = action({ id: 'commit', say: 'Commit', risk: 'safe', run: () => void did.push('commit') })
     const { voice } = hearing('do it', 'do it')
     voice.agents = [
       () => ({
@@ -6128,7 +6187,13 @@ describe('a hold', () => {
   it('tells the navigator what "choose this one" stands for by reading the action the list has, then its name, then the row under the cursor, as `main` reads them', async () => {
     const read: string[] = []
     let asked: string[] = []
-    const open = action({ id: 'open', say: 'Open', targets: () => [{ id: 'north', say: 'North', value: 'north' }], run: () => {} })
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'north', say: 'North', value: 'north' }],
+      run: () => {},
+    })
     Object.defineProperty(open, 'id', { get: () => (read.push('name'), 'open') })
     Object.defineProperty(open, 'targets', {
       value: () => [
@@ -6294,7 +6359,7 @@ describe('a hold', () => {
 
   it('says what an agent answers once what it left behind has made its answer a handled one with words', async () => {
     const did: string[] = []
-    const preview = action({ id: 'preview', say: 'Preview', run: () => void did.push('preview') })
+    const preview = action({ id: 'preview', say: 'Preview', risk: 'safe', run: () => void did.push('preview') })
     const { voice } = hearing('do it', 'do it')
     voice.agents = [
       ({ life }) => {
@@ -6313,7 +6378,7 @@ describe('a hold', () => {
   it("reads the kind of an agent's answer three times and no more: as the answer comes, as the turn takes it up, and once what the agent left behind has run", async () => {
     const did: string[] = []
     const read: string[] = []
-    const preview = action({ id: 'preview', say: 'Preview', run: () => void did.push('preview') })
+    const preview = action({ id: 'preview', say: 'Preview', risk: 'safe', run: () => void did.push('preview') })
     const { voice } = hearing('do it', 'do it')
     voice.agents = [
       ({ life }) => {
@@ -6431,7 +6496,13 @@ describe('a hold', () => {
   it('runs the row under the cursor when the model split its vote between that row by name and "Choose this one", also when the app makes the action anew for its screen and for its list', async () => {
     const went: string[] = []
     const makeOpen = () =>
-      action({ id: 'open', say: 'Open', targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }], run: to => void went.push(to) })
+      action({
+        id: 'open',
+        say: 'Open',
+        risk: 'safe',
+        targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
+        run: to => void went.push(to),
+      })
     const voice: VoiceOptions = {
       ...hearing('soup').voice,
       model: {
@@ -6454,8 +6525,8 @@ describe('a hold', () => {
   it('asks first as the row on show says when "choose this one" is said, though the screen offers another action of the same name that asks nothing: the two are not one choice', async () => {
     const did: string[] = []
     const rows = (risk?: 'confirm') => () => [{ id: 'old', say: 'Old notes', value: 'old', ...(risk ? { risk } : {}) }]
-    const careful = action({ id: 'clear', say: 'Clear', targets: rows('confirm'), run: to => void did.push(`careful ${to}`) })
-    const quick = action({ id: 'clear', say: 'Clear', targets: rows(), run: to => void did.push(`quick ${to}`) })
+    const careful = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows('confirm'), run: to => void did.push(`careful ${to}`) })
+    const quick = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows(), run: to => void did.push(`quick ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
       model: {
@@ -6480,12 +6551,14 @@ describe('a hold', () => {
     const shown = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Soup', value: 'soup' }],
       run: to => void did.push(`shown ${to}`),
     })
     const other = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Salad', value: 'salad' }],
       run: to => void did.push(`other ${to}`),
     })
@@ -6529,8 +6602,8 @@ describe('a hold', () => {
   it('runs the action that can be reached when a candidate is tapped on the list of candidates, though "choose this one" was told as that row on the screen before and the app has put another action in its place since', async () => {
     const did: string[] = []
     const rows = () => ['Ana', 'Ben'].map(name => ({ id: name.toLowerCase(), say: name, value: name }))
-    const first = action({ id: 'open', say: 'Open', targets: rows, run: name => void did.push(`first ${name}`) })
-    const second = action({ id: 'open', say: 'Open', targets: rows, run: name => void did.push(`second ${name}`) })
+    const first = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: name => void did.push(`first ${name}`) })
+    const second = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: name => void did.push(`second ${name}`) })
     let offered = first
     const { fake } = world({
       voice: hearing('ana ben').voice,
@@ -6558,6 +6631,7 @@ describe('a hold', () => {
           action({
             id: 'call',
             say: 'Call',
+            risk: 'safe',
             targets: () => names.map(name => ({ id: name.toLowerCase(), say: name, value: name })),
             run: name => void called.push(name),
           }),
@@ -6576,8 +6650,8 @@ describe('a hold', () => {
     let pass: (votes: Record<string, number>) => void = () => {}
     let passing = ''
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const first = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`first ${to}`) })
-    const second = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`second ${to}`) })
+    const first = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`first ${to}`) })
+    const second = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`second ${to}`) })
     let offered = first
     const voice: VoiceOptions = {
       transcribe: async () => 'the soup please',
@@ -6606,8 +6680,15 @@ describe('a hold', () => {
   it('says why the row on show cannot run when "choose this one" is said, though the screen offers another action that says the same and is not blocked: a tap on the row would say so too', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shut = action({ id: 'open', say: 'Open', targets: rows, blocked: () => 'Kitchen closed', run: to => void did.push(`shut ${to}`) })
-    const free = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`free ${to}`) })
+    const shut = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: rows,
+      blocked: () => 'Kitchen closed',
+      run: to => void did.push(`shut ${to}`),
+    })
+    const free = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`free ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
       model: {
@@ -6637,6 +6718,7 @@ describe('a hold', () => {
       return action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
         run: () => void did.push(`made ${mine}`),
       })
@@ -6669,12 +6751,14 @@ describe('a hold', () => {
     const shown = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Soup', value: 'soup' }],
       run: to => void did.push(`shown ${to}`),
     })
     const other = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Salad', value: 'salad' }],
       run: to => void did.push(`other ${to}`),
     })
@@ -6730,6 +6814,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       run: to => void did.push(to),
     })
@@ -6775,7 +6860,7 @@ describe('a hold', () => {
       { id: 'soup', say: 'Soup', value: 'soup' },
       { id: 'stock', say: 'Stock', value: 'stock', private: true },
     ]
-    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: to => void did.push(to) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
       model: {
@@ -6813,6 +6898,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       run: to => void did.push(to),
     })
@@ -6850,10 +6936,18 @@ describe('a hold', () => {
   it('runs the action the model chose by name, the one with the other hint, when the list is of an action that says the same: with hints that differ the two are not one choice', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'report', say: 'Report', value: 'report' }]
-    const draft = action({ id: 'open', say: 'Open', hint: 'Open the draft', targets: rows, run: () => void did.push('draft') })
+    const draft = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      hint: 'Open the draft',
+      targets: rows,
+      run: () => void did.push('draft'),
+    })
     const published = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       hint: 'Open the published copy',
       targets: rows,
       run: () => void did.push('published'),
@@ -6882,8 +6976,8 @@ describe('a hold', () => {
   it('asks first as the action the model chose by name says, though the list is of an action that says the same and asks nothing: what was named is what runs', async () => {
     const did: string[] = []
     const rows = (risk?: 'confirm') => () => [{ id: 'old', say: 'Old notes', value: 'old', ...(risk ? { risk } : {}) }]
-    const careful = action({ id: 'clear', say: 'Clear', targets: rows('confirm'), run: to => void did.push(`careful ${to}`) })
-    const quick = action({ id: 'clear', say: 'Clear', targets: rows(), run: to => void did.push(`quick ${to}`) })
+    const careful = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows('confirm'), run: to => void did.push(`careful ${to}`) })
+    const quick = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows(), run: to => void did.push(`quick ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'clear the old notes',
       model: {
@@ -6911,6 +7005,7 @@ describe('a hold', () => {
       return action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
         run: () => void did.push(`made ${mine}`),
       })
@@ -6949,14 +7044,14 @@ describe('a hold', () => {
         id: 'clear',
         say: 'Clear',
         targets: rows(risks.shownRow),
-        ...(risks.shown ? { risk: risks.shown } : {}),
+        risk: risks.shown ?? 'safe',
         run: to => void did.push(`shown ${to}`),
       })
       const named = action({
         id: 'clear',
         say: 'Clear',
         targets: rows(risks.namedRow),
-        ...(risks.named ? { risk: risks.named } : {}),
+        risk: risks.named ?? 'safe',
         run: to => void did.push(`named ${to}`),
       })
       let asked: Array<{ say: string; same?: string }> = []
@@ -6990,12 +7085,14 @@ describe('a hold', () => {
     const shown = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Soup', value: 'soup' }],
       run: to => void did.push(`shown ${to}`),
     })
     const other = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Salad', value: 'salad' }],
       run: to => void did.push(`other ${to}`),
     })
@@ -7023,8 +7120,8 @@ describe('a hold', () => {
   it('does not count "choose this one" with the row by name when the action that can be reached has another label than the action of the list, though it has its name: a vote split between the two runs neither', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const other = action({ id: 'open', say: 'Share', targets: rows, run: to => void did.push(`other ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const other = action({ id: 'open', say: 'Share', risk: 'safe', targets: rows, run: to => void did.push(`other ${to}`) })
     let asked: Array<{ say: string; same?: string }> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
@@ -7049,8 +7146,8 @@ describe('a hold', () => {
   it('does not count "choose this one" with a rolling item of another action, though it has the names of the row on show: the model is told the item in its own words, so a vote split between the two runs neither', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'report', say: 'Report', value: 'report' }]
-    const draft = action({ id: 'open', say: 'Open', targets: rows, run: () => void did.push('draft') })
-    const published = action({ id: 'open', say: 'Open', targets: rows, run: () => void did.push('published') })
+    const draft = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => void did.push('draft') })
+    const published = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => void did.push('published') })
     let asked: Array<{ say: string; same?: string }> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'the report',
@@ -7074,9 +7171,9 @@ describe('a hold', () => {
   it('does not count "choose this one" with a rolling item, when the action that can be reached by the name of the row keeps that row to itself: the model is told the item, not that row, so a vote split between the two runs neither', async () => {
     const did: string[] = []
     const rows = (kept: boolean) => () => [{ id: 'report', say: 'Report', value: 'report', ...(kept ? { private: true } : {}) }]
-    const draft = action({ id: 'open', say: 'Open', targets: rows(false), run: () => void did.push('draft') })
-    const keeping = action({ id: 'open', say: 'Open', targets: rows(true), run: () => void did.push('keeping') })
-    const published = action({ id: 'open', say: 'Open', targets: rows(false), run: () => void did.push('published') })
+    const draft = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows(false), run: () => void did.push('draft') })
+    const keeping = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows(true), run: () => void did.push('keeping') })
+    const published = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows(false), run: () => void did.push('published') })
     let asked: Array<{ say: string; same?: string }> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'the report',
@@ -7109,10 +7206,11 @@ describe('a hold', () => {
       const did: string[] = []
       let now: 'there' | 'kept' | 'gone' = 'there'
       const rows = () => (now === 'gone' ? [] : [{ id: 'report', say: 'Report', value: 'report', private: now === 'kept' }])
-      const draft = action({ id: 'open', say: 'Open', targets: rows, run: () => void did.push('draft') })
+      const draft = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => void did.push('draft') })
       const published = action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'report', say: 'Report', value: 'report' }],
         run: () => void did.push('published'),
       })
@@ -7144,8 +7242,8 @@ describe('a hold', () => {
   it('runs what can be reached by name when an agent of the app is itself a navigator and its model chose "choose this one": only the shell\'s own asking runs the row on show', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'stock', say: 'Stock', value: 'stock' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const reached = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`reached ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
     const voting = (role: 'pass' | undefined, say?: string) => ({
       choose: async (question: { options: Array<{ id: string; say: string; role?: string }> }) => {
         const chosen = question.options.find(option => (role ? option.role === role : option.say === say))
@@ -7177,8 +7275,8 @@ describe('a hold', () => {
       { id: 'soup', say: 'Soup', value: 'soup' },
       { id: 'stock', say: 'Stock', value: 'stock' },
     ]
-    const shown = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(`shown ${to}`) })
-    const reached = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(`reached ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: to => void did.push(`reached ${to}`) })
     Object.defineProperty(shown, 'id', {
       get: () => {
         if (armed) {
@@ -7223,8 +7321,8 @@ describe('a hold', () => {
     let answer: (votes: Record<string, number>) => void = () => {}
     let choose = ''
     const rows = (risk?: 'confirm') => () => [{ id: 'old', say: 'Old notes', value: 'old', ...(risk ? { risk } : {}) }]
-    const quick = action({ id: 'clear', say: 'Clear', targets: rows(), run: to => void did.push(`quick ${to}`) })
-    const careful = action({ id: 'clear', say: 'Clear', targets: rows('confirm'), run: to => void did.push(`careful ${to}`) })
+    const quick = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows(), run: to => void did.push(`quick ${to}`) })
+    const careful = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows('confirm'), run: to => void did.push(`careful ${to}`) })
     let now = quick
     const view = list({ title: 'Notes', action: quick })
     Object.defineProperty(view, 'action', {
@@ -7266,12 +7364,14 @@ describe('a hold', () => {
     const shown = action({
       id: 'clear',
       say: 'Clear',
+      risk: 'safe',
       targets: () => [{ id: 'old', say: 'Old notes', value: 'old', ...(risk ? { risk } : {}) }],
       run: to => void did.push(`shown ${to}`),
     })
     const named = action({
       id: 'clear',
       say: 'Clear',
+      risk: 'safe',
       targets: () => [{ id: 'old', say: 'Old notes', value: 'old' }],
       run: to => void did.push(`named ${to}`),
     })
@@ -7312,12 +7412,14 @@ describe('a hold', () => {
       const shown = action({
         id: 'clear',
         say: 'Clear',
+        risk: 'safe',
         targets: () => (now === 'gone' ? [] : [{ id: 'old', say: 'Old notes', value: 'old', private: now === 'kept' }]),
         run: to => void did.push(`shown ${to}`),
       })
       const named = action({
         id: 'clear',
         say: 'Clear',
+        risk: 'safe',
         targets: () => [{ id: 'old', say: 'Old notes', value: 'old' }],
         run: to => void did.push(`named ${to}`),
       })
@@ -7354,6 +7456,7 @@ describe('a hold', () => {
     const clear = action({
       id: 'clear',
       say: 'Clear',
+      risk: 'safe',
       targets: () => [{ id: 'old', say: 'Old notes', value: 'old', ...(risk ? { risk } : {}) }],
       run: to => void did.push(to),
     })
@@ -7383,6 +7486,7 @@ describe('a hold', () => {
     const draft = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => {
         if (hiding) {
           hiding = false
@@ -7395,6 +7499,7 @@ describe('a hold', () => {
     const published = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'report', say: 'Report', value: 'report' }],
       run: () => void did.push('published'),
     })
@@ -7428,8 +7533,8 @@ describe('a hold', () => {
   it('does not count "choose this one" with a rolling item of another action, also when that item says and hints just what the row on show would: an item is one choice with it only when it is of the very action of the list', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'report', say: 'Report', value: 'report' }]
-    const draft = action({ id: 'open', say: 'Open', targets: rows, run: () => void did.push('draft') })
-    const published = action({ id: 'open', say: 'Open', targets: rows, run: () => void did.push('published') })
+    const draft = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => void did.push('draft') })
+    const published = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => void did.push('published') })
     let asked: Array<{ say: string; same?: string }> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'the report',
@@ -7454,8 +7559,8 @@ describe('a hold', () => {
     const did: string[] = []
     let armed = false
     const rows = () => [{ id: 'report', say: 'Report', value: 'report' }]
-    const draft = action({ id: 'open', say: 'Open draft', targets: rows, run: () => void did.push('draft') })
-    const published = action({ id: 'open', say: 'Open published copy', targets: rows, run: () => void did.push('published') })
+    const draft = action({ id: 'open', say: 'Open draft', risk: 'safe', targets: rows, run: () => void did.push('draft') })
+    const published = action({ id: 'open', say: 'Open published copy', risk: 'safe', targets: rows, run: () => void did.push('published') })
     const view = list({ title: 'Reports', action: draft })
     Object.defineProperty(view, 'action', {
       get: () => {
@@ -7495,8 +7600,8 @@ describe('a hold', () => {
   it('counts "choose this one" with a rolling item of the very action of the list, also when an action of that name can be reached that keeps the row to itself: a vote that needed both runs the row on show', async () => {
     const did: string[] = []
     const rows = (kept: boolean) => () => [{ id: 'report', say: 'Report', value: 'report', ...(kept ? { private: true } : {}) }]
-    const draft = action({ id: 'open', say: 'Open', targets: rows(false), run: () => void did.push('draft') })
-    const keeping = action({ id: 'open', say: 'Open', targets: rows(true), run: () => void did.push('keeping') })
+    const draft = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows(false), run: () => void did.push('draft') })
+    const keeping = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows(true), run: () => void did.push('keeping') })
     let asked: Array<{ say: string; same?: string }> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'the report',
@@ -7526,8 +7631,15 @@ describe('a hold', () => {
   it('says why the row on show cannot run when the vote was split between "choose this one" and the row by name of an action that can run: a vote that needed both runs the row on show, as a tap on it would, and no action is asked whether it is blocked before one is chosen', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shut = action({ id: 'open', say: 'Open', targets: rows, blocked: () => 'Kitchen closed', run: to => void did.push(`shut ${to}`) })
-    const free = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`free ${to}`) })
+    const shut = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: rows,
+      blocked: () => 'Kitchen closed',
+      run: to => void did.push(`shut ${to}`),
+    })
+    const free = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`free ${to}`) })
     let asked: Array<{ say: string; same?: string }> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
@@ -7561,11 +7673,12 @@ describe('a hold', () => {
       { id: 'a', say: 'Attic', value: 'attic', risk: 'confirm' as const },
       { id: 'b', say: 'Barn', value: 'barn', risk: 'confirm' as const },
     ]
-    const shown = action({ id: 'clear', say: 'Clear', targets: () => rows, run: to => void did.push(`shown ${to}`) })
-    const careful = action({ id: 'clear', say: 'Clear', targets: () => rows, run: to => void did.push(`careful ${to}`) })
+    const shown = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: () => rows, run: to => void did.push(`shown ${to}`) })
+    const careful = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: () => rows, run: to => void did.push(`careful ${to}`) })
     const quick = action({
       id: 'clear',
       say: 'Clear',
+      risk: 'safe',
       targets: () => rows.map(({ id, say, value }) => ({ id, say, value })),
       run: to => void did.push(`quick ${to}`),
     })
@@ -7608,8 +7721,22 @@ describe('a hold', () => {
       { id: 'attic', say: 'Attic', value: 'attic' },
       { id: 'barn', say: 'Barn', value: 'barn' },
     ]
-    const shown = action({ id: 'open', say: 'Open', hint: 'On the glasses', targets: () => rows, run: to => void did.push(`shown ${to}`) })
-    const other = action({ id: 'open', say: 'Open', hint: 'On the phone', targets: () => rows, run: to => void did.push(`other ${to}`) })
+    const shown = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      hint: 'On the glasses',
+      targets: () => rows,
+      run: to => void did.push(`shown ${to}`),
+    })
+    const other = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      hint: 'On the phone',
+      targets: () => rows,
+      run: to => void did.push(`other ${to}`),
+    })
     let same: Array<string | undefined> = []
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
@@ -7646,8 +7773,8 @@ describe('a hold', () => {
     let armed = false
     let label = 'Publish'
     const rows = () => [{ id: 'report', say: 'Report', value: 'report' }]
-    const shown = action({ id: 'open', say: 'Open draft', targets: rows, run: () => void did.push('shown') })
-    const reached = action({ id: 'open', say: 'Publish', targets: rows, run: () => void did.push('reached') })
+    const shown = action({ id: 'open', say: 'Open draft', risk: 'safe', targets: rows, run: () => void did.push('shown') })
+    const reached = action({ id: 'open', say: 'Publish', risk: 'safe', targets: rows, run: () => void did.push('reached') })
     Object.defineProperty(reached, 'say', { get: () => label })
     const view = list({ title: 'Reports', action: shown })
     Object.defineProperty(view, 'action', {
@@ -7685,7 +7812,7 @@ describe('a hold', () => {
     const rows = () => [{ id: 'old', say: 'Old notes', value: 'old' }]
     const careful = action({ id: 'clear', say: 'Clear', risk: 'confirm', targets: rows, run: to => void did.push(`careful ${to}`) })
     const named = action({ id: 'clear', say: 'Clear', risk: 'confirm', targets: rows, run: to => void did.push(`named ${to}`) })
-    const quick = action({ id: 'clear', say: 'Clear', targets: rows, run: to => void did.push(`quick ${to}`) })
+    const quick = action({ id: 'clear', say: 'Clear', risk: 'safe', targets: rows, run: to => void did.push(`quick ${to}`) })
     const view = list({ title: 'Notes', action: careful })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
@@ -7714,8 +7841,8 @@ describe('a hold', () => {
   it('runs what can be reached by the name of the row when the vote for the row by name was enough by itself, though "choose this one" had some of it too: only a vote that needed both runs the row on show', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const reached = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`reached ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'please open the soup',
       model: {
@@ -7766,8 +7893,8 @@ describe('a hold', () => {
       let answer: (votes: Record<string, number>) => void = () => {}
       let votes: Record<string, number> = {}
       const rows = () => [{ id: 'report', say: 'Report', value: 'report' }]
-      const preview = action({ id: 'select', say: 'Preview', targets: rows, run: () => void did.push('preview') })
-      const swapped = action({ id: 'select', ...other, targets: rows, run: () => void did.push('swapped') })
+      const preview = action({ id: 'select', say: 'Preview', risk: 'safe', targets: rows, run: () => void did.push('preview') })
+      const swapped = action({ id: 'select', ...other, risk: 'safe', targets: rows, run: () => void did.push('swapped') })
       const view = list({ title: 'Reports', action: preview })
       const voice: VoiceOptions = {
         transcribe: async () => 'that report',
@@ -7803,12 +7930,14 @@ describe('a hold', () => {
     const attic = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'item', say: 'Attic', value: 'attic' }],
       run: to => void did.push(to),
     })
     const barn = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'item', say: 'Barn', value: 'barn' }],
       run: to => void did.push(to),
     })
@@ -7841,8 +7970,15 @@ describe('a hold', () => {
   it('says why the row on show cannot run when its candidate is tapped, the model having given its vote to "choose this one" and been sure of nothing: the candidate is that row, not the action of the same name that can run', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shut = action({ id: 'open', say: 'Open', targets: rows, blocked: () => 'Kitchen closed', run: to => void did.push(`shut ${to}`) })
-    const free = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`free ${to}`) })
+    const shut = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: rows,
+      blocked: () => 'Kitchen closed',
+      run: to => void did.push(`shut ${to}`),
+    })
+    const free = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`free ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one maybe',
       model: {
@@ -7868,8 +8004,8 @@ describe('a hold', () => {
   it('runs what can be reached by name when a candidate is tapped that "choose this one" gave none of its vote to, though the model named it in its answer with a vote of nought', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const reached = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`reached ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'soup maybe',
       model: {
@@ -7896,10 +8032,10 @@ describe('a hold', () => {
     const read: string[] = []
     let armed = false
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', hint: 'To read', targets: rows, run: () => {} })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', hint: 'To read', targets: rows, run: () => {} })
     Object.defineProperty(shown, 'say', { get: () => (armed && read.push('say'), 'Open') })
     Object.defineProperty(shown, 'hint', { get: () => (armed && read.push('hint'), 'To read') })
-    const reached = action({ id: 'open', say: 'Open', hint: 'To read', targets: rows, run: () => {} })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', hint: 'To read', targets: rows, run: () => {} })
     let told: Array<string | undefined> = []
     const voice: VoiceOptions = {
       transcribe: async () => ((armed = true), 'which one'),
@@ -7924,8 +8060,15 @@ describe('a hold', () => {
   it('runs the row on show at once when the vote was split between "choose this one" and the row by name of another action that says and hints the same: with one hint the two are one choice, and the row is still what the model was asked about', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', hint: 'To read', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const reached = action({ id: 'open', say: 'Open', hint: 'To read', targets: rows, run: to => void did.push(`reached ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', hint: 'To read', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      hint: 'To read',
+      targets: rows,
+      run: to => void did.push(`reached ${to}`),
+    })
     const voice: VoiceOptions = {
       transcribe: async () => 'soup',
       model: {
@@ -7955,7 +8098,7 @@ describe('a hold', () => {
       { id: 'soup', say: 'Soup', value: 'soup' },
       { id: 'stock', say: 'Stock', value: 'stock' },
     ]
-    const shown = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(`shown ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: to => void did.push(`shown ${to}`) })
     Object.defineProperty(shown, 'say', {
       get: () => {
         if (armed) {
@@ -7998,9 +8141,9 @@ describe('a hold', () => {
         { id: 'soup', say: 'Soup', value: 'soup' },
         { id: 'stock', say: 'Stock', value: 'stock' },
       ]
-      const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-      const reached = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`reached ${to}`) })
-      const share = action({ id: 'share', say: 'Share', targets: rows, run: to => void did.push(`share ${to}`) })
+      const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+      const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
+      const share = action({ id: 'share', say: 'Share', risk: 'safe', targets: rows, run: to => void did.push(`share ${to}`) })
       const voice: VoiceOptions = {
         transcribe: async () => 'soup or stock',
         model: {
@@ -8035,8 +8178,8 @@ describe('a hold', () => {
       const did: string[] = []
       let asked = 0
       const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-      const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-      const reached = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`reached ${to}`) })
+      const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+      const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
       const voice: VoiceOptions = { transcribe: async () => words, model: { choose: async () => (asked++, {}) } }
       const { fake } = world({
         voice,
@@ -8054,12 +8197,14 @@ describe('a hold', () => {
     const attic = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'item', say: 'Attic', value: 'attic' }],
       run: to => void did.push(to),
     })
     const barn = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'item', say: 'Barn', value: 'barn' }],
       run: to => void did.push(to),
     })
@@ -8085,6 +8230,7 @@ describe('a hold', () => {
     const start = action({
       id: 'start',
       say: 'Start',
+      risk: 'safe',
       targets: () => [{ id: 'preset', say: label, value: 'preset' }],
       blocked: () => {
         if (armed) {
@@ -8119,6 +8265,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'dish', say: label, value: 'dish' }],
       run: () => void did.push(label),
     })
@@ -8149,6 +8296,7 @@ describe('a hold', () => {
     const file = action({
       id: 'file',
       say: 'File',
+      risk: 'safe',
       targets: () => {
         if (down) throw new Error('the folders are away')
         return [{ id: 'work', say: 'Work', value: 'work' }]
@@ -8169,8 +8317,8 @@ describe('a hold', () => {
     const did: string[] = []
     let asked = 0
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const reached = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`reached ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
     const voice: VoiceOptions = { transcribe: async () => 'Open Soup.', model: { choose: async () => (asked++, {}) } }
     const { fake } = world({
       voice,
@@ -8187,10 +8335,11 @@ describe('a hold', () => {
     const did: string[] = []
     let asked = 0
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
     const reached = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       hint: 'Open the full recipe',
       targets: rows,
       run: to => void did.push(`reached ${to}`),
@@ -8217,6 +8366,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => rows,
       blocked: () => {
         if (armed) {
@@ -8283,6 +8433,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       run: to => void did.push(to),
     })
@@ -8317,6 +8468,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       blocked: () => ((armed = true), null),
       run: to => void did.push(to),
@@ -8355,6 +8507,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Preview',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       blocked: () => {
         if (armed) label = 'Publish'
@@ -8386,6 +8539,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Send',
+      risk: 'safe',
       hint: 'Shows the draft',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       blocked: () => {
@@ -8479,6 +8633,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', ...(risk ? { risk } : {}) }],
       blocked: () => {
         if (armed && ++asked === 2) risk = 'confirm'
@@ -8513,6 +8668,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [row],
       blocked: () => {
         if (armed && ++asked === 2) row = { id: 'draft', say: 'Publish draft', value: 'publish' }
@@ -8544,6 +8700,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', private: kept }],
       blocked: () => {
         if (armed && ++asked === 2) kept = true
@@ -8574,6 +8731,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       hint: 'Shows it',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       blocked: () => ((armed = true), null),
@@ -8607,6 +8765,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       hint: 'Shows it',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', ...(risk ? { risk } : {}) }],
       blocked: () => ((armed = true), null),
@@ -8638,6 +8797,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       hint: 'Shows it',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       blocked: () => {
@@ -8680,6 +8840,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       hint: 'Shows it',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       blocked: () => {
@@ -8757,6 +8918,7 @@ describe('a hold', () => {
       const open = action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
         blocked: () => {
           if (armed && ++asked === at) made.fake?.hold()
@@ -8794,6 +8956,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', ...(risk ? { risk } : {}) }],
       blocked: () => {
         if (armed && ++asked === 2) {
@@ -8831,6 +8994,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', ...(risk ? { risk } : {}) }],
       blocked: () => {
         if (armed && ++asked === 2) {
@@ -8907,6 +9071,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -8932,6 +9097,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -8962,6 +9128,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       blocked: () => ((armed = true), null),
       run: to => void did.push(to),
@@ -9000,6 +9167,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => rows,
       blocked: () => {
         if (armed && ++asked === 2) again = true
@@ -9040,10 +9208,11 @@ describe('a hold', () => {
     const tune = action({
       id: 'tune',
       say: 'Tune',
+      risk: 'safe',
       targets: () => [{ id: 'folk', say: 'Folk', value: 'folk' }],
       run: to => void did.push(`tune ${to}`),
     })
-    const play = action({ id: 'play', say: 'Play', run: () => void did.push('play') })
+    const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void did.push('play') })
     const voice: VoiceOptions = {
       transcribe: async () => 'Play.',
       model: {
@@ -9076,8 +9245,8 @@ describe('a hold', () => {
         { id: 'folk', say: 'Folk', value: 'folk' },
         { id: 'jazz', say: 'Jazz', value: 'jazz' },
       ]
-      const tune = action({ id: 'tune', say: 'Tune', targets: rows, run: to => void did.push(`tune ${to}`) })
-      const save = action({ id: 'save', say: 'Save', targets: rows, run: to => void did.push(`save ${to}`) })
+      const tune = action({ id: 'tune', say: 'Tune', risk: 'safe', targets: rows, run: to => void did.push(`tune ${to}`) })
+      const save = action({ id: 'save', say: 'Save', risk: 'safe', targets: rows, run: to => void did.push(`save ${to}`) })
       const voice: VoiceOptions = {
         transcribe: async () => words,
         model: {
@@ -9107,7 +9276,7 @@ describe('a hold', () => {
     const secret = { id: 'secret', say: 'Secret', value: 'secret', private: true }
     const plain = { id: 'plain', say: 'Plain', value: 'plain' }
     let rows = [secret, plain]
-    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: to => void did.push(to) })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: to => void did.push(to) })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
       model: {
@@ -9140,6 +9309,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'secret', say: 'Secret', value: 'secret', private: true }],
       run: to => void did.push(to),
     })
@@ -9159,6 +9329,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', private: true }],
       run: to => void did.push(to),
     })
@@ -9180,12 +9351,14 @@ describe('a hold', () => {
     const shown = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'report', say: 'Report', value: 'report', private: true }],
       run: to => void did.push(`shown ${to}`),
     })
     const rolled = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'report', say: 'Report', value: 'report' }],
       run: to => void did.push(`rolled ${to}`),
     })
@@ -9208,6 +9381,7 @@ describe('a hold', () => {
       const open = action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'secret', say: 'Secret', value: 'secret', private: true }],
         run: () => {},
       })
@@ -9294,6 +9468,7 @@ describe('a hold', () => {
       const open = action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
         run: () => {},
       })
@@ -9325,8 +9500,8 @@ describe('a hold', () => {
       let answer: (votes: Record<string, number>) => void = () => {}
       let choose = ''
       const rows = () => [{ id: 'draft', say: 'Draft', value: 'draft', private: kept }]
-      const preview = action({ id: 'select', say: 'Preview', targets: rows, run: to => void did.push(`preview ${to}`) })
-      const archive = action({ id: 'select', say: 'Archive', targets: rows, run: to => void did.push(`archive ${to}`) })
+      const preview = action({ id: 'select', say: 'Preview', risk: 'safe', targets: rows, run: to => void did.push(`preview ${to}`) })
+      const archive = action({ id: 'select', say: 'Archive', risk: 'safe', targets: rows, run: to => void did.push(`archive ${to}`) })
       const view = list({ title: 'Reports', action: preview })
       const voice: VoiceOptions = {
         transcribe: async () => 'that one',
@@ -9362,6 +9537,7 @@ describe('a hold', () => {
       const act = action({
         id: 'select',
         say: 'Select',
+        risk: 'safe',
         targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', private: kept, ...(risk ? { risk } : {}) }],
         blocked: () => {
           if (armed && ++asked === 2) risk = 'confirm'
@@ -9454,6 +9630,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       run: to => void did.push(`${label} ${to}`),
     })
@@ -9495,6 +9672,7 @@ describe('a hold', () => {
       const act = action({
         id: 'select',
         say: 'Preview',
+        risk: 'safe',
         targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
         run: to => void did.push(to),
       })
@@ -9528,6 +9706,7 @@ describe('a hold', () => {
       const act = action({
         id: 'select',
         say: 'Select',
+        risk: 'safe',
         targets: () => [{ id: 'draft', say: 'Draft', value: 'draft', private: true }],
         run: to => void did.push(to),
       })
@@ -9549,8 +9728,8 @@ describe('a hold', () => {
 
   it('goes back at "Go back!" on a list whose action cannot say what it is called just then, though another action of its name can be reached and offers the row by its name: the two are then not one choice, and nothing fails', async () => {
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
-    const reached = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => {} })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => {} })
     let armed = false
     Object.defineProperty(shown, 'say', {
       get: () => {
@@ -9576,6 +9755,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -9608,8 +9788,8 @@ describe('a hold', () => {
 
   it('goes back at "Go back!" when the action that offers the row of the list by its name cannot say what it asks just then: whether the two are one choice is then left open, and nothing fails', async () => {
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
-    const reached = action({ id: 'open', say: 'Open', targets: rows, run: () => {} })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => {} })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: () => {} })
     let armed = false
     Object.defineProperty(reached, 'risk', {
       get: () => {
@@ -9667,6 +9847,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -9767,6 +9948,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -9814,6 +9996,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => (broken ? [row] : [{ id: 'draft', say: 'Draft', value: 'draft' }]),
       blocked: () => {
         if (armed && ++asked === 2) broken = true
@@ -9876,6 +10059,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -9956,6 +10140,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => (late ? [row] : [{ id: 'draft', say: 'Draft', value: 'draft' }]),
       blocked: () => {
         if (armed && ++asked === 2) late = true
@@ -9984,8 +10169,8 @@ describe('a hold', () => {
     let answer: (votes: Record<string, number>) => void = () => {}
     let choose = ''
     const rows = () => [{ id: 'draft', say: 'Draft', value: 'draft' }]
-    const preview = action({ id: 'select', say: 'Preview', targets: rows, run: to => void did.push(`preview ${to}`) })
-    const other = action({ id: 'select', say: 'Preview', targets: rows, run: to => void did.push(`other ${to}`) })
+    const preview = action({ id: 'select', say: 'Preview', risk: 'safe', targets: rows, run: to => void did.push(`preview ${to}`) })
+    const other = action({ id: 'select', say: 'Preview', risk: 'safe', targets: rows, run: to => void did.push(`other ${to}`) })
     Object.defineProperty(other, 'id', {
       get: () => {
         throw new Error('marker of something private')
@@ -10018,6 +10203,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       run: () => {},
     })
@@ -10112,6 +10298,7 @@ describe('a hold', () => {
     const act = action({
       id: 'select',
       say: 'Select',
+      risk: 'safe',
       targets: () => (late ? [row] : [{ id: 'draft', say: 'Preview draft', value: 'draft' }]),
       blocked: () => {
         if (armed && ++asked === 2) late = true
@@ -10143,6 +10330,7 @@ describe('a hold', () => {
     const preview = action({
       id: 'select',
       say: 'Preview',
+      risk: 'safe',
       targets: () => [{ id: 'draft', say: 'Draft', value: 'draft' }],
       run: to => void did.push(to),
     })
@@ -10436,6 +10624,7 @@ describe('a hold', () => {
     const preview = action({
       id: 'select',
       say: 'Preview',
+      risk: 'safe',
       targets: rows,
       blocked: () => {
         if (armed) throw new Error('marker of something private')
@@ -10443,7 +10632,7 @@ describe('a hold', () => {
       },
       run: to => void did.push(`preview ${to}`),
     })
-    const archive = action({ id: 'select', say: 'Archive', targets: rows, run: to => void did.push(`archive ${to}`) })
+    const archive = action({ id: 'select', say: 'Archive', risk: 'safe', targets: rows, run: to => void did.push(`archive ${to}`) })
     const view = list({ title: 'Reports', action: preview })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
@@ -10470,8 +10659,8 @@ describe('a hold', () => {
   it('counts "choose this one" with the row by name when the action that offers the row by its name has an empty hint and the action of the list has none: no hint and an empty one tell the model the same', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`shown ${to}`) })
-    const named = action({ id: 'open', say: 'Open', hint: '', targets: rows, run: to => void did.push(`named ${to}`) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const named = action({ id: 'open', say: 'Open', risk: 'safe', hint: '', targets: rows, run: to => void did.push(`named ${to}`) })
     const voice: VoiceOptions = {
       transcribe: async () => 'open that',
       model: {
@@ -10496,6 +10685,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [
         { id: 'secret', say: 'Secret', value: 'secret', private: true },
         { id: 'soup', say: 'Soup', value: 'soup' },
@@ -10651,7 +10841,13 @@ describe('a hold', () => {
     const mine: { router?: Router } = {}
     let armed = false
     let after = 0
-    const shown = action({ id: 'open', say: 'Open', targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }], run: () => {} })
+    const shown = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
+      run: () => {},
+    })
     const named: Action = {
       id: 'open',
       say: 'Open',
@@ -10692,8 +10888,8 @@ describe('a hold', () => {
     let answer: (votes: Record<string, number>) => void = () => {}
     let ids = { choose: '', named: '' }
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const first = action({ id: 'open', say: 'Open', hint: '', targets: rows, run: to => void did.push(to) })
-    const second = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(to) })
+    const first = action({ id: 'open', say: 'Open', risk: 'safe', hint: '', targets: rows, run: to => void did.push(to) })
+    const second = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(to) })
     let now = first
     const view = list({ title: 'Recipes', action: first })
     const voice: VoiceOptions = {
@@ -11077,7 +11273,7 @@ describe('a hold', () => {
       targets: () => [row],
       run: async to => (did.push(`open ${to}`), { done: true }),
     }
-    const plain = action({ id: 'soup', say: 'Open Soup', run: () => void did.push('plain') })
+    const plain = action({ id: 'soup', say: 'Open Soup', risk: 'safe', run: () => void did.push('plain') })
     const voice: VoiceOptions = { transcribe: async () => 'Open Soup.', model: { choose: async () => (asked++, {}) } }
     const { fake, router } = world({ voice })
     router.open({ id: 'recipes', actions: () => [open, plain], view: () => list({ title: 'Recipes', action: open }) })
@@ -11136,7 +11332,7 @@ describe('a hold', () => {
     const lives: Lifetime[] = []
     let armed = false
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const shown = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(to) })
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(to) })
     const named: Action = {
       id: 'open',
       say: 'Open',
@@ -11332,7 +11528,13 @@ describe('a hold', () => {
     const mine: { router?: Router } = {}
     let asked = 0
     let armed = false
-    const open = action({ id: 'open', say: 'Open', targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }], run: () => {} })
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
+      run: () => {},
+    })
     Object.defineProperty(open, 'hint', {
       get: () => {
         if (armed) {
@@ -11449,7 +11651,13 @@ describe('a hold', () => {
         armed = false
         mine.router?.open({ id: 'elsewhere', view: () => text({ body: 'Elsewhere' }) })
       }
-      const open = action({ id: 'open', say: 'Open', targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }], run: () => {} })
+      const open = action({
+        id: 'open',
+        say: 'Open',
+        risk: 'safe',
+        targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
+        run: () => {},
+      })
       if (where === 'id') Object.defineProperty(open, 'id', { get: () => (leave(), 'open') })
       const view = list({ title: 'Recipes', action: open })
       if (where === 'action') Object.defineProperty(view, 'action', { get: () => (leave(), open) })
@@ -11480,7 +11688,7 @@ describe('a hold', () => {
     let told = ''
     let armed = false
     let rows = [{ id: 'soup', say: 'Grandmother soup', value: 'soup', private: false }]
-    const open = action({ id: 'open', say: 'Open', targets: () => rows, run: () => {} })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: () => {} })
     const voice: VoiceOptions = {
       transcribe: async () => 'pick the highlighted entry',
       model: { choose: async question => ((told = JSON.stringify(question)), {}) },
@@ -11515,6 +11723,7 @@ describe('a hold', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
       blocked: () => {
         asks++
@@ -11523,7 +11732,7 @@ describe('a hold', () => {
       },
       run: () => void did.push('open'),
     })
-    const help = action({ id: 'help', say: 'Help', run: () => void did.push('help') })
+    const help = action({ id: 'help', say: 'Help', risk: 'safe', run: () => void did.push('help') })
     const voice: VoiceOptions = {
       transcribe: async () => 'help me',
       model: {
@@ -11550,8 +11759,8 @@ describe('a hold', () => {
     let answer: (votes: Record<string, number>) => void = () => {}
     let choose = ''
     const rows = () => [{ id: 'soup', say: 'Soup', value: 'soup' }]
-    const open = action({ id: 'open', say: 'Open', targets: rows, run: to => void did.push(`open ${to}`) })
-    const share = action({ id: 'share', say: 'Share', targets: rows, run: to => void did.push(`share ${to}`) })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`open ${to}`) })
+    const share = action({ id: 'share', say: 'Share', risk: 'safe', targets: rows, run: to => void did.push(`share ${to}`) })
     const view = list({ title: 'Recipes', action: open })
     const voice: VoiceOptions = {
       transcribe: async () => 'that one',
@@ -11598,6 +11807,7 @@ describe('a hold', () => {
       const open = action({
         id: 'open',
         say: 'Open',
+        risk: 'safe',
         targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
         run: to => void did.push(to),
       })
@@ -11650,6 +11860,7 @@ describe('a hold', () => {
       const file = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => ['Work', 'Home'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
         run: name => void filed.push(name),
       })
@@ -11677,6 +11888,7 @@ describe('a hold', () => {
       const file = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => rows.map(name => ({ id: name.toLowerCase(), say: name, value: name })),
         run: name => void filed.push(name),
       })
@@ -11712,6 +11924,7 @@ describe('a hold', () => {
       const kept = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work', private: true }],
         run: () => {},
       })
@@ -11733,12 +11946,14 @@ describe('a hold', () => {
       const mine = action({
         id: 'file',
         say: 'File here',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work', risk: 'confirm' }],
         run: name => void did.push(`here ${name}`),
       })
       const wide = action({
         id: 'file',
         say: 'File anywhere',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work' }],
         run: name => void did.push(`anywhere ${name}`),
       })
@@ -11842,10 +12057,17 @@ describe('a hold', () => {
       const kept = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work', private: true }],
         run: () => {},
       })
-      const shown = action({ id: 'file', say: 'File', targets: () => [{ id: 'work', say: 'Work', value: 'Work' }], run: () => {} })
+      const shown = action({
+        id: 'file',
+        say: 'File',
+        risk: 'safe',
+        targets: () => [{ id: 'work', say: 'Work', value: 'Work' }],
+        run: () => {},
+      })
       const voice: VoiceOptions = {
         transcribe: async () => 'which one',
         model: { choose: async question => ((asked = question.options), {}) },
@@ -11867,12 +12089,14 @@ describe('a hold', () => {
       const careful = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work', risk: 'confirm' }],
         run: name => void did.push(`careful ${name}`),
       })
       const quick = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work' }],
         run: name => void did.push(`quick ${name}`),
       })
@@ -11954,12 +12178,14 @@ describe('a hold', () => {
         const here = action({
           id: 'file',
           say: 'File here',
+          risk: 'safe',
           targets: () => [{ id: 'work', say: 'Work', value: 'Work' }],
           run: name => void did.push(`here ${name}`),
         })
         const anywhere = action({
           id: 'file',
           say: 'File anywhere',
+          risk: 'safe',
           targets: () => [
             { id: 'work', say: 'Work', value: 'Work' },
             { id: 'archive', say: 'Archive', value: 'Archive' },
@@ -11995,12 +12221,14 @@ describe('a hold', () => {
       const first = action({
         id: 'file',
         say: 'File under',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work' }],
         run: name => void did.push(`first ${name}`),
       })
       const second = action({
         id: 'file',
         say: 'Send to',
+        risk: 'safe',
         targets: () => [{ id: 'work', say: 'Work', value: 'Work' }],
         run: name => void did.push(`second ${name}`),
       })
@@ -12032,8 +12260,8 @@ describe('a hold', () => {
       let answer: (votes: Record<string, number>) => void = () => {}
       let home = ''
       const rows = () => ['Work', 'Home'].map(name => ({ id: name.toLowerCase(), say: name, value: name }))
-      const first = action({ id: 'file', say: 'File under', targets: rows, run: name => void did.push(`first ${name}`) })
-      const second = action({ id: 'file', say: 'File under', targets: rows, run: name => void did.push(`second ${name}`) })
+      const first = action({ id: 'file', say: 'File under', risk: 'safe', targets: rows, run: name => void did.push(`first ${name}`) })
+      const second = action({ id: 'file', say: 'File under', risk: 'safe', targets: rows, run: name => void did.push(`second ${name}`) })
       let offered = first
       const voice: VoiceOptions = {
         transcribe: async () => 'file it',
@@ -12060,8 +12288,14 @@ describe('a hold', () => {
     it('runs the row on show when "choose this one" is said on a list of the targets of an action, though another action of the same name and another label can be reached and asks no more than it: the two are not one choice', async () => {
       const did: string[] = []
       const rows = () => [{ id: 'work', say: 'Work', value: 'Work' }]
-      const here = action({ id: 'file', say: 'File here', targets: rows, run: name => void did.push(`here ${name}`) })
-      const anywhere = action({ id: 'file', say: 'File anywhere', targets: rows, run: name => void did.push(`anywhere ${name}`) })
+      const here = action({ id: 'file', say: 'File here', risk: 'safe', targets: rows, run: name => void did.push(`here ${name}`) })
+      const anywhere = action({
+        id: 'file',
+        say: 'File anywhere',
+        risk: 'safe',
+        targets: rows,
+        run: name => void did.push(`anywhere ${name}`),
+      })
       const { fake } = world({
         voice: hearing('choose this one').voice,
         appActions: () => [anywhere],
@@ -12090,7 +12324,9 @@ describe('a hold', () => {
 
     it('closes when a row of it is said by name: the list behind More', async () => {
       const done: string[] = []
-      const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, run: () => void done.push(`a${n}`) }))
+      const many = Array.from({ length: 12 }, (_, n) =>
+        action({ id: `a${n}`, say: `Action ${n}`, risk: 'safe', run: () => void done.push(`a${n}`) }),
+      )
       const { fake } = world({ voice: hearing('action 11').voice, appActions: () => many })
       await settle()
       fake.pick('More…')
@@ -12103,7 +12339,7 @@ describe('a hold', () => {
     })
 
     it('closes once and goes no further when "go back" is said on it, though Go back is one of its rows', async () => {
-      const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, run: () => {} }))
+      const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, risk: 'safe', run: () => {} }))
       const { fake, router } = world({ voice: hearing('go back').voice, appActions: () => many })
       await settle()
       router.open({ id: 'folder', view: () => text({ title: 'Folder', body: 'x' }) })
@@ -12119,7 +12355,7 @@ describe('a hold', () => {
     it('stays open when what is said is no row of it', async () => {
       const { file } = filing()
       const pinged: string[] = []
-      const ping = action({ id: 'ping', say: 'Ping', run: () => void pinged.push('ping') })
+      const ping = action({ id: 'ping', say: 'Ping', risk: 'safe', run: () => void pinged.push('ping') })
       const { fake } = world({ voice: hearing('ping').voice, appActions: () => [file, ping] })
       await settle()
       fake.pick('File under')
@@ -12166,6 +12402,7 @@ describe('a hold', () => {
     const secret = action({
       id: 'read',
       say: 'Read',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Salary letter', value: 'a', private: true }],
       run: () => {},
     })
@@ -12387,7 +12624,7 @@ describe('a hold', () => {
     expect(ran).toEqual(['open Ben'])
   })
 
-  it('asks before an action marked voice only when the words chose it: a pick from the menu runs at once', async () => {
+  it('E21: asks before an action marked voice only when the words chose it: a pick from the menu runs at once', async () => {
     const { voice } = hearing('stop it')
     const { fake, front, ran } = world({
       voice,
@@ -12434,7 +12671,7 @@ describe('a hold', () => {
         },
       ],
     })
-    const refresh = action({ id: 'refresh', say: 'Refresh', run: () => void did.push('refresh') })
+    const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void did.push('refresh') })
     const { fake, front } = world({
       voice: {
         transcribe: async () => 'choose this one please',
@@ -12454,7 +12691,7 @@ describe('a hold', () => {
     let armed = false
     const rows = () => [{ id: 'note', say: 'Note', value: 'note' }]
     const archive = action({ id: 'archive', say: 'Archive', risk: 'voice', targets: rows, run: () => void did.push('archive') })
-    const remove = action({ id: 'remove', say: 'Remove', targets: rows, run: () => void did.push('remove') })
+    const remove = action({ id: 'remove', say: 'Remove', risk: 'safe', targets: rows, run: () => void did.push('remove') })
     let current = archive
     Object.defineProperty(archive, 'targets', {
       value: () => [
@@ -12482,7 +12719,7 @@ describe('a hold', () => {
     expect([did, front()]).toEqual([[], 'Archive: Note?\nTap to confirm'])
   })
 
-  it('still asks when the words pick the action and then its target from the list: no write without a tap', async () => {
+  it('E21: still asks when the words pick the action and then its target from the list: no write without a tap', async () => {
     const { voice } = hearing('allow it', 'choose this one')
     const { fake, front, ran } = world({
       voice,
@@ -12565,7 +12802,12 @@ describe('a hold', () => {
   it("E10: an action of the app opens under home from any screen, and a screen's own action opens a child", async () => {
     const { fake, router } = world({
       appActions: () => [
-        action({ id: 'about', say: 'About', run: () => router.open({ id: 'about', view: () => text({ title: 'About', body: 'x' }) }) }),
+        action({
+          id: 'about',
+          say: 'About',
+          risk: 'safe',
+          run: () => router.open({ id: 'about', view: () => text({ title: 'About', body: 'x' }) }),
+        }),
       ],
     })
     await settle()
@@ -12588,6 +12830,7 @@ describe('a hold', () => {
           action({
             id: 'thread',
             say: 'Thread',
+            risk: 'safe',
             targets: () => [
               { id: 'queue', say: 'Queue', value: 'queue' },
               { id: 'archive', say: 'Archive', value: 'archive', risk: 'voice' },
@@ -13475,7 +13718,7 @@ describe('a hold', () => {
     expect(fake.mic).toBeNull()
   })
 
-  it('is called off when the app goes to the background or is closed, while it listens or an agent has something pending', async () => {
+  it('E20: is called off when the app goes to the background or is closed, while it listens or an agent has something pending', async () => {
     const sent: string[] = []
     const asked: number[] = []
     const voice: VoiceOptions = {
@@ -13559,7 +13802,7 @@ describe('a hold', () => {
   it('E12: draws the screen on show again when an action finishes after the screen changed, and runs nothing more', async () => {
     let finish = () => {}
     let drawn = 0
-    const slow = action({ id: 'sync', say: 'Sync', run: () => new Promise<void>(done => (finish = done)) })
+    const slow = action({ id: 'sync', say: 'Sync', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
     const { fake, router, ran } = world({
       home: ({ open }) => ({ id: 'people', actions: () => [open, slow], view: () => list({ action: open }) }),
     })

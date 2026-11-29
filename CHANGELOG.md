@@ -6,7 +6,7 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
-## 0.0.64 (2026-11-27)
+## 0.0.65 (2026-11-28)
 
 - A swipe on a text counts from what the wearer has read. A swipe made before the glasses have drawn the last one
   goes on from where that one reached, and text that came in the meantime is laid out after them.
@@ -32,6 +32,14 @@ each version's commits say: they name what a version added, and may miss a chang
 - A tap on "Tap to confirm" runs only what the question named: when the row or its action says something else by the tap, the shell asks again. It ran whatever the row had become.
 - A notice shown during a hold is carried over when the next screen is on show, not as the old one is left: so not when the router is closed, or when the screen that was to take its place cannot be entered, and not over a notice the next screen gave as it was entered. It is shown for the time it has left then, and not over anything shown while the hold was being ended, or a card the next screen put on the glasses itself.
 - A notice whose time is up no longer takes away a card the app has put on the glasses since.
+
+## 0.0.64 (2026-11-28)
+
+- Every action says its `risk`: `safe`, `confirm` or `voice`. An action without one counted as `safe`, so it ran
+  at once whenever the navigator's model was sure of it, though the model reads names and context that someone
+  else may have written. An action made without a risk is now refused, by the types and when it is made.
+- **An app must** give each `action({ ... })` a `risk`. `safe` keeps what an action without one did, `voice` asks
+  for a tap to confirm when words chose it, and `confirm` asks from a touch as well.
 
 ## 0.0.63 (2026-11-26)
 

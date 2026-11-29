@@ -443,6 +443,7 @@ export class Shell {
       action({
         id,
         say,
+        risk: 'safe',
         run: () => {
           place[field] += by
           this.redraw()
@@ -454,8 +455,8 @@ export class Shell {
         : view.kind === 'text'
           ? drawn.scrolls
             ? [
-                action({ id: UP, say: this.#words.scrollUp, run: () => this.#scroll(drawn, place, 'screenful', true) }),
-                action({ id: DOWN, say: this.#words.scrollDown, run: () => this.#scroll(drawn, place, 'screenful', false) }),
+                action({ id: UP, say: this.#words.scrollUp, risk: 'safe', run: () => this.#scroll(drawn, place, 'screenful', true) }),
+                action({ id: DOWN, say: this.#words.scrollDown, risk: 'safe', run: () => this.#scroll(drawn, place, 'screenful', false) }),
               ]
             : []
           : drawn.targets.length === 0
@@ -467,6 +468,7 @@ export class Shell {
                   action({
                     id: CHOOSE,
                     say: this.#words.choose,
+                    risk: 'safe',
                     run: () => {
                       const said = this.#said
                       void this.#choose(drawn, this.#row(drawn, place), said)
@@ -561,6 +563,7 @@ export class Shell {
     return action({
       id: 'earshot.actions',
       say: this.#words.more,
+      risk: 'safe',
       targets: () => actions.map(a => ({ id: a.id, say: a.say, value: a })),
       run: chosen => this.#start(chosen, undefined, this.#said),
     })
@@ -948,6 +951,7 @@ export class Shell {
     const which = action<Pick | null>({
       id: 'earshot.which',
       say: this.#words.which,
+      risk: 'safe',
       targets: () => [
         ...verdict.candidates.map((candidate, index) => ({ id: String(index), say: candidate.say, value: candidate })),
         ...(instead ? [{ id: INSTEAD, say: instead, value: null }] : []),
