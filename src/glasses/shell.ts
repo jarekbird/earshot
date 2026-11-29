@@ -505,7 +505,7 @@ export class Shell {
                         const kept = read(() => under.private)
                         return { private: kept, say, label, hint, risk }
                       }
-                      const after = (first: boolean) => first || reading(() => under.private) !== false
+                      const after = (first: boolean) => first || this.#keptNow(under.id)
                       return { listed, action: name, target: under.id, row: under, told, after }
                     },
                   },
@@ -904,10 +904,13 @@ export class Shell {
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
     if (!drawn || !under || !selected) return { screen, wrote: undefined }
     const of = { line: selected.slice(-screen.length), whole: screen }
-    const { view } = drawn
     const id = under.id
-    const gone = () => view.kind !== 'list' || reading(() => view.action.targets()?.find(row => row.id === id)?.private) !== false
-    return { screen, wrote: kept => (kept || gone() ? of : undefined) }
+    return { screen, wrote: kept => (kept || this.#keptNow(id) ? of : undefined) }
+  }
+
+  #keptNow(id: string): boolean {
+    const view = this.#drawn?.view
+    return view?.kind !== 'list' || reading(() => view.action.targets()?.find(row => row.id === id)?.private) !== false
   }
 
   async #ask(

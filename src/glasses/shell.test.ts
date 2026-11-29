@@ -7402,11 +7402,11 @@ describe('a hold', () => {
   })
 
   it.each([
-    ['asks first before the row on show', 'keeps the row on show to itself', 'kept'],
-    ['says that the row is gone, and runs the row of no other action,', 'has the row on show no more', 'gone'],
+    ['keeps the row on show to itself', 'kept'],
+    ['has the row on show no more', 'gone'],
   ] as const)(
-    '%s when the vote was split between "choose this one" and the row by name, and the action of the list %s by now, though it showed it when the list was drawn',
-    async (_does, _what, how) => {
+    'E22: does not count "choose this one" with the row by name when the action of the list %s by now, though it showed it when the list was drawn: a vote split between the two is sure of neither, and the wearer is asked which one',
+    async (_what, how) => {
       const did: string[] = []
       let now: 'there' | 'kept' | 'gone' = 'there'
       const shown = action({
@@ -7442,11 +7442,12 @@ describe('a hold', () => {
       now = how
       await say(fake)
       await settle(100)
-      expect([did, front(), asked.filter(option => option.say === 'Choose this one').map(option => option.same === undefined)]).toEqual([
-        [],
-        how === 'kept' ? 'Clear: Old notes?\nTap to confirm' : 'That is gone',
-        [false],
-      ])
+      expect([
+        did,
+        front(),
+        fake.lines().slice(0, 3),
+        asked.filter(option => option.say === 'Choose this one').map(option => option.same === undefined),
+      ]).toEqual([[], '', ['Which one?', '> Choose this one', 'Clear: Old notes'], [true]])
     },
   )
 
@@ -12184,6 +12185,75 @@ describe('a hold', () => {
       expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
     },
   )
+
+  it('E22: tells the model of an agent of the app nothing of the row under the cursor when the app, while the agent was at work, drew the screen again with a new list and a new action of the same names in which the row is kept: the row is asked for of the list as it is drawn now (E6)', async () => {
+    const mine: { shell?: Shell } = {}
+    let told = ''
+    const make = (kept: boolean) =>
+      action({
+        id: 'open',
+        say: 'Open',
+        risk: 'safe',
+        targets: () => [{ id: 'soup', say: 'Grandmother soup', value: 'soup', private: kept }],
+        run: () => {},
+      })
+    let now = list({ title: 'Recipes', action: make(false) })
+    const second = navigator({ choose: async question => ((told = JSON.stringify(question)), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          now = list({ title: 'Recipes', action: make(true) })
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({ id: 'recipes', context: () => 'Recipes of the family', view: () => now })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
+  })
+
+  it('E22: does not count "choose this one" with the row by name for the model of an agent of the app when the app came to keep the row of the list to itself while the agent was at work, though another action still offers a row of those names: the row is one thing for the line about it and for the counting', async () => {
+    let asked: { screen?: string; options: Array<{ say: string; same?: string }> } | undefined
+    const listed = [{ id: 'soup', say: 'Soup', value: 'soup', private: false }]
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => listed, run: () => {} })
+    const named = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'soup', say: 'Soup', value: 'soup' }],
+      run: () => {},
+    })
+    const second = navigator({ choose: async question => ((asked = question), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          listed[0].private = true
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'recipes', actions: () => [named], view: () => list({ title: 'Recipes', action: shown }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([
+      asked?.screen,
+      asked?.options.some(option => option.say === 'Open: Soup'),
+      asked?.options.some(option => option.same !== undefined),
+    ]).toEqual([undefined, true, false])
+  })
 
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
