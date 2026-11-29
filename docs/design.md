@@ -357,6 +357,10 @@ use it, compaction. Earshot ships all three for OpenRouter, paid by the develope
   feature of one is in the other in the same change. One table of calls
   runs against both and their answers must match. Only where a host listens (`PORT`, `HOST`) is its own, and for
   live speech how it takes and opens a WebSocket (below).
+- **A host survives any request.** It reads a request inside its error handling, hears the errors of every socket
+  it takes, and destroys what it refuses. A test sends both hosts a list of requests they cannot take, with a
+  caller that resets or waits, and each must go on serving (`relay/live.test.ts`). This too was drafted as a rule
+  and is of the hosts alone (2026-11-28).
 - **A long recording goes in parts.** Over a minute, the transcriber cuts it at its quietest moment near each minute
   and joins the words, so each part fits the relay's four megabytes.
 - **A request ends with its turn.** The shell hands the transcriber and the model the lifetime of the command; the
@@ -609,10 +613,17 @@ The line, as states:
   all. The upstream of the three calls is used spelled as the developer spelled it, a query of its own
   included, as it always was. It is always a whole address, written with its scheme and two slashes, and with
   `https` (`wss` for live speech), or plain `http` (`ws`) on the same machine (`localhost`, `[::1]`, anything in 127, also as IPv6 writes it: `[::ffff:127.0.0.1]`; no other spelling)
-  and no other scheme, so the address that was checked is the one that is used on either host. A host that brings
+  and no other scheme, so the address that was checked is the one that is used on either host. A host's own `fetch` gets the
+  developer's spelling, less what a URL is read without (tabs and line ends, and the spaces at its ends), so that a
+  path added to it lands where the check read it. A host that brings
   its own `fetch` names a whole address too. For some rounds of review it could name a path on itself, as it could
   before this change; every way of checking such a name left one that came to mean another host, so it was removed
   (Jarek, 2026-11-23). The live upstream is dialled at the address that was checked.
+- **What carries a key, a secret or sound goes to the address that was checked.** An address is read once; that
+  reading is what is checked and what is used, never the text a second time. A test hands the relay's two
+  upstreams and the transport's relay a list of awkward addresses: each is refused, or reached where the check read
+  it (`relay/addresses.test.ts`). This was drafted as a rule and is of the relay and the transport alone, so it is
+  written here (2026-11-28).
 - **An upstream that misbehaves is dropped at once.** When the Node server's socket to the upstream fails (a
   message too large, say), it is destroyed there and then, so the caller hears 4502 as soon as a Worker's would.
 - **A refused upgrade leaves no socket behind.** The Node server destroys the socket once its answer is written,
