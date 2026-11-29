@@ -61,9 +61,9 @@ interface Under {
   listed: Action
   action: string
   target: string
-  private: boolean
 }
 interface ToldOf {
+  private: boolean | typeof UNREAD
   say: string | typeof UNREAD
   label: string | typeof UNREAD
   hint: string | undefined | typeof UNREAD
@@ -161,7 +161,7 @@ function asking(heard: Heard): Asked {
     const stood = new Map<string, Meant>()
     for (const [from, { told, ...under }] of standing) {
       const stands = { ...under, told: told() }
-      const to = stands.private ? undefined : offering(stands.action, stands.target)
+      const to = stands.told.private === false ? offering(stands.action, stands.target) : undefined
       const named = to && sources.get(to)
       stood.set(from.id, stands)
       if (to && named && oneChoice(to, named, stands)) from.same = to.id
@@ -199,7 +199,11 @@ function saidOutright({ words, options }: Question, actions: readonly Action[]):
 function saidByName(fitting: readonly Option[], stood?: ReadonlyMap<string, Meant>): { id: string; by: string[] } | undefined {
   const named = (option: Option) => {
     const stands = stood?.get(option.id)
-    return stands !== undefined && !stands.private && fitting.some(by => by.action === stands.action && by.target === stands.target)
+    return (
+      stands !== undefined &&
+      stands.told.private === false &&
+      fitting.some(by => by.action === stands.action && by.target === stands.target)
+    )
   }
   const meant = new Set(fitting.filter(option => !named(option)).map(option => option.same ?? option.id))
   return meant.size === 1 ? { id: [...meant][0], by: fitting.map(option => option.id) } : undefined

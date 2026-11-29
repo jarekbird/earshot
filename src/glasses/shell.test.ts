@@ -10213,6 +10213,103 @@ describe('a hold', () => {
     expect([router.current.id, asked, after]).toEqual(['people', 0, 0])
   })
 
+  it('asks again at the tap on a question when reading what the action says, to hold the tap to the question, made the row say something else: everything the tap is held to is read twice over, and must be the same both times', async () => {
+    const did: string[] = []
+    let armed = false
+    let label = 'Preview draft'
+    const row = {
+      id: 'draft',
+      value: 'draft',
+      get say(): string {
+        return label
+      },
+    }
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: () => void did.push(label) })
+    Object.defineProperty(act, 'say', {
+      get: () => {
+        if (armed) label = 'Publish draft'
+        return 'Select'
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the draft please',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Preview draft')!.id]: 1 }) },
+    }
+    const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Preview draft?\nTap to confirm')
+    armed = true
+    fake.tap()
+    await settle()
+    expect([did, front()]).toEqual([[], 'Select: Publish draft?\nTap to confirm'])
+  })
+
+  it('goes back at "Go back." on a list whose row under the cursor can say only once whether the app keeps it to itself: it is asked that once, for what the model is told of the screen, as on `main`, and not again for a command that is something else', async () => {
+    let armed = false
+    let reads = 0
+    const row = {
+      id: 'secret',
+      say: 'Secret',
+      get private(): boolean {
+        if (armed && ++reads > 1) throw new Error('marker of something private')
+        return true
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = { transcribe: async () => 'Go back.' }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'notes', view: () => list({ title: 'Notes', action: own }) })
+    await settle()
+    armed = true
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    await say(fake)
+    await settle(100)
+    expect([reads, errors.mock.calls, router.current.id]).toEqual([1, [], 'people'])
+  })
+
+  it('reads nothing more of the screen that was left when the app went back as the action of the list was asked what it says: the rest of what the row would be held to is left unread', async () => {
+    const mine: { router?: Router } = {}
+    let armed = false
+    let after = 0
+    let asked = 0
+    const own: Action = {
+      id: 'open',
+      get say(): string {
+        if (armed) {
+          armed = false
+          mine.router?.back()
+        }
+        return 'Open'
+      },
+      risk: 'safe',
+      get hint(): string {
+        if (mine.router?.current.id === 'people') after++
+        return 'Opens it'
+      },
+      blocked: () => null,
+      targets: () => [{ id: 'soup', say: 'Soup', private: false }],
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = { transcribe: async () => 'pick the highlighted entry', model: { choose: async () => (asked++, {}) } }
+    const { fake, router } = world({ voice })
+    mine.router = router
+    router.open({ id: 'recipes', view: () => list({ title: 'Recipes', action: own }) })
+    await settle()
+    armed = true
+    await say(fake)
+    await settle(100)
+    expect([router.current.id, asked, after]).toEqual(['people', 0, 0])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []

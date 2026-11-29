@@ -142,6 +142,8 @@ const aimOf = (kind: View['kind'], action: string, target?: string): string => J
 
 type Meanings = (action: string, target?: string) => Meant | undefined
 
+const twice = (same: () => boolean): boolean => same() && same()
+
 interface Noted {
   text: string
   gone: number
@@ -474,13 +476,18 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      const told = () => ({
-                        say: reading(() => under.say),
-                        label: reading(() => listed.say),
-                        hint: reading(() => listed.hint),
-                        risk: reading(() => under.risk ?? listed.risk),
-                      })
-                      return { listed, action: name, target: under.id, private: under.private, told }
+                      const told = () => {
+                        const moves = this.#moves
+                        const read = <T>(of: () => T) => (moves === this.#moves ? reading(of) : UNREAD)
+                        return {
+                          private: read(() => under.private),
+                          say: read(() => under.say),
+                          label: read(() => listed.say),
+                          hint: read(() => listed.hint),
+                          risk: read(() => under.risk ?? listed.risk),
+                        }
+                      }
+                      return { listed, action: name, target: under.id, told }
                     },
                   },
                 ),
@@ -963,9 +970,7 @@ export class Shell {
         if (!still()) return
         if (same && drawn === this.#drawn) {
           const asTold: Told = (risk, now) =>
-            reading(
-              () => risk() === told.risk && now?.private === meant.private && now?.say === told.say && named() && risk() === told.risk,
-            ) === true
+            reading(() => twice(() => risk() === told.risk && now?.private === told.private && now?.say === told.say && named())) === true
           return this.#choose(drawn, row, said, pass, asTold)
         }
       }
@@ -1070,7 +1075,7 @@ export class Shell {
       ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
     ]
     this.#show(asked.join('\n'))
-    const shown: Told = (_, now) => reading(() => now?.say === row && chosen.say === label) === true
+    const shown: Told = (_, now) => reading(() => twice(() => now?.say === row && chosen.say === label)) === true
     const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
     this.#asking = {
       yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run })),

@@ -279,8 +279,7 @@ describe('the navigator', () => {
           listed: open,
           action: 'open',
           target: 'welcome',
-          private: false,
-          told: () => ({ say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+          told: () => ({ private: false, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
@@ -324,8 +323,13 @@ describe('the navigator', () => {
                 listed: open,
                 action: 'open',
                 target,
-                private: false,
-                told: () => ({ say: notes.find(note => note.id === target)?.say ?? '', label: open.say, hint: open.hint, risk: open.risk }),
+                told: () => ({
+                  private: false,
+                  say: notes.find(note => note.id === target)?.say ?? '',
+                  label: open.say,
+                  hint: open.hint,
+                  risk: open.risk,
+                }),
               },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
@@ -336,8 +340,7 @@ describe('the navigator', () => {
           listed: open,
           action: 'open',
           target: 'voice',
-          private: true,
-          told: () => ({ say: 'Voice', label: open.say, hint: open.hint, risk: open.risk }),
+          told: () => ({ private: true, say: 'Voice', label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))
@@ -363,8 +366,7 @@ describe('the navigator', () => {
           listed,
           action: 'cook',
           target: 'soup',
-          private: false,
-          told: () => ({ say: 'Soup', label: 'Cook', hint: undefined, risk: UNREAD }),
+          told: () => ({ private: false, say: 'Soup', label: 'Cook', hint: undefined, risk: UNREAD }),
         }),
       })
       const { question } = questionFor(heard('x', { actions: [reached, standing, back, home], rolling: [] }))
@@ -380,8 +382,7 @@ describe('the navigator', () => {
           listed: open,
           action: 'open',
           target: 'welcome',
-          private: false,
-          told: () => ({ say: UNREAD, label: open.say, hint: open.hint, risk: open.risk }),
+          told: () => ({ private: false, say: UNREAD, label: open.say, hint: open.hint, risk: open.risk }),
         }),
       })
       const { question } = questionFor(heard('x', { actions: [open, standing, back, home], rolling: [] }))
@@ -389,6 +390,23 @@ describe('the navigator', () => {
         says(question).includes('Open note: Welcome'),
         question.options.find(option => option.say === 'Choose this one')?.same,
       ]).toEqual([true, undefined])
+    })
+
+    it('do not count as one, and the row gives way to no name said outright, when the row under the cursor could not say whether the app keeps it to itself: it is then taken to be kept', async () => {
+      const unsure = Object.assign(action({ id: 'this', say: 'Open note: Welcome', run: () => {} }), {
+        [SAME]: () => ({
+          listed: open,
+          action: 'open',
+          target: 'welcome',
+          told: () => ({ private: UNREAD, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+        }),
+      })
+      let asked = 0
+      const agent = navigator({ choose: async () => (asked++, {}) })
+      const hears = heard('Open note: Welcome', { actions: [open, unsure, back, home], rolling: [] })
+      const { question } = questionFor(hears)
+      expect(question.options.filter(option => option.same !== undefined)).toEqual([])
+      return expect(Promise.resolve(agent(hears)).then(verdict => [verdict.kind, asked])).resolves.toEqual(['none', 1])
     })
 
     it('count as one: a vote the model split between them is one vote, and what runs is the option that names it', async () => {
