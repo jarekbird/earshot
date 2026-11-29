@@ -201,7 +201,7 @@ const CALLS: {
   },
 ]
 
-describe('E13: the Node server and the Worker follow the upstream of a call nowhere else', () => {
+describe('the Node server and the Worker follow the upstream of a call nowhere else', () => {
   it('both answer that the upstream could not be reached, and the other address hears nothing', async () => {
     const heard: string[] = []
     const elsewhere = createServer((incoming, outgoing) => {
@@ -225,7 +225,7 @@ describe('E13: the Node server and the Worker follow the upstream of a call nowh
   })
 })
 
-describe('E13: settings that make no relay', () => {
+describe('settings that make no relay', () => {
   it.each([
     ['no key for the calls', {}, {}],
     [
@@ -264,7 +264,7 @@ describe('E13: settings that make no relay', () => {
   )
 })
 
-describe('E13: the Node server and the Worker are one relay', () => {
+describe('the Node server and the Worker are one relay', () => {
   it.each(CALLS)('both $name', async ({ models, secret, calls, path, init, status, asksFirst, says }) => {
     const answers = await Promise.all(
       Object.values(await hosts(models, secret, calls)).map(async host => seen(await host(path, init, asksFirst))),
