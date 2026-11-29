@@ -186,7 +186,7 @@ function call(at: string, protocols: string[] = []) {
 
 const greeting = (more: object = {}) => ({ ...HELLO, secret: PHRASE, ...more })
 
-describe('E13: live speech through the relay, on the Node server and on the Worker', () => {
+describe('live speech through the relay, on the Node server and on the Worker', () => {
   it('both carry sound up and words back once the caller has greeted with the secret', async () => {
     const answer = await both({}, async ({ at, up }) => {
       const { got, say } = call(at)

@@ -9032,7 +9032,7 @@ describe('a hold', () => {
     expect([asked, did, front().split(' ')[0], fake.mic]).toEqual([2, [], 'Listening', 'glasses'])
   })
 
-  it('does not ask about a row said by name over "Listening" when a new hold began as its action was asked whether it is blocked: for as long as a hold records, the glasses say so (E20)', async () => {
+  it('does not ask about a row said by name over "Listening" when a new hold began as its action was asked whether it is blocked: for as long as a hold records, the glasses say so', async () => {
     const did: string[] = []
     const made: { fake?: ReturnType<typeof world>['fake'] } = {}
     let armed = false
@@ -13870,7 +13870,7 @@ describe('a hold', () => {
     expect(ran).toEqual(['queue', 'archive'])
   })
 
-  it('E12: drops its question when the screen changes before the tap', async () => {
+  it('drops its question when the screen changes before the tap', async () => {
     const { voice } = hearing('stop it')
     const { fake, front, ran, router } = world({
       voice,
@@ -13970,7 +13970,7 @@ describe('a hold', () => {
     expect(front()).toBe('Saved')
   })
 
-  it('E12: says what an agent did also when the agent itself went to another screen: the work is done, wherever the user now is', async () => {
+  it('says what an agent did also when the agent itself went to another screen: the work is done, wherever the user now is', async () => {
     const { voice } = hearing('remember the milk')
     const made = world({ voice })
     voice.agents = [
@@ -14074,7 +14074,7 @@ describe('a hold', () => {
     expect(ran).toEqual([])
   })
 
-  it('E12: drops the answer when the screen changed while it was deciding', async () => {
+  it('drops the answer when the screen changed while it was deciding', async () => {
     let answer = (_: string) => {}
     const { fake, front, ran, router } = world({ voice: { transcribe: () => new Promise<string>(done => (answer = done)) } })
     await settle()
@@ -14098,7 +14098,7 @@ describe('a hold', () => {
       return made
     }
 
-    it('E20: is shown under "Listening", not over it: the glasses go on saying that they listen', async () => {
+    it('is shown under "Listening", not over it: the glasses go on saying that they listen', async () => {
       const made = await held()
       made.shell.notice('A new message')
       await settle()
@@ -14112,7 +14112,7 @@ describe('a hold', () => {
       expect(made.front().split('\n')[1]).toBe('A new message')
     })
 
-    it('E20: stays under "Listening" as the meter is drawn again, and goes when its own time is up', async () => {
+    it('stays under "Listening" as the meter is drawn again, and goes when its own time is up', async () => {
       const made = await held()
       made.shell.notice('A new message')
       made.fake.sound(tone(400))
@@ -14419,7 +14419,7 @@ describe('a hold', () => {
       expect(made.front()).toBe('Timer stopped')
     })
 
-    it('E20: ends the hold there: the microphone is let go of for it, though the touchpad is still down', async () => {
+    it('ends the hold there: the microphone is let go of for it, though the touchpad is still down', async () => {
       const made = await held()
       gone(made, false)
       await settle()
@@ -14729,7 +14729,7 @@ describe('a hold', () => {
     expect(fake.mic).toBeNull()
   })
 
-  it('E20: is called off when the app goes to the background or is closed, while it listens or an agent has something pending', async () => {
+  it('is called off when the app goes to the background or is closed, while it listens or an agent has something pending', async () => {
     const sent: string[] = []
     const asked: number[] = []
     const voice: VoiceOptions = {
@@ -14765,7 +14765,7 @@ describe('a hold', () => {
     expect(sent).toEqual([])
   })
 
-  it('E12: asks no further agent once the command was called off, however late the model answers', async () => {
+  it('asks no further agent once the command was called off, however late the model answers', async () => {
     let answer = (_: Record<string, number>) => {}
     const took: string[] = []
     const voice: VoiceOptions = {
@@ -14787,7 +14787,7 @@ describe('a hold', () => {
     expect(took).toEqual([])
   })
 
-  it('E12: asks no further agent once the screen changed while the first was deciding: the words were for the screen before', async () => {
+  it('asks no further agent once the screen changed while the first was deciding: the words were for the screen before', async () => {
     let answer = (_: Record<string, number>) => {}
     const took: string[] = []
     const voice: VoiceOptions = {
@@ -14810,7 +14810,7 @@ describe('a hold', () => {
     expect(front()).toBe('')
   })
 
-  it('E12: draws the screen on show again when an action finishes after the screen changed, and runs nothing more', async () => {
+  it('draws the screen on show again when an action finishes after the screen changed, and runs nothing more', async () => {
     let finish = () => {}
     let drawn = 0
     const slow = action({ id: 'sync', say: 'Sync', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
