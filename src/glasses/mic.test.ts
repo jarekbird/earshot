@@ -220,7 +220,7 @@ function world(seed: number) {
 
 const SEEDS = Array.from({ length: 300 }, (_, seed) => seed + 1)
 
-it.each(SEEDS)('any order of events, then calm: open if something listens, and closed once nothing does (seed %i)', async seed => {
+it.each(SEEDS)('E20: any order of events, then calm: open if something listens, and closed once nothing does (seed %i)', async seed => {
   const run = world(seed)
   try {
     for (let at = 0; at < STEPS; at++) await run.step(run.pick(run.names))
@@ -241,18 +241,21 @@ it.each(SEEDS)('any order of events, then calm: open if something listens, and c
   }
 })
 
-it.each(SEEDS)('any order of events, then the end with fewer than five refused closes: the microphone is closed (seed %i)', async seed => {
-  const run = world(seed)
-  try {
-    for (let at = 0; at < STEPS; at++) await run.step(run.pick(run.names))
-    run.end()
-    await vi.advanceTimersByTimeAsync(0)
-    for (let at = 0; at < 10; at++) await run.step(run.pick(at < 4 ? ['yes', 'no', 'no, but it is on', 'wait'] : ['yes', 'wait']))
-    await run.settleDown(false)
-    expect(run.isOn(), 'capture is off after the end').toBe(false)
-    expect(run.mic.open).toBe(false)
-    expect(run.mic.leftOn).toBe(false)
-  } catch (error) {
-    throw new Error(`After: ${run.log.join(', ')}\n${String(error)}`)
-  }
-})
+it.each(SEEDS)(
+  'E20: any order of events, then the end with fewer than five refused closes: the microphone is closed (seed %i)',
+  async seed => {
+    const run = world(seed)
+    try {
+      for (let at = 0; at < STEPS; at++) await run.step(run.pick(run.names))
+      run.end()
+      await vi.advanceTimersByTimeAsync(0)
+      for (let at = 0; at < 10; at++) await run.step(run.pick(at < 4 ? ['yes', 'no', 'no, but it is on', 'wait'] : ['yes', 'wait']))
+      await run.settleDown(false)
+      expect(run.isOn(), 'capture is off after the end').toBe(false)
+      expect(run.mic.open).toBe(false)
+      expect(run.mic.leftOn).toBe(false)
+    } catch (error) {
+      throw new Error(`After: ${run.log.join(', ')}\n${String(error)}`)
+    }
+  },
+)

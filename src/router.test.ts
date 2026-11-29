@@ -180,8 +180,8 @@ describe('E10: double tap goes up', () => {
   })
 
   it("knows an action of the app from the screen's own, by id", () => {
-    const refresh = action({ id: 'refresh', say: 'Refresh', run: () => {} })
-    const stop = action({ id: 'stop', say: 'Stop', run: () => {} })
+    const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => {} })
+    const stop = action({ id: 'stop', say: 'Stop', risk: 'safe', run: () => {} })
     const router = new Router({ home: screen('list', { actions: () => [stop] }), actions: () => [refresh, stop] })
     expect(router.anywhere(refresh)).toBe(true)
     expect(router.anywhere(stop)).toBe(false)
@@ -254,11 +254,14 @@ describe('E7: what a screen starts ends with it', () => {
 })
 
 describe('the actions possible now', () => {
-  const app = () => [action({ id: 'pages', say: 'Pages', run: () => {} }), action({ id: 'refresh', say: 'Refresh all', run: () => {} })]
+  const app = () => [
+    action({ id: 'pages', say: 'Pages', risk: 'safe', run: () => {} }),
+    action({ id: 'refresh', say: 'Refresh all', risk: 'safe', run: () => {} }),
+  ]
 
   it("are the current screen's, then the app's", () => {
     const router = new Router({ home: screen('list'), actions: app })
-    router.open(screen('thread', { actions: () => [action({ id: 'stop', say: 'Stop', run: () => {} })] }))
+    router.open(screen('thread', { actions: () => [action({ id: 'stop', say: 'Stop', risk: 'safe', run: () => {} })] }))
     expect(router.actions().map(a => a.id)).toEqual(['stop', 'pages', 'refresh', 'back', 'home'])
     router.back()
     expect(router.actions().map(a => a.id)).toEqual(['pages', 'refresh', 'back', 'home'])
@@ -266,7 +269,7 @@ describe('the actions possible now', () => {
 
   it("let a screen's action replace the app's action of the same id", () => {
     const router = new Router({ home: screen('list'), actions: app })
-    router.open(screen('usage', { actions: () => [action({ id: 'refresh', say: 'Refresh usage', run: () => {} })] }))
+    router.open(screen('usage', { actions: () => [action({ id: 'refresh', say: 'Refresh usage', risk: 'safe', run: () => {} })] }))
     expect(router.actions().map(a => a.say)).toEqual(['Refresh usage', 'Pages', 'Go back', 'Go home'])
   })
 
@@ -284,13 +287,16 @@ describe('the actions possible now', () => {
   })
 
   it('let an app replace going back or home with an action of the same id', async () => {
-    const mine = action({ id: 'back', say: 'Close', run: () => {} })
+    const mine = action({ id: 'back', say: 'Close', risk: 'safe', run: () => {} })
     const router = new Router({ home: screen('list'), actions: () => [mine] })
     expect(router.actions().map(a => a.say)).toEqual(['Close', 'Go home'])
   })
 
   it('refuse two actions of one id on a screen', () => {
-    const twice = () => [action({ id: 'stop', say: 'Stop', run: () => {} }), action({ id: 'stop', say: 'Halt', run: () => {} })]
+    const twice = () => [
+      action({ id: 'stop', say: 'Stop', risk: 'safe', run: () => {} }),
+      action({ id: 'stop', say: 'Halt', risk: 'safe', run: () => {} }),
+    ]
     const router = new Router({ home: screen('thread', { actions: twice }) })
     expect(() => router.actions()).toThrow('thread: two actions with id "stop"')
   })
@@ -300,6 +306,7 @@ describe('the actions possible now', () => {
     const open = action({
       id: 'open',
       say: 'Open',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'First', value: 1 }],
       run: n => void opened.push(n),
     })
@@ -311,7 +318,7 @@ describe('the actions possible now', () => {
   it('report an action the current screen does not have', async () => {
     const run = vi.fn()
     const router = new Router({ home: screen('list') })
-    router.open(screen('thread', { actions: () => [action({ id: 'stop', say: 'Stop', run })] }))
+    router.open(screen('thread', { actions: () => [action({ id: 'stop', say: 'Stop', risk: 'safe', run })] }))
     router.back()
     expect(await router.run('stop')).toEqual({ done: false, why: 'unknown' })
     expect(run).not.toHaveBeenCalled()
