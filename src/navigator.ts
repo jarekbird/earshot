@@ -58,7 +58,9 @@ const UNSURE_AT_MOST = 3
 const STANDARD = ['back', 'home']
 export const LEFT = Symbol('whether the screen the words were heard on has been left since')
 export const NOTE = Symbol('where a navigator says which row "choose this one" stood for')
-type Noted = (stood: Meant, as: Pick) => void
+type Noted = (stood: Meant, of: object) => void
+export const WROTE = Symbol('what the shell wrote of the row under the cursor, where it has to go')
+type Wrote = (kept: boolean) => { line: string; whole: string } | undefined
 export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
 interface Under {
   listed: Action
@@ -75,7 +77,7 @@ interface ToldOf {
 interface Stands extends Under {
   row: TargetInfo
   told: (over: () => boolean) => ToldOf
-  after: (kept: boolean) => { kept: boolean; wrote: { line: string; whole: string } | undefined }
+  after: (kept: boolean) => boolean
 }
 export interface Meant extends Under {
   told: ToldOf
@@ -168,6 +170,7 @@ function asking(heard: Heard): Asked {
   const over = () => heard.life?.ended === true || left?.() === true
   const join = () => {
     const stood = new Map<string, Meant>()
+    let hidden = false
     for (const [from, { told, after, row: under, ...names }] of standing) {
       const stands = { ...names, told: told(over) }
       stood.set(from.id, stands)
@@ -176,16 +179,9 @@ function asking(heard: Heard): Asked {
       const named = to && sources.get(to)
       const one = to !== undefined && named !== undefined && oneChoice(to, named, stands, over)
       if (over()) continue
-      const { kept, wrote } = after(first)
+      const kept = after(first)
+      hidden ||= kept
       if (kept && !first) stands.told.private = true
-      const screen = question.screen
-      if (wrote && screen !== undefined) {
-        const bare = wrote.whole.slice(0, -wrote.line.length).replace(/\n$/, '')
-        const whole = `\n${screen}\n`.includes(`\n${wrote.whole}\n`)
-        const rest = whole ? without(screen, wrote.whole, bare) : without(screen, wrote.line, '')
-        if (rest) question.screen = rest
-        else delete question.screen
-      }
       if (kept) {
         const built = (option: Option) => {
           const row = sources.get(option)?.row
@@ -197,6 +193,15 @@ function asking(heard: Heard): Asked {
         for (const option of named) meanings.delete(option.id)
         options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
       } else if (one) from.same = to.id
+    }
+    const wrote = (heard as Heard & { [WROTE]?: Wrote })[WROTE]?.(hidden)
+    const screen = question.screen
+    if (wrote && screen !== undefined) {
+      const bare = wrote.whole.slice(0, -wrote.line.length).replace(/\n$/, '')
+      const whole = `\n${screen}\n`.includes(`\n${wrote.whole}\n`)
+      const rest = whole ? without(screen, wrote.whole, bare) : without(screen, wrote.line, '')
+      if (rest) question.screen = rest
+      else delete question.screen
     }
     return stood
   }
@@ -262,9 +267,9 @@ export function navigator(model: NavigatorModel): Agent {
     const apart = !fitting.some(option => standing.has(option.id))
     if (over()) return { kind: 'none' }
     let stood = apart ? undefined : join()
-    const tell = (from: string, as: Pick) => {
+    const tell = (from: string, of: object) => {
       const chosen = stood?.get(from)
-      if (chosen) meant(chosen, as)
+      if (chosen) meant(chosen, of)
     }
     const outright = (): Verdict | undefined => {
       if (over()) return { kind: 'none' }
@@ -272,8 +277,9 @@ export function navigator(model: NavigatorModel): Agent {
       const said = saidByName(left, stood)
       const named = said && meanings.get(said.id)
       if (!said || named === undefined) return undefined
-      if (named !== PASS && named !== NONE && said.by.every(by => stood?.has(by))) for (const by of said.by) tell(by, named)
-      return verdictOf(named)
+      const verdict = verdictOf(named)
+      if (named !== PASS && named !== NONE && said.by.every(by => stood?.has(by))) for (const by of said.by) tell(by, verdict)
+      return verdict
     }
     const first = outright()
     if (first) return first
@@ -301,8 +307,9 @@ export function navigator(model: NavigatorModel): Agent {
     if (ranked.length === 0) return { kind: 'none' }
     if (ranked[0].chance >= SURE_AT) {
       const { id, meaning } = ranked[0]
-      if (meaning !== PASS && meaning !== NONE) tell(needed.get(id) ?? id, meaning)
-      return verdictOf(meaning)
+      const verdict = verdictOf(meaning)
+      if (meaning !== PASS && meaning !== NONE) tell(needed.get(id) ?? id, verdict)
+      return verdict
     }
     const candidates = ranked
       .filter(({ chance }) => chance >= UNSURE_FROM)

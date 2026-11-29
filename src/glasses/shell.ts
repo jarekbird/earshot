@@ -8,6 +8,7 @@ import {
   navigator,
   NOTE,
   SAME,
+  WROTE,
   type Agent,
   type Meant,
   type NavigatorModel,
@@ -151,7 +152,7 @@ const tied = (bound: Bound): { action: Action; target?: string } => {
 
 const aimOf = (kind: View['kind'], action: string, target?: string): string => JSON.stringify([kind, action, target ?? null])
 
-type Meanings = (action: string, target?: string) => Meant | undefined
+type Meanings = (candidate?: Pick) => Meant | undefined
 
 const twice = (same: () => boolean): boolean => same() && same()
 
@@ -244,7 +245,6 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
-  #wrote: { row: TargetInfo; line: string; whole: string } | undefined
   #shows = 0
   #asks = 0
   #handed = false
@@ -500,11 +500,7 @@ export class Shell {
                         const kept = read(() => under.private)
                         return { private: kept, say, label, hint, risk }
                       }
-                      const after = (first: boolean) => {
-                        const kept = first || reading(() => under.private) !== false
-                        const wrote = this.#wrote
-                        return { kept, wrote: wrote && (kept || wrote.row !== under || drawn !== this.#drawn) ? wrote : undefined }
-                      }
+                      const after = (first: boolean) => first || reading(() => under.private) !== false
                       return { listed, action: name, target: under.id, row: under, told, after }
                     },
                   },
@@ -894,15 +890,17 @@ export class Shell {
     }
   }
 
-  #context(): string {
+  #context(): { screen: string; wrote: ((kept: boolean) => { line: string; whole: string } | undefined) | undefined } {
     const plain = this.#router.current.context?.() ?? ''
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
-    this.#wrote = under && selected ? { row: under, line: selected.slice(-screen.length), whole: screen } : undefined
-    return screen
+    if (!drawn || !under || !selected) return { screen, wrote: undefined }
+    const of = { line: selected.slice(-screen.length), whole: screen }
+    const gone = () => this.#drawn !== drawn || !drawn.targets.includes(under)
+    return { screen, wrote: kept => (kept || gone() ? of : undefined) }
   }
 
   async #ask(
@@ -920,14 +918,13 @@ export class Shell {
         return Reflect.apply(choose, model, [question, life])
       },
     })
-    const noted: Array<{ stood: Meant; as: Pick }> = []
-    const meant: Meanings = (action, target) => noted.find(({ as }) => as.action === action && as.target === target)?.stood
+    const noted: Array<{ stood: Meant; of: object }> = []
     const own = () => navigator(asking(voice.model ?? matchWords))
     const agents = [...(navigate ? [own()] : []), ...(voice.agents ?? [])]
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
       const began = this.#moves
-      const screen = this.#context()
+      const { screen, wrote } = this.#context()
       const heard = {
         ...said,
         actions: this.#reachable(),
@@ -936,13 +933,14 @@ export class Shell {
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
         ...(screen ? { screen } : {}),
         [LEFT]: () => began !== this.#moves,
-        [NOTE]: (stood: Meant, as: Pick) => void noted.push({ stood, as }),
+        [NOTE]: (stood: Meant, of: object) => void noted.push({ stood, of }),
+        ...(wrote ? { [WROTE]: wrote } : {}),
       }
       if (gone()) throw new LifetimeEnded()
       if (!(navigate && index === 0)) this.#handed = true
       const given = await agent(heard)
       if (!mine()) throw new LifetimeEnded()
-      const answer = once(given, mine, meant)
+      const answer = once(given, mine, candidate => noted.find(({ of }) => of === (candidate ?? given))?.stood)
       if (answer.kind !== 'notMine') return { answer, more: navigate && index === 0 && agents.length > 1 }
     }
     return { answer: NONE, more: false }
@@ -954,7 +952,7 @@ export class Shell {
       if (verdict.say !== undefined) this.notice(verdict.say)
       return this.redraw()
     }
-    if (verdict.kind === 'sure') return this.#do(verdict.action, verdict.target, true, pass, meant(verdict.action, verdict.target))
+    if (verdict.kind === 'sure') return this.#do(verdict.action, verdict.target, true, pass, meant())
     const moves = this.#moves
     const showings = showingsOf(this.#router)
     const showing = showings.current
@@ -971,7 +969,7 @@ export class Shell {
       ],
       run: candidate => {
         if (!candidate) return still() ? pass?.() : undefined
-        this.#do(candidate.action, candidate.target, this.#said, undefined, meant(candidate.action, candidate.target))
+        this.#do(candidate.action, candidate.target, this.#said, undefined, meant(candidate))
       },
     })
     this.#clear()

@@ -11975,6 +11975,124 @@ describe('a hold', () => {
     expect(did).toEqual(['welcome'])
   })
 
+  it('E22: runs what the next agent names when an agent before it asked a navigator, which chose "choose this one", and then said the words were not its own: what a navigator said of the row belongs to the verdict it gave, and to no other', async () => {
+    const did: string[] = []
+    const rows = () => [{ id: 'a', say: 'Bin A', value: 'a' }]
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
+    const reached = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`reached ${to}`) })
+    const asks = navigator({
+      choose: async question => ({ [question.options.find(option => option.say === 'Choose this one')?.id ?? '']: 1 }),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await asks(heard)
+          return { kind: 'notMine' }
+        },
+        () => ({ kind: 'sure', action: 'open', target: 'a' }),
+      ],
+    }
+    const { fake } = world({
+      voice,
+      home: () => ({ id: 'bins', actions: () => [reached], view: () => list({ title: 'Bins', action: shown }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(did).toEqual(['reached a'])
+  })
+
+  it('E21: asks first before the row an agent\'s second navigator named, which asks first by then, though its first navigator had chosen "choose this one" for a row of the same names and the agent let that answer go', async () => {
+    const did: string[] = []
+    let risk: 'safe' | 'confirm' = 'safe'
+    const shown = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'a', say: 'Bin A', value: 'a' }],
+      run: to => void did.push(`shown ${to}`),
+    })
+    const reached = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'a', say: 'Bin A', value: 'a', risk }],
+      run: to => void did.push(`reached ${to}`),
+    })
+    const first = navigator({
+      choose: async question => {
+        const id = (say: string) => question.options.find(option => option.say === say)?.id ?? ''
+        return { [id('Choose this one')]: 0.5, [id('Open: Bin A')]: 0.5 }
+      },
+    })
+    const second = navigator({
+      choose: async question => ({ [question.options.find(option => option.say === 'Open: Bin A')?.id ?? '']: 1 }),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await first(heard)
+          risk = 'confirm'
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, front } = world({
+      voice,
+      home: () => ({ id: 'bins', actions: () => [reached], view: () => list({ title: 'Bins', action: shown }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Open: Bin A?\nTap to confirm'])
+  })
+
+  it.each([
+    ['came to keep that row to itself and took it off the list, and drew the list again', true, true],
+    ['came to keep that row to itself and took it off the list, and did not draw the list again', false, true],
+    ['took that row off the list, to keep it elsewhere, and did not draw the list again', false, false],
+  ] as const)(
+    'E22: tells the model of an agent of the app nothing of the row under the cursor when the app %s while the agent was at work: no row is left to say "choose this one" of, and the line goes all the same (E6)',
+    async (_what, redraws, marks) => {
+      const mine: { shell?: Shell } = {}
+      let told = ''
+      const rows = [{ id: 'soup', say: 'Grandmother soup', private: false }]
+      const own: Action = {
+        id: 'open',
+        say: 'Open',
+        risk: 'safe',
+        blocked: () => null,
+        targets: () => rows,
+        run: async () => ({ done: true }),
+      }
+      const second = navigator({ choose: async question => ((told = JSON.stringify(question)), {}) })
+      const voice: VoiceOptions = {
+        transcribe: async () => 'pick the highlighted entry',
+        model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+        agents: [
+          async heard => {
+            await Promise.resolve()
+            if (marks) rows[0].private = true
+            rows.length = 0
+            if (redraws) mine.shell?.redraw()
+            return second(heard)
+          },
+        ],
+      }
+      const { fake, router, shell } = world({ voice })
+      mine.shell = shell
+      router.open({ id: 'recipes', context: () => 'Recipes of the family', view: () => list({ title: 'Recipes', action: own }) })
+      await settle()
+      await say(fake)
+      await settle(100)
+      expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
+    },
+  )
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []

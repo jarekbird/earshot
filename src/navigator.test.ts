@@ -1,7 +1,18 @@
 import { describe, expect, it } from 'vitest'
 import { action, UNREAD, type Action } from './action.js'
 import { Lifetime } from './lifetime.js'
-import { MAX_OPTIONS, matchWords, navigator, questionFor, QUESTION_LIMIT, SAME, SURE_AT, type Heard, type Question } from './navigator.js'
+import {
+  MAX_OPTIONS,
+  matchWords,
+  navigator,
+  questionFor,
+  QUESTION_LIMIT,
+  SAME,
+  SURE_AT,
+  WROTE,
+  type Heard,
+  type Question,
+} from './navigator.js'
 import type { RollingItem } from './rolling.js'
 
 const back = action({ id: 'back', say: 'Go back', risk: 'safe', run: () => {} })
@@ -301,7 +312,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: false, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          after: (kept: boolean) => kept,
           row: notes[0],
           left: () => false,
         }),
@@ -354,7 +365,7 @@ describe('the navigator', () => {
                   hint: open.hint,
                   risk: open.risk,
                 }),
-                after: (kept: boolean) => ({ kept, wrote: undefined }),
+                after: (kept: boolean) => kept,
                 row: notes[0],
                 left: () => false,
               },
@@ -368,7 +379,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'voice',
           told: () => ({ private: true, say: 'Voice', label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          after: (kept: boolean) => kept,
           row: notes[0],
           left: () => false,
         }),
@@ -397,7 +408,7 @@ describe('the navigator', () => {
           action: 'cook',
           target: 'soup',
           told: () => ({ private: false, say: 'Soup', label: 'Cook', hint: undefined, risk: UNREAD }),
-          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          after: (kept: boolean) => kept,
           row: notes[0],
           left: () => false,
         }),
@@ -416,7 +427,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: false, say: UNREAD, label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          after: (kept: boolean) => kept,
           row: notes[0],
           left: () => false,
         }),
@@ -435,7 +446,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: UNREAD, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-          after: (kept: boolean) => ({ kept, wrote: undefined }),
+          after: (kept: boolean) => kept,
           row: notes[0],
           left: () => false,
         }),
@@ -466,11 +477,15 @@ describe('the navigator', () => {
             target: 'welcome',
             row,
             told: () => ({ private: false, say: 'Welcome', label: 'Open note', hint: undefined, risk: 'safe' as const }),
-            after: () => ({ kept: hidden, wrote: hidden ? { line: 'Selected: Welcome', whole: 'Selected: Welcome' } : undefined }),
+            after: () => hidden,
           }),
         })
+      const wrote = (now: boolean) => (now ? { line: 'Selected: Welcome', whole: 'Selected: Welcome' } : undefined)
       const hears = (hidden: boolean) =>
-        heard('x', { actions: [listed, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' })
+        ({
+          ...heard('x', { actions: [listed, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' }),
+          [WROTE]: wrote,
+        }) as Heard
       const named = questionFor(hears(false)).question.options.find(option => option.say === 'Open note: Welcome')?.id ?? ''
       const { question } = questionFor(hears(true))
       const agent = navigator({ choose: async () => ({ [named]: 1 }) })
@@ -523,10 +538,14 @@ describe('the navigator', () => {
             row: notes[0],
             left: () => false,
             told: () => ({ private: true, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-            after: () => ({ kept: true, wrote: { line: 'Selected: Welcome', whole } }),
+            after: () => true,
           }),
         })
-        expect(questionFor(heard('x', { actions: [open, kept, back, home], rolling: [], screen })).question.screen).toBe(left)
+        const hears = {
+          ...heard('x', { actions: [open, kept, back, home], rolling: [], screen }),
+          [WROTE]: () => ({ line: 'Selected: Welcome', whole }),
+        }
+        expect(questionFor(hears as Heard).question.screen).toBe(left)
       },
     )
 
@@ -546,7 +565,7 @@ describe('the navigator', () => {
           told: () => ({ private: true, say: 'Welcome', label: 'Open note', hint: undefined, risk: 'safe' as const }),
           row: notes[0],
           left: () => false,
-          after: () => ({ kept: true, wrote: undefined }),
+          after: () => true,
         }),
       })
       const { question } = questionFor(heard('x', { actions: [open, kept, back, home], rolling: [] }))
