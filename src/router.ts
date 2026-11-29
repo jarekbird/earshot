@@ -34,12 +34,14 @@ export class Router {
     action({
       id: 'back',
       say: 'Go back',
+      risk: 'safe',
       blocked: () => (this.depth > 1 ? null : 'Nothing to go back to'),
       run: () => void this.back(),
     }),
     action({
       id: 'home',
       say: 'Go home',
+      risk: 'safe',
       blocked: () => (this.depth > 1 ? null : 'Already at the start'),
       run: () => this.goHome(),
     }),

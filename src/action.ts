@@ -1,5 +1,7 @@
 export type Risk = 'safe' | 'confirm' | 'voice'
 
+const RISKS: readonly unknown[] = ['safe', 'confirm', 'voice'] satisfies Risk[]
+
 export interface Target<T> {
   id: string
   say: string
@@ -37,7 +39,7 @@ interface Common {
   id: string
   say: string
   hint?: string
-  risk?: Risk
+  risk: Risk
   blocked?: () => string | null
 }
 
@@ -53,12 +55,13 @@ export interface TargetSpec<T> extends Common {
 }
 
 export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
+  if (!RISKS.includes(spec.risk)) throw new RangeError('An action says its risk: safe, confirm or voice.')
   const blocked = () => spec.blocked?.() ?? null
   return {
     id: spec.id,
     say: spec.say,
     ...(spec.hint === undefined ? {} : { hint: spec.hint }),
-    risk: spec.risk ?? 'safe',
+    risk: spec.risk,
     blocked,
     targets: () =>
       spec.targets

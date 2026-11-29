@@ -4,7 +4,7 @@ import { action } from './action.js'
 describe('an action without targets', () => {
   it('runs and reports done', async () => {
     const run = vi.fn()
-    const refresh = action({ id: 'refresh', say: 'Refresh', run })
+    const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run })
     expect(refresh.targets()).toBeNull()
     expect(refresh.risk).toBe('safe')
     expect(await refresh.run()).toEqual({ done: true })
@@ -14,7 +14,7 @@ describe('an action without targets', () => {
   it('does not run while blocked, and says why', async () => {
     const run = vi.fn()
     let running = false
-    const stop = action({ id: 'stop', say: 'Stop', blocked: () => (running ? null : 'Not running.'), run })
+    const stop = action({ id: 'stop', say: 'Stop', risk: 'safe', blocked: () => (running ? null : 'Not running.'), run })
     expect(await stop.run()).toEqual({ done: false, why: 'blocked', say: 'Not running.' })
     expect(run).not.toHaveBeenCalled()
     running = true
@@ -26,6 +26,7 @@ describe('an action without targets', () => {
     const save = action({
       id: 'save',
       say: 'Save',
+      risk: 'safe',
       run: async () => {
         await Promise.resolve()
         order.push('ran')
@@ -47,6 +48,7 @@ describe('an action with targets', () => {
     const open = action({
       id: 'open',
       say: 'Open a thread',
+      risk: 'safe',
       targets: () => list.map(t => ({ id: t.id, say: t.title, value: t })),
       run: thread => void opened.push(thread.title),
     })
@@ -85,6 +87,7 @@ describe('an action with targets', () => {
     const call = action({
       id: 'call',
       say: 'Call someone',
+      risk: 'safe',
       targets: () => [{ id: 'c1', say: 'Alex', value: 1, private: true }],
       run: () => {},
     })
@@ -93,5 +96,17 @@ describe('an action with targets', () => {
 
   it('keeps the risk it was given', () => {
     expect(action({ id: 'archive', say: 'Archive', risk: 'confirm', run: () => {} }).risk).toBe('confirm')
+  })
+})
+
+describe('the risk of an action', () => {
+  it('E21: is said by the app, never taken for safe: an action made without one, or with a word that is none of the three, is refused', () => {
+    const run = () => {}
+    // @ts-expect-error
+    expect(() => action({ id: 'send', say: 'Send', run })).toThrow('An action says its risk: safe, confirm or voice.')
+    expect(() => action({ id: 'send', say: 'Send', risk: 'danger' as never, run })).toThrow(
+      'An action says its risk: safe, confirm or voice.',
+    )
+    expect(action({ id: 'send', say: 'Send', risk: 'voice', run }).risk).toBe('voice')
   })
 })

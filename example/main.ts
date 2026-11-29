@@ -71,6 +71,7 @@ const service = (from: NonNullable<typeof relayed>) => {
 const open = action({
   id: 'open',
   say: 'Open note',
+  risk: 'safe',
   hint: 'Shows one note to read',
   targets,
   run: note => router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) }),
@@ -84,11 +85,12 @@ const remove = action({
   run: note => void notes.splice(notes.indexOf(note), 1),
 })
 
-const send = action({ id: 'send', say: 'Send', blocked: () => 'Nothing to send', run: () => {} })
+const send = action({ id: 'send', say: 'Send', risk: 'safe', blocked: () => 'Nothing to send', run: () => {} })
 
 const count = action({
   id: 'count',
   say: 'Count a tap',
+  risk: 'safe',
   run: () => {
     taps++
     shell.redraw()
@@ -98,6 +100,7 @@ const count = action({
 const counter = action({
   id: 'counter',
   say: 'Tap counter',
+  risk: 'safe',
   run: () =>
     router.open({
       id: 'counter',
@@ -125,6 +128,7 @@ const listened = () =>
 const listen = action({
   id: 'listen',
   say: 'Listen',
+  risk: 'safe',
   hint: 'Shows how long each speaker has been heard',
   run: () =>
     router.open({
