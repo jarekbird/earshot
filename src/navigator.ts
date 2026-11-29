@@ -203,7 +203,7 @@ function asking(heard: Heard): Asked {
 function without(text: string, line: string, put: string): string {
   const [found, instead] = [`\n${line}\n`, put ? `\n${put}\n` : '\n']
   let rest = `\n${text}\n`
-  while (rest.includes(found)) rest = rest.replace(found, instead)
+  while (rest.includes(found)) rest = rest.replace(found, () => instead)
   return rest.slice(1, -1)
 }
 

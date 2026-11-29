@@ -233,7 +233,8 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
-  #wrote: { row: TargetInfo; line: string; whole: string } | undefined
+  #wrote: { line: string; whole: string } | undefined
+  #began = 0
   #shows = 0
   #asks = 0
   #handed = false
@@ -477,7 +478,6 @@ export class Shell {
                       if (!under) return undefined
                       const listed = view.action
                       const name = listed.id
-                      const began = this.#moves
                       const told = (over: () => boolean) => {
                         const read = <T>(of: () => T) => (over() ? UNREAD : reading(of))
                         const say = read(() => under.say)
@@ -490,10 +490,9 @@ export class Shell {
                       }
                       const after = (first: boolean) => {
                         const kept = first || reading(() => under.private) !== false
-                        const wrote = this.#wrote
-                        return { kept, wrote: wrote && (kept || wrote.row !== under) ? wrote : undefined }
+                        return { kept, wrote: kept ? this.#wrote : undefined }
                       }
-                      return { listed, action: name, target: under.id, row: under, told, after, left: () => began !== this.#moves }
+                      return { listed, action: name, target: under.id, row: under, told, after, left: () => this.#began !== this.#moves }
                     },
                   },
                 ),
@@ -882,14 +881,13 @@ export class Shell {
   }
 
   #context(): string {
-    const current = this.#router.current
+    const plain = this.#router.current.context?.() ?? ''
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
-    const plain = current.context?.() ?? ''
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
-    this.#wrote = under && selected ? { row: under, line: selected.slice(-screen.length), whole: screen } : undefined
+    this.#wrote = selected ? { line: selected.slice(-screen.length), whole: screen } : undefined
     return screen
   }
 
@@ -914,6 +912,7 @@ export class Shell {
     const agents = [...(navigate ? [own()] : []), ...(voice.agents ?? [])]
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
+      this.#began = this.#moves
       const screen = this.#context()
       const heard = {
         ...said,
