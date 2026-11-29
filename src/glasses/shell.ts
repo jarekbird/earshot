@@ -11,6 +11,7 @@ import {
   SAME,
   WROTE,
   type Agent,
+  type Fresh,
   type Heard,
   type Meant,
   type NavigatorModel,
@@ -955,16 +956,15 @@ export class Shell {
         ...shown(first),
         [LEFT]: () => began !== this.#moves,
         [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
-        [FRESH]: (heard: Heard): Heard => {
-          if (own || began !== this.#moves || said.life.ended) return heard
+        [FRESH]: (heard: Heard): ReturnType<Fresh> => {
+          if (own || began !== this.#moves || said.life.ended) return undefined
           const line = first.wrote
           const other = line && this.#selected(true) !== first.selected
           const mine = this.#reachable().filter(found => this.#made.has(found))
-          const actions = heard.actions.flatMap(given => (this.#made.has(given) ? mine.filter(found => found.id === given.id) : [given]))
-          return Object.create(heard, {
-            actions: { value: actions, enumerable: true },
-            [WROTE]: { value: (kept: boolean) => (kept || other ? line : undefined), enumerable: true },
-          }) as Heard
+          return {
+            actions: heard.actions.flatMap(given => (this.#made.has(given) ? mine.filter(found => found.id === given.id) : [given])),
+            wrote: kept => (kept || other ? line : undefined),
+          }
         },
       }
       if (gone()) throw new LifetimeEnded()
@@ -1176,7 +1176,8 @@ export class Shell {
       const outcome = await this.#life.guard(running)
       if (left) return
       if (outcome.done) return this.redraw()
-      if (outcome.why === 'changed') return still() && shows === this.#shows ? told?.ask(outcome.say) : undefined
+      const clear = () => shows === this.#shows && progressOf(this.#glasses).card() === this.#over
+      if (outcome.why === 'changed') return still() && clear() ? told?.ask(outcome.say) : undefined
       if (outcome.why === 'blocked') return this.notice(outcome.say)
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {

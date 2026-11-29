@@ -8451,6 +8451,29 @@ describe('a hold', () => {
     expect([did, front()]).toEqual([[], 'Archive?\nTap to confirm'])
   })
 
+  it('does not ask again over a card the app put on the glasses itself: when the row said something else at the tap and the app showed a card of its own before the shell came to ask again, that card stays and nothing runs', async () => {
+    const did: string[] = []
+    let row = { id: 'draft', say: 'Preview', value: 'preview' }
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the draft please',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Preview')!.id]: 1 }) },
+    }
+    const { fake, front, glasses } = world({
+      voice,
+      home: () => ({ id: 'reports', actions: () => [act], view: () => text({ body: 'Reports' }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Preview?\nTap to confirm')
+    row = { id: 'draft', say: 'Publish', value: 'publish' }
+    fake.tap()
+    glasses.overlay('Timer expired')
+    await settle()
+    expect([did, front()]).toEqual([[], 'Timer expired'])
+  })
+
   it('runs the row at a tap without reading what the row says: an app whose row opens a screen when it is asked for its label loses no tap to that', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
@@ -12718,6 +12741,22 @@ describe('a hold', () => {
     [
       'hands on what it heard behind an object of its own, with its own text of the screen',
       (heard: Heard): Heard => Object.create(heard, { screen: { value: 'Kitchen', enumerable: true } }) as Heard,
+    ],
+    [
+      'hands on an object of its own that reads its text of the screen from a field only that object has',
+      (heard: Heard): Heard => {
+        class Mine {
+          readonly #screen = 'Kitchen'
+          constructor() {
+            const { screen: _, ...rest } = heard
+            Object.assign(this, rest)
+          }
+          get screen() {
+            return this.#screen
+          }
+        }
+        return new Mine() as unknown as Heard
+      },
     ],
   ] as const)(
     'tells the model of an agent of the app the text of the screen the agent handed its navigator, and no more, when the screen has come to say more while the agent was at work and the agent %s: what an agent hands on is its word, and its actions come with it',
