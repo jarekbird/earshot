@@ -56,6 +56,7 @@ export const SURE_AT = 0.7
 const UNSURE_FROM = 0.15
 const UNSURE_AT_MOST = 3
 const STANDARD = ['back', 'home']
+export const LEFT = Symbol('whether the screen the words were heard on has been left since')
 export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
 interface Under {
   listed: Action
@@ -73,7 +74,6 @@ interface Stands extends Under {
   row: TargetInfo
   told: (over: () => boolean) => ToldOf
   after: (kept: boolean) => { kept: boolean; wrote: { line: string; whole: string } | undefined }
-  left: () => boolean
 }
 export interface Meant extends Under {
   told: ToldOf
@@ -162,10 +162,11 @@ function asking(heard: Heard): Asked {
     if (stands && from) standing.set(from, stands)
   }
   const question: Question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
-  const over = () => heard.life?.ended === true || [...standing.values()].some(stands => stands.left())
+  const left = (heard as Heard & { [LEFT]?: () => boolean })[LEFT]
+  const over = () => heard.life?.ended === true || left?.() === true
   const join = () => {
     const stood = new Map<string, Meant>()
-    for (const [from, { told, after, left: _, row: under, ...names }] of standing) {
+    for (const [from, { told, after, row: under, ...names }] of standing) {
       const stands = { ...names, told: told(over) }
       stood.set(from.id, stands)
       const first = stands.told.private !== false
@@ -202,9 +203,14 @@ function asking(heard: Heard): Asked {
 
 function without(text: string, line: string, put: string): string {
   const [found, instead] = [`\n${line}\n`, put ? `\n${put}\n` : '\n']
-  let rest = `\n${text}\n`
-  while (rest.includes(found)) rest = rest.replace(found, () => instead)
-  return rest.slice(1, -1)
+  const whole = `\n${text}\n`
+  let rest = ''
+  let at = 0
+  for (let next = whole.indexOf(found); next >= 0; next = whole.indexOf(found, at)) {
+    rest += whole.slice(at, next) + instead.slice(0, -1)
+    at = next + found.length - 1
+  }
+  return (rest + whole.slice(at)).slice(1, -1)
 }
 
 function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint, risk } }: Meant, over: () => boolean): boolean {

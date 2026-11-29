@@ -11715,6 +11715,157 @@ describe('a hold', () => {
     expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
   })
 
+  it('tells the model of an agent of the app nothing of the row the shell wrote of, when the agent made that row kept, took it off the list and drew the list again before it asked its navigator: the line is of that row, not of the row the cursor came to (E6)', async () => {
+    const mine: { shell?: Shell } = {}
+    let told = ''
+    let rows = [
+      { id: 'tea', say: 'Tea notes', value: 'tea', private: false },
+      { id: 'soup', say: 'Grandmother soup', value: 'soup', private: false },
+    ]
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: () => {} })
+    const second = navigator({ choose: async question => ((told = JSON.stringify(question.screen ?? '')), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        heard => {
+          rows[1].private = true
+          rows = [rows[0]]
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({ id: 'recipes', context: () => 'Recipes of the family', view: () => list({ title: 'Recipes', action: open }) })
+    await settle()
+    fake.down()
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
+  })
+
+  it('tells the model nothing of the row the shell wrote of when the app, asked for its actions, made that row kept and put another in its place on the list: the row under the cursor by then is not the row the line is of (E6)', async () => {
+    let told = ''
+    let armed = false
+    const rows = [{ id: 'soup', say: 'Grandmother soup', private: false }]
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => rows,
+      run: async () => ({ done: true }),
+    }
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ((told = JSON.stringify(question)), {}) },
+    }
+    const { fake, router } = world({ voice })
+    router.open({
+      id: 'recipes',
+      context: () => 'Recipes of the family',
+      actions: () => {
+        if (armed) {
+          armed = false
+          rows[0].private = true
+          rows[0] = { id: 'tea', say: 'Tea notes', private: false }
+        }
+        return []
+      },
+      view: () => list({ title: 'Recipes', action: own }),
+    })
+    await settle()
+    let arming = false
+    voice.transcribe = async () => ((armed = arming), 'pick the highlighted entry')
+    arming = true
+    await say(fake)
+    await settle(100)
+    expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
+  })
+
+  it.each([
+    ['the agent opened another screen before it asked its navigator', 'agent'],
+    ['an action its navigator read the hint of opened another screen', 'hint'],
+  ] as const)(
+    'does not ask the model of an agent of the app about a screen of text that was left: %s, and whether the screen is still the one is told with the command, not with a row',
+    async (_what, how) => {
+      const mine: { router?: Router } = {}
+      let asked = 0
+      let armed = false
+      const leave = () => mine.router?.open({ id: 'elsewhere', view: () => text({ body: 'Elsewhere' }) })
+      const about = action({ id: 'about', say: 'About', risk: 'safe', run: () => {} })
+      Object.defineProperty(about, 'hint', {
+        get: () => {
+          if (armed && how === 'hint') {
+            armed = false
+            leave()
+          }
+          return 'Says what this is'
+        },
+      })
+      const second = navigator({ choose: async () => (asked++, {}) })
+      const voice: VoiceOptions = {
+        transcribe: async () => 'tell me more of this',
+        model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+        agents: [
+          async heard => {
+            if (how === 'agent') {
+              await Promise.resolve()
+              leave()
+            } else armed = true
+            return second(heard)
+          },
+        ],
+      }
+      const { fake, router } = world({ voice })
+      mine.router = router
+      router.open({ id: 'page', context: () => 'A page of text', actions: () => [about], view: () => text({ body: 'Page' }) })
+      await settle()
+      await say(fake)
+      await settle(100)
+      expect([router.current.id, asked]).toEqual(['elsewhere', 0])
+    },
+  )
+
+  it("leaves a line an agent of the app wrote after what the shell wrote of the screen, word for word the shell's line, when it takes the shell's line out: what was put back is not looked through again", async () => {
+    let kept = false
+    let armed = false
+    let told: string | undefined = 'none'
+    const row = {
+      id: 'soup',
+      say: 'Grandmother soup',
+      get private(): boolean {
+        return kept
+      },
+    }
+    const own: Action = {
+      id: 'open',
+      say: 'Open',
+      get risk(): 'safe' {
+        if (armed) kept = true
+        return 'safe'
+      },
+      blocked: () => null,
+      targets: () => [row],
+      run: async () => ({ done: true }),
+    }
+    const second = navigator({ choose: async question => ((told = question.screen), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [heard => ((armed = true), second({ ...heard, screen: `${heard.screen}\nSelected: Grandmother soup\nKitchen inventory` }))],
+    }
+    const { fake, router } = world({ voice })
+    router.open({ id: 'recipes', context: () => 'Notes of the week', view: () => list({ title: 'Recipes', action: own }) })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(told).toBe('Notes of the week\nSelected: Grandmother soup\nKitchen inventory')
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []

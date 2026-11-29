@@ -2,7 +2,17 @@ import { action, madeHere, reading, unless, UNREAD, type Action, type TargetInfo
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
-import { matchWords, navigatorNoting, SAME, type Agent, type Meant, type NavigatorModel, type Pick, type Verdict } from '../navigator.js'
+import {
+  LEFT,
+  matchWords,
+  navigatorNoting,
+  SAME,
+  type Agent,
+  type Meant,
+  type NavigatorModel,
+  type Pick,
+  type Verdict,
+} from '../navigator.js'
 import type { Rolling } from '../rolling.js'
 import { showingsOf, type Router, type Screen } from '../router.js'
 import { SayError } from '../say.js'
@@ -233,8 +243,7 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
-  #wrote: { line: string; whole: string } | undefined
-  #began = 0
+  #wrote: { row: TargetInfo; line: string; whole: string } | undefined
   #shows = 0
   #asks = 0
   #handed = false
@@ -492,9 +501,10 @@ export class Shell {
                       }
                       const after = (first: boolean) => {
                         const kept = first || reading(() => under.private) !== false
-                        return { kept, wrote: kept ? this.#wrote : undefined }
+                        const wrote = this.#wrote
+                        return { kept, wrote: wrote && (kept || wrote.row !== under) ? wrote : undefined }
                       }
-                      return { listed, action: name, target: under.id, row: under, told, after, left: () => this.#began !== this.#moves }
+                      return { listed, action: name, target: under.id, row: under, told, after }
                     },
                   },
                 ),
@@ -890,7 +900,7 @@ export class Shell {
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
-    this.#wrote = selected ? { line: selected.slice(-screen.length), whole: screen } : undefined
+    this.#wrote = under && selected ? { row: under, line: selected.slice(-screen.length), whole: screen } : undefined
     return screen
   }
 
@@ -915,7 +925,7 @@ export class Shell {
     const agents = [...(navigate ? [own()] : []), ...(voice.agents ?? [])]
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
-      this.#began = this.#moves
+      const began = this.#moves
       const screen = this.#context()
       const heard = {
         ...said,
@@ -924,6 +934,7 @@ export class Shell {
         hasNext: index < agents.length - 1,
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
         ...(screen ? { screen } : {}),
+        [LEFT]: () => began !== this.#moves,
       }
       if (gone()) throw new LifetimeEnded()
       if (!(navigate && index === 0)) this.#handed = true
