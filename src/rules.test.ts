@@ -569,3 +569,16 @@ it('the changelog has an entry for this version and for every version before it:
   expect(named.at(-1)).toBe('0.0.1')
   expect(lines.filter((line, at) => HEADING.test(line) && !(lines[at + 1] === '' && lines[at + 2]?.startsWith('- ')))).toEqual([])
 })
+
+const LEFT = [11, 12, 13, 20].map(number => `E${number}`)
+
+it('a rule that is cited is a rule of CLAUDE.md, and one that left is cited nowhere and never used again', () => {
+  const rules = [...readFileSync(join(root, 'CLAUDE.md'), 'utf8').matchAll(/^- \*\*([EC]\d+)\*\*/gm)].map(found => found[1])
+  expect(rules.length).toBeGreaterThan(0)
+  expect(rules.filter(rule => LEFT.includes(rule))).toEqual([])
+  const cited = tracked
+    .filter(file => /\.(ts|md|yml|sh|mjs)$/.test(file) && file !== 'CHANGELOG.md')
+    .flatMap(file => [...readFileSync(join(root, file), 'utf8').matchAll(/\b[EC]\d{1,2}\b/g)].map(found => ({ file, rule: found[0] })))
+  expect(cited.length).toBeGreaterThan(rules.length)
+  expect(cited.filter(one => !rules.includes(one.rule)).map(one => `${one.file}: ${one.rule}`)).toEqual([])
+})
