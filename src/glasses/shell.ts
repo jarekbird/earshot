@@ -93,6 +93,7 @@ const UP = 'earshot.up'
 const DOWN = 'earshot.down'
 const CHOOSE = 'earshot.choose'
 const INSTEAD = 'instead'
+const BACK = 'back'
 
 const boundTo = (bound: Bound): { action: Action; target?: string } => ('action' in bound ? bound : { action: bound })
 
@@ -102,6 +103,17 @@ interface Place {
 }
 
 type Gesture = 'tap' | 'up' | 'down'
+type Rows = (action: string, target?: string) => boolean
+
+interface Recording {
+  chunks: Uint8Array[]
+  screen: Screen
+  source: HoldSource
+  hear: (sound: Sound) => void
+  noted: () => { text: string; ms: number } | undefined
+  note: (text: string) => void
+  end: () => void
+}
 type Aims = Partial<Record<Gesture, string>>
 
 interface Drawn {
@@ -130,14 +142,16 @@ export class Shell {
   readonly #noticeMs: number
   readonly #voice: VoiceOptions | undefined
   readonly #places = new WeakMap<Screen, Place>()
-  readonly #own = new WeakSet<Screen>()
+  readonly #own = new WeakMap<Screen, Rows>()
   readonly #items = new Map<string, number>()
   #drawn: Drawn | null = null
   #asking: { yes: () => void; no?: () => void } | null = null
   #overlaid = false
+  #ofTurn = false
+  #spent = false
   #over: string | null = null
   #fading: Timer | undefined
-  #recording: { chunks: Uint8Array[]; screen: Screen; source: HoldSource; hear: (sound: Sound) => void; end: () => void } | null = null
+  #recording: Recording | null = null
   readonly #down = new Map<HoldSource, Timer>()
   #held: Held | null = null
   #turn = 0
@@ -159,8 +173,15 @@ export class Shell {
       if (this.#overlaid) this.#glasses.overlay(null)
     })
     this.#life.own(
-      router.onChange(() => {
+      router.onChange(current => {
         if (this.#asking) this.#clear()
+        if (this.#recording && this.#recording.screen !== current) {
+          const noted = this.#recording.noted()
+          this.#recording.end()
+          this.#spent = true
+          if (noted && noted.ms > 0) this.#show(noted.text, noted.ms)
+          else this.#clearOfTurn()
+        }
         this.redraw()
       }),
     )
@@ -263,6 +284,7 @@ export class Shell {
       action({
         id,
         say,
+        risk: 'safe',
         run: () => {
           place[field] += by
           this.redraw()
@@ -274,8 +296,8 @@ export class Shell {
         : view.kind === 'text'
           ? drawn.scrolls
             ? [
-                action({ id: UP, say: this.#words.scrollUp, run: () => this.#scroll(drawn, place, 'screenful', true) }),
-                action({ id: DOWN, say: this.#words.scrollDown, run: () => this.#scroll(drawn, place, 'screenful', false) }),
+                action({ id: UP, say: this.#words.scrollUp, risk: 'safe', run: () => this.#scroll(drawn, place, 'screenful', true) }),
+                action({ id: DOWN, say: this.#words.scrollDown, risk: 'safe', run: () => this.#scroll(drawn, place, 'screenful', false) }),
               ]
             : []
           : drawn.targets.length === 0
@@ -283,12 +305,15 @@ export class Shell {
             : [
                 move(UP, this.#words.moveUp, -1, 'cursor'),
                 move(DOWN, this.#words.moveDown, 1, 'cursor'),
-                Object.assign(action({ id: CHOOSE, say: this.#words.choose, run: () => this.#choose(drawn, place, this.#said) }), {
-                  [SAME]: () => {
-                    const under = drawn.targets[place.cursor]
-                    return under && !this.#own.has(drawn.screen) ? { action: view.action.id, target: under.id } : undefined
+                Object.assign(
+                  action({ id: CHOOSE, say: this.#words.choose, risk: 'safe', run: () => this.#choose(drawn, place, this.#said) }),
+                  {
+                    [SAME]: () => {
+                      const under = drawn.targets[place.cursor]
+                      return under ? { action: view.action.id, target: under.id } : undefined
+                    },
                   },
-                }),
+                ),
               ]
     const taken = new Set(actions.map(a => a.id))
     return [...actions, ...own.filter(a => !taken.has(a.id) && (taken.add(a.id), true))]
@@ -302,14 +327,16 @@ export class Shell {
   }
 
   notice(text: string): void {
+    if (this.#recording) return this.#recording.note(text)
     this.#show(text, this.#noticeMs)
   }
 
-  #show(text: string, ms?: number): void {
+  #show(text: string, ms?: number, ofTurn = false): void {
     this.#fading?.cancel()
     this.#fading = ms === undefined ? undefined : this.#life.timeout(() => this.#clear(), ms)
     this.#asking = null
     this.#overlaid = true
+    this.#ofTurn = ofTurn
     this.#over = text
     this.#glasses.overlay(text)
   }
@@ -319,8 +346,13 @@ export class Shell {
     this.#fading = undefined
     this.#asking = null
     this.#overlaid = false
+    this.#ofTurn = false
     this.#over = null
     this.#glasses.overlay(null)
+  }
+
+  #clearOfTurn(): void {
+    if (this.#ofTurn) this.#clear()
   }
 
   #item(id: string): number {
@@ -335,13 +367,14 @@ export class Shell {
     return action({
       id: 'earshot.actions',
       say: this.#words.more,
+      risk: 'safe',
       targets: () => actions.map(a => ({ id: a.id, say: a.say, value: a })),
       run: chosen => this.#start(chosen, undefined, this.#said),
     })
   }
 
-  #openOwn(screen: Screen): void {
-    this.#own.add(screen)
+  #openOwn(screen: Screen, rows: Rows): void {
+    this.#own.set(screen, rows)
     this.#router.open(screen)
   }
 
@@ -403,6 +436,7 @@ export class Shell {
     this.#down.clear()
     this.#held?.letGo()
     this.#held = null
+    this.#spent = false
   }
 
   #lift(source: HoldSource): void {
@@ -433,17 +467,32 @@ export class Shell {
       if (!this.#recording) this.#callOff()
       return this.notice(this.#words.noVoice)
     }
-    if (this.#recording) return
+    if (this.#recording || this.#spent) return
     this.#callOff()
     const chunks: Uint8Array[] = []
     const bars = Array<string>(METER_BARS).fill(QUIET)
-    const listening = () => this.#show(`${this.#words.listening} ${bars.join('')}`)
+    let noted: string | undefined
+    let gone = 0
+    let fading: Timer | undefined
+    const listening = () =>
+      this.#show(`${this.#words.listening} ${bars.join('')}${noted === undefined ? '' : `\n${noted}`}`, undefined, true)
     let meter: Timer | undefined
     const limit = this.#life.timeout(() => this.#finish(), longest)
     const recording = {
       chunks,
       screen: this.#router.current,
       source,
+      noted: () => (noted === undefined ? undefined : { text: noted, ms: gone - Date.now() }),
+      note: (text: string) => {
+        fading?.cancel()
+        noted = text
+        gone = Date.now() + this.#noticeMs
+        fading = this.#life.timeout(() => {
+          noted = undefined
+          listening()
+        }, this.#noticeMs)
+        listening()
+      },
       hear: ({ pcm }: Sound) => {
         chunks.push(pcm)
         bars.push(levelOf(pcm))
@@ -456,6 +505,7 @@ export class Shell {
       end: () => {
         limit.cancel()
         meter?.cancel()
+        fading?.cancel()
         if (this.#recording !== recording) return
         this.#recording = null
         this.#held?.want(false)
@@ -477,7 +527,6 @@ export class Shell {
     if (!recording || !voice) return
     recording.end()
     const pcm = joinPcm(recording.chunks)
-    if (this.#router.current !== recording.screen) return this.#clear()
     if (problemWith(pcm)) return this.notice(this.#words.missed)
     void this.#decide(voice, { pcm, seconds: secondsOf(pcm) })
   }
@@ -488,7 +537,7 @@ export class Shell {
     const life = this.#life.child()
     const mine = () => turn === this.#turn && !this.#life.ended
     const moved = () => this.#router.current !== screen
-    const finish = (then: () => void, elsewhere = () => this.#clear()) => {
+    const finish = (then: () => void, elsewhere = () => this.#clearOfTurn()) => {
       if (!mine()) return
       this.#deciding = null
       slow.cancel()
@@ -502,14 +551,14 @@ export class Shell {
       this.#turn++
     }, voice.timeoutMs ?? VOICE_TIMEOUT_MS)
     this.#deciding = life
-    if (passed === undefined) this.#show(this.#words.thinking)
+    if (passed === undefined) this.#show(this.#words.thinking, undefined, true)
     try {
       const transcript = passed ?? (await voice.transcribe(audio, life))
       const words = transcript?.trim() ?? ''
       if (!mine() || moved()) return finish(() => {})
       if (transcript !== null && !words) return finish(() => this.notice(this.#words.missed))
       const heard = words ? `"${words}"` : this.#words.thinking
-      this.#show(heard)
+      this.#show(heard, undefined, true)
       const still = () => mine() && !moved()
       const { verdict, more } = await this.#ask(voice, { words, audio, life }, passed === undefined && transcript !== null, still)
       const done = verdict.kind === 'handled' && verdict.say !== undefined ? verdict.say : undefined
@@ -520,7 +569,7 @@ export class Shell {
           else this.#clear()
           this.#act(verdict, more ? () => void this.#decide(voice, audio, words) : undefined)
         },
-        () => (done === undefined ? this.#clear() : this.notice(done)),
+        () => (done === undefined ? this.#clearOfTurn() : this.notice(done)),
       )
     } catch (error) {
       finish(() => {
@@ -574,6 +623,7 @@ export class Shell {
     const which = action<Pick | null>({
       id: 'earshot.which',
       say: this.#words.which,
+      risk: 'safe',
       targets: () => [
         ...verdict.candidates.map((candidate, index) => ({ id: String(index), say: candidate.say, value: candidate })),
         ...(instead ? [{ id: INSTEAD, say: instead, value: null }] : []),
@@ -581,13 +631,16 @@ export class Shell {
       run: candidate => (candidate ? this.#do(candidate.action, candidate.target, this.#said) : pass?.()),
     })
     this.#clear()
-    this.#openOwn({ id: 'earshot.which', view: () => list({ title: this.#words.which, action: which }) })
+    this.#openOwn({ id: 'earshot.which', view: () => list({ title: this.#words.which, action: which }) }, (id, target) =>
+      verdict.candidates.some(candidate => candidate.action === id && candidate.target === target),
+    )
   }
 
   #do(id: string, targetId: string | undefined, said: boolean, pass?: () => void): void {
     const rolled = this.#voice?.rolling?.items().find(item => item.action.id === id && item.target === targetId)?.action
     const found = this.#reachable().find(a => a.id === id) ?? rolled
     if (!found) return this.notice(this.#words.unavailable)
+    if (id !== BACK && this.#own.get(this.#router.current)?.(id, targetId)) this.#router.back()
     void this.#start(found, targetId, said, pass)
   }
 
@@ -603,7 +656,10 @@ export class Shell {
     const id = [...this.#items].find(([, number]) => number === item)?.[0]
     const folded = this.#drawn?.folded ?? []
     if (id === MORE && folded.length) {
-      return this.#openOwn({ id: MORE, view: () => list({ title: this.#words.more, action: this.#chooser(folded) }) })
+      return this.#openOwn(
+        { id: MORE, view: () => list({ title: this.#words.more, action: this.#chooser(folded) }) },
+        (id, target) => target === undefined && folded.some(a => a.id === id),
+      )
     }
     const found = this.#router.actions().find(a => a.id === id)
     if (!found) return this.notice(this.#words.unavailable)
@@ -616,7 +672,10 @@ export class Shell {
     const targets = chosen.targets()
     if (targets !== null && targetId === undefined) {
       if (chosen.choose) return chosen.choose()
-      return this.#openOwn({ id: 'earshot.pick', view: () => list({ title: chosen.say, action: chosen }) })
+      return this.#openOwn(
+        { id: 'earshot.pick', view: () => list({ title: chosen.say, action: chosen }) },
+        (id, target) => id === chosen.id && target !== undefined,
+      )
     }
     const target = targets?.find(candidate => candidate.id === targetId)
     const risk = target?.risk ?? chosen.risk

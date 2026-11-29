@@ -38,6 +38,13 @@ Checks cite these IDs. Changing one needs Jarek's OK.
   cannot parse, or stopped reading before the end of, is no input: never a default, never a guess.
 - **E15** A touch acts only on what the glasses are known to show: not on a row a notice still covers, and not as
   the answer to a question that is not on show yet.
+- **E20** While the shell records for a hold, "Listening" is what it has the glasses show. Nothing is drawn over it:
+  a notice goes under it, and a hold that cannot go on ends and lets go of the microphone. Leaving the app ends the
+  hold and what still waits on its words. A microphone Earshot opened is closed once nothing listens, in whatever
+  order the opens, the closes and the glasses' answers to them came.
+- **E21** Every action says its risk, and none is taken for safe. One that is not `safe` never runs on the
+  navigator's word alone: when words chose it, also through a list they led to, it asks first and only a tap
+  confirms.
 
 ## Code rules
 

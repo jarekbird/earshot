@@ -20,14 +20,16 @@ One package. The navigator's model (Jev) is built in and on by default, behind o
 
 ## Actions (slice 1, built)
 
-`action({ id, say, risk?, blocked?, targets?, choose?, run })`.
+`action({ id, say, risk, blocked?, targets?, choose?, run })`.
 
 - `say` is the label on the glasses and what the navigator reads.
 - `blocked()` returns why the action does not apply now, or null. A menu stays fixed; the action answers when picked.
 - `targets()` lists what the action could be aimed at: `{ id, say, value, private?, risk? }`. A target's own `risk`
   replaces the action's. `choose()` shows the targets on the app's own screen when touch picks the action; without
   it Earshot lists them.
-- `risk: 'confirm'` asks before running. The default is `safe`.
+- `risk` is `safe`, `confirm` or `voice`, and has no default: an action made without one is refused (E21), so no
+  action runs on the navigator's word because its app said nothing. `confirm` asks before running, `voice` asks
+  when words chose it, and only a tap answers.
 - `run(targetId)` returns an outcome: `done`, or not done because `blocked` (with its words), `target` (one is needed),
   `gone` (the chosen target left, E5) or `unknown`.
 
@@ -167,7 +169,17 @@ half a second or with no sound in it, and gives the rest to the app's transcribe
 then to the app's agents. The navigator asks one question of a model behind one interface; the model built in is
 `matchWords`, the offline stand-in (E4), which compares the words with the labels. A double tap calls a command off, a
 hold without a release ends after a minute, and an answer that takes over forty-five seconds is given up on. A hold while
-a question is up calls the question off.
+a question is up calls the question off. A hold whose screen changes under it ends there, before the release: what it
+heard was for a screen that is gone, so it lets go of the microphone and takes "Listening" away at once, and nothing
+says the glasses listen while they do not, or hides that they do. The same press starts no other hold. For as long as
+a hold records, "Listening" is what the shell has the glasses show (E20): a notice in that time is written as a line
+under it, for the notice's own time, and is shown on for what is left of that time when the hold ends by a change of
+screen. The microphone opens at the press, before the glasses have drawn anything, so that the first word is not lost.
+The rule is of what the shell asks for, not of what the glasses have drawn: a write they refuse is asked again, and
+until it lands the hold records with "Listening" not yet on show. Ending such a hold after a few seconds was built and
+taken out again: whether the glasses have drawn a text cannot be told surely from here (a write may be slow, refused,
+left out as unchanged, or land though refused), and each way of judging it that was tried ended some hold wrongly or let
+one go on.
 
 Not built yet, and belonging to the next slice: Jev as the model, the rolling queue of items, context and its
 compaction, and the default transports.
@@ -217,8 +229,9 @@ words (`instead`, a few words for the glasses: "Keep as a note") and has an agen
 The navigator is first in the stack. Apps add their own agents after it, for example one that sends the words as a
 message. A stronger agent gets three tools: read the screen's text, list the actions, run one.
 
-An offline navigator that matches words stands in for the model in tests and demos only (E4). In an app nothing
-matches words in front of the model.
+An offline navigator that matches words stands in for the model in tests and demos only (E4). In an app one thing
+is matched in front of the model: words that are exactly one option's text are that option (below). Everything
+else is the model's to decide.
 
 ## Jev navigator (slice 4, built)
 
@@ -236,8 +249,8 @@ and eleven seconds of recorded speech turned into the right words in 1.7 seconds
 
 The design it follows:
 
-Jev answers typed questions with a typed answer and a probability, in well under a second. Jev decides every hold, in one
-question that offers everything the user could mean: a system set and a rolling set. Navigation needs no generated
+Jev answers typed questions with a typed answer and a probability, in well under a second. Jev decides every hold whose words are
+not exactly one option's text, in one question that offers everything the user could mean: a system set and a rolling set. Navigation needs no generated
 text, so Jev is enough.
 
 - **The system set** is always offered: Earshot's standard options, then the actions of the screen and the app, in
@@ -261,11 +274,19 @@ text, so Jev is enough.
   what was decided, then tells options apart by id and draws the line where the navigator does, with neither the
   options' words nor the number repeated in the app. An option that counts toward another names it (`same`), so
   that a wrapper can add the two up before the navigator does and comes to the verdict the navigator will.
+- An option said by its very words is chosen without asking the model. Speech-to-text writes a sentence ("Go
+  back!"), and with the capital and the mark the model is at times no longer sure of what was plainly said. Case and
+  punctuation apart, the words must be the whole text of one option, or of an action alone without the words that
+  say it shows a list, and of one option only: words that fit two go to the model. An option that counts toward
+  another runs that other. The navigator's own two answers are never taken this way.
 - Two options that would do the same thing are one choice. The shell's "choose this one" stands for the row under
   the cursor, which the question also offers by name. Both are put to the model, since each is how a person may
   say it, and the chance of the first is added to the second before anything is compared. The row by name is
-  what runs. On a list the shell made itself (a list of candidates, of an action's targets, of more actions)
-  choosing a row also closes the list, so there the two are not the same and stay apart.
+  what runs. A list the shell made itself (of candidates, of an action's targets, of more actions) closes when a
+  row of it is chosen, by a tap, by "choose this one" or by the row's name: the shell keeps, for each such list,
+  what its rows run, and closes the list before a verdict runs one of them. Going back is left to close the list
+  by itself. So on its list of an action's targets the two are the same and are joined as well; on the other two
+  a row is not offered under the list's own action, and nothing is joined.
 - Private targets never enter the rolling set (E6) and are picked by touch.
 
 ### Context
@@ -316,10 +337,11 @@ use it, compaction. Earshot ships all three for OpenRouter, paid by the develope
   it does not know makes no relay (E14), and the error does not repeat what was typed.
 - **Settings that make no relay stop a host, each in its own way.** The Node server does not start, and prints
   why. A Worker has no start to refuse: it is asked for a relay on every request. So the example's Worker catches
-  what `relay` throws, writes it to its log, and answers with `notSetUp`: 503 to any page, and the first check a
+  what `relay` throws, writes it to its log, and answers with `notSetUp`: 501 to any page, and the first check a
   browser makes as a relay answers it. An uncaught throw would be the runtime's own error page, which a web view
   cannot read, so the app would take a relay that is not set up for a lost connection. The answer does not say
-  which setting is wrong.
+  which setting is wrong. It is 501 and not 503, so that it can be told from an upstream that is busy: waiting
+  does not help, and the app's transport says that voice is off.
 - **Its two hosts are one server (E13).** The Node server and the example's Worker only hand requests to `relay`, and
   read their settings through `relayOptions`, whose type names every setting a host must pass. One table of calls
   runs against both and their answers must match. Only where a host listens (`PORT`, `HOST`) is its own, and for
@@ -346,14 +368,15 @@ One typed list of failures, each with default glasses text an app can override. 
 | Situation                                      | User sees                    | Earshot does                             |
 | ---------------------------------------------- | ---------------------------- | ---------------------------------------- |
 | Offline, or no answer in time                  | A short reason               | Drops the hold                           |
-| Relay refused or out of credit                 | "Voice is off for now", once | Stops calling for a while; no retry loop |
+| Relay refused, out of credit or not set up     | "Voice is off for now", once | Stops calling for a while; no retry loop |
 | Rate limited, busy                             | A short reason, once         | Stops calling for a while; no retry loop |
 | Nothing heard, or too short                    | "Didn't catch that"          | Sends nothing                            |
 | The wake phrase, then no words                 | Nothing                      | Listens for the phrase again             |
 | Unsure                                         | The few candidates, to tap   |                                          |
 | None of these                                  | "No match"                   | Stops; the words go to no other agent    |
 | Not a navigation command                       | What the next agent shows    | Passes the words to the next agent       |
-| The screen changed while deciding              | Nothing                      | Drops the verdict; asks no further agent |
+| The screen changed while listening             | A notice of the app, if any  | Ends the hold; drops what was said       |
+| The screen changed while deciding              | A notice of the app, if any  | Drops the verdict; asks no further agent |
 | An agent handled the words, on another screen  | What the agent says, if any  | Nothing more: the work is done           |
 | The target left, or the action is blocked      | The reason                   | Reports it (E5)                          |
 | Too many targets, or too much context          | Nothing                      | Trims to the cap                         |

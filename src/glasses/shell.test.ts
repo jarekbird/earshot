@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { action, type Action } from '../action.js'
 import { Lifetime } from '../lifetime.js'
-import { matchWords } from '../navigator.js'
+import { matchWords, type Verdict } from '../navigator.js'
 import { Rolling } from '../rolling.js'
 import { Router, type Screen } from '../router.js'
 import { boxes, list, text } from '../view.js'
@@ -33,13 +33,14 @@ function world(more: { home?: (parts: Parts) => Screen; appActions?: () => Actio
   const open: Action = action({
     id: 'open',
     say: 'Open',
+    risk: 'safe',
     targets: () => people.map(name => ({ id: name.toLowerCase(), say: name, value: name })),
     run: name => {
       ran.push(`open ${name}`)
       router.open({ id: 'person', view: () => text({ title: name, body: Array.from({ length: 30 }, (_, n) => `Line ${n}`).join('\n') }) })
     },
   })
-  const refresh = action({ id: 'refresh', say: 'Refresh', run: () => void ran.push('refresh') })
+  const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void ran.push('refresh') })
   const rolling = new Rolling(life)
   for (const name of people) rolling.add(open, name.toLowerCase())
   const parts: Parts = { open, refresh, ran, people, rolling }
@@ -359,8 +360,8 @@ describe('a screen of boxes', () => {
   const custom = (more: { blocked?: () => string | null } = {}) => {
     const made = world({
       home: ({ ran, refresh, open }) => {
-        const count = action({ id: 'count', say: 'Count', run: () => void ran.push('count') })
-        const older = action({ id: 'older', say: 'Older', blocked: more.blocked, run: () => void ran.push('older') })
+        const count = action({ id: 'count', say: 'Count', risk: 'safe', run: () => void ran.push('count') })
+        const older = action({ id: 'older', say: 'Older', risk: 'safe', blocked: more.blocked, run: () => void ran.push('older') })
         return {
           id: 'custom',
           actions: () => [refresh],
@@ -491,8 +492,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     let playing = false
     const { fake, ran, shell } = world({
       home: ({ ran }) => {
-        const play = action({ id: 'play', say: 'Play', run: () => void ran.push('play') })
-        const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+        const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void ran.push('play') })
+        const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
         return {
           id: 'player',
           actions: () => [],
@@ -524,8 +525,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
     let playing = false
     const { fake, ran, shell } = world({
       home: ({ ran }) => {
-        const play = action({ id: 'play', say: 'Play', run: () => void ran.push('play') })
-        const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+        const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void ran.push('play') })
+        const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
         return {
           id: 'player',
           actions: () => [],
@@ -568,8 +569,8 @@ describe('a tap while a redraw is on its way to the glasses', () => {
   const player = (shows: () => { text: string; picture: string; playing: boolean }) =>
     world({
       home: ({ ran }) => {
-        const play = action({ id: 'play', say: 'Play', run: () => void ran.push('play') })
-        const pause = action({ id: 'pause', say: 'Pause', run: () => void ran.push('pause') })
+        const play = action({ id: 'play', say: 'Play', risk: 'safe', run: () => void ran.push('play') })
+        const pause = action({ id: 'pause', say: 'Pause', risk: 'safe', run: () => void ran.push('pause') })
         return {
           id: 'player',
           actions: () => [],
@@ -664,7 +665,7 @@ describe('a double tap', () => {
 
 describe("Even's menu", () => {
   it("lists the screen's and the app's other actions, without the one a tap runs", async () => {
-    const about = action({ id: 'about', say: 'About', run: () => {} })
+    const about = action({ id: 'about', say: 'About', risk: 'safe', run: () => {} })
     const { menu } = world({ appActions: () => [about] })
     await settle()
     expect(menu()).toEqual(['Refresh', 'About', 'Go back', 'Go home'])
@@ -702,7 +703,7 @@ describe("Even's menu", () => {
     const refreshItem = fake.menuItems().find(item => item.name === 'Refresh')!.id
     router.open({
       id: 'other',
-      actions: () => [action({ id: 'delete', say: 'Delete', run: () => void ran.push('delete') })],
+      actions: () => [action({ id: 'delete', say: 'Delete', risk: 'safe', run: () => void ran.push('delete') })],
       view: () => text({ body: 'x' }),
     })
     await settle()
@@ -719,7 +720,7 @@ describe("Even's menu", () => {
     const refresh = fake.menuItems().find(item => item.name === 'Refresh')!
     router.open({
       id: 'other',
-      actions: () => [action({ id: 'refresh', say: 'Refresh', run: () => void ran.push('other refresh') })],
+      actions: () => [action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => void ran.push('other refresh') })],
       view: () => text({ body: 'Other' }),
     })
     fake.menu(refresh.id)
@@ -731,11 +732,11 @@ describe("Even's menu", () => {
   })
 
   it('folds what is over ten into a list behind More', async () => {
-    const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, run: () => {} }))
+    const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, risk: 'safe', run: () => {} }))
     const { fake, menu, ran } = world({
       home: () => ({
         id: 'many',
-        actions: () => [...many.slice(0, 11), action({ id: 'last', say: 'Last', run: () => void ran.push('last') })],
+        actions: () => [...many.slice(0, 11), action({ id: 'last', say: 'Last', risk: 'safe', run: () => void ran.push('last') })],
         view: () => text({ body: 'x' }),
       }),
     })
@@ -757,7 +758,7 @@ describe("Even's menu", () => {
 describe('an action that cannot run', () => {
   const blockedHome = (why: () => string | null) => () => ({
     id: 'home',
-    actions: () => [action({ id: 'send', say: 'Send', blocked: why, run: () => {} })],
+    actions: () => [action({ id: 'send', say: 'Send', risk: 'safe', blocked: why, run: () => {} })],
     view: () => text({ title: 'Home', body: 'Hello' }),
   })
 
@@ -977,6 +978,7 @@ describe('an action that cannot run', () => {
           action({
             id: 'send',
             say: 'Send',
+            risk: 'safe',
             run: () => {
               throw new Error('offline')
             },
@@ -1171,29 +1173,115 @@ describe('a hold', () => {
     expect(fake.lines()[0]).toMatch(/^Ana\b/)
   })
 
-  it('keeps the two apart on a list the shell made itself: there "choose this one" also closes the list, as a tap does', async () => {
-    const filed: string[] = []
-    const file = action({
-      id: 'file',
-      say: 'File under',
-      targets: () => ['Work', 'Home'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
-      run: name => void filed.push(name),
+  describe('a list the shell made itself', () => {
+    const filing = () => {
+      const filed: string[] = []
+      const file = action({
+        id: 'file',
+        say: 'File under',
+        risk: 'safe',
+        targets: () => ['Work', 'Home'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
+        run: name => void filed.push(name),
+      })
+      return { filed, file }
+    }
+
+    it('closes when a row of it is said by name, as it does at a tap on that row: a list of the targets of an action', async () => {
+      const { filed, file } = filing()
+      const { fake } = world({ voice: hearing('file under work').voice, appActions: () => [file] })
+      await settle()
+      fake.pick('File under')
+      await settle()
+      expect(fake.lines()).toEqual(['File under', '> Work', 'Home'])
+      await say(fake)
+      await settle()
+      expect(filed).toEqual(['Work'])
+      expect(fake.lines()[0]).toBe('People')
     })
-    const { fake } = world({ voice: hearing('choose this one').voice, appActions: () => [file] })
-    await settle()
-    fake.pick('File under')
-    await settle()
-    expect(fake.lines()).toEqual(['File under', '> Work', 'Home'])
-    await say(fake)
-    await settle()
-    expect(filed).toEqual(['Work'])
-    expect(fake.lines()[0]).toBe('People')
+
+    it('closes when a row of it is said by name: the list of candidates', async () => {
+      const { fake, ran } = world({ voice: hearing('ana ben', 'open ben').voice })
+      await settle()
+      await say(fake)
+      expect(fake.lines()).toEqual(['Which one?', '> Open: Ana', 'Open: Ben'])
+      await say(fake)
+      await settle()
+      expect(ran).toEqual(['open Ben'])
+      fake.double()
+      await settle()
+      expect(fake.lines()[0]).toBe('People')
+    })
+
+    it('closes when a row of it is said by name: the list behind More', async () => {
+      const done: string[] = []
+      const many = Array.from({ length: 12 }, (_, n) =>
+        action({ id: `a${n}`, say: `Action ${n}`, risk: 'safe', run: () => void done.push(`a${n}`) }),
+      )
+      const { fake } = world({ voice: hearing('action 11').voice, appActions: () => many })
+      await settle()
+      fake.pick('More…')
+      await settle()
+      expect(fake.lines()[0]).toBe('More…')
+      await say(fake)
+      await settle()
+      expect(done).toEqual(['a11'])
+      expect(fake.lines()[0]).toBe('People')
+    })
+
+    it('closes once and goes no further when "go back" is said on it, though Go back is one of its rows', async () => {
+      const many = Array.from({ length: 12 }, (_, n) => action({ id: `a${n}`, say: `Action ${n}`, risk: 'safe', run: () => {} }))
+      const { fake, router } = world({ voice: hearing('go back').voice, appActions: () => many })
+      await settle()
+      router.open({ id: 'folder', view: () => text({ title: 'Folder', body: 'x' }) })
+      await settle()
+      fake.pick('More…')
+      await settle()
+      expect(fake.lines()).toContain('Go back')
+      await say(fake)
+      await settle()
+      expect(fake.lines()[0]).toBe('Folder')
+    })
+
+    it('stays open when what is said is no row of it', async () => {
+      const { file } = filing()
+      const pinged: string[] = []
+      const ping = action({ id: 'ping', say: 'Ping', risk: 'safe', run: () => void pinged.push('ping') })
+      const { fake } = world({ voice: hearing('ping').voice, appActions: () => [file, ping] })
+      await settle()
+      fake.pick('File under')
+      await settle()
+      await say(fake)
+      await settle()
+      expect(pinged).toEqual(['ping'])
+      expect(fake.lines()[0]).toBe('File under')
+    })
+
+    it('counts "choose this one" with the row by name on a list of the targets of an action too: both now run it and close the list', async () => {
+      const { filed, file } = filing()
+      const voice: VoiceOptions = {
+        ...hearing('work').voice,
+        model: {
+          choose: async question => {
+            const id = (say: string) => question.options.find(option => option.say === say)!.id
+            return { [id('Choose this one')]: 0.5, [id('File under: Work')]: 0.5 }
+          },
+        },
+      }
+      const { fake } = world({ voice, appActions: () => [file] })
+      await settle()
+      fake.pick('File under')
+      await settle()
+      await say(fake)
+      await settle()
+      expect(filed).toEqual(['Work'])
+      expect(fake.lines()[0]).toBe('People')
+    })
   })
 
   it('tells the model which row the cursor is on, unless that row is private', async () => {
     const screens: (string | undefined)[] = []
     const voice: VoiceOptions = {
-      ...hearing('refresh', 'refresh').voice,
+      ...hearing('what is selected', 'what is selected').voice,
       model: {
         choose: async question => {
           screens.push(question.screen)
@@ -1204,6 +1292,7 @@ describe('a hold', () => {
     const secret = action({
       id: 'read',
       say: 'Read',
+      risk: 'safe',
       targets: () => [{ id: 'a', say: 'Salary letter', value: 'a', private: true }],
       run: () => {},
     })
@@ -1425,7 +1514,7 @@ describe('a hold', () => {
     expect(ran).toEqual(['open Ben'])
   })
 
-  it('asks before an action marked voice only when the words chose it: a pick from the menu runs at once', async () => {
+  it('E21: asks before an action marked voice only when the words chose it: a pick from the menu runs at once', async () => {
     const { voice } = hearing('stop it')
     const { fake, front, ran } = world({
       voice,
@@ -1447,7 +1536,7 @@ describe('a hold', () => {
     expect(ran).toEqual(['stop', 'stop'])
   })
 
-  it('still asks when the words pick the action and then its target from the list: no write without a tap', async () => {
+  it('E21: still asks when the words pick the action and then its target from the list: no write without a tap', async () => {
     const { voice } = hearing('allow it', 'choose this one')
     const { fake, front, ran } = world({
       voice,
@@ -1530,7 +1619,12 @@ describe('a hold', () => {
   it("E10: an action of the app opens under home from any screen, and a screen's own action opens a child", async () => {
     const { fake, router } = world({
       appActions: () => [
-        action({ id: 'about', say: 'About', run: () => router.open({ id: 'about', view: () => text({ title: 'About', body: 'x' }) }) }),
+        action({
+          id: 'about',
+          say: 'About',
+          risk: 'safe',
+          run: () => router.open({ id: 'about', view: () => text({ title: 'About', body: 'x' }) }),
+        }),
       ],
     })
     await settle()
@@ -1553,6 +1647,7 @@ describe('a hold', () => {
           action({
             id: 'thread',
             say: 'Thread',
+            risk: 'safe',
             targets: () => [
               { id: 'queue', say: 'Queue', value: 'queue' },
               { id: 'archive', say: 'Archive', value: 'archive', risk: 'voice' },
@@ -1638,7 +1733,7 @@ describe('a hold', () => {
 
   it('tells the model what is on the screen, and what the other agents take', async () => {
     const asked: { screen?: string; says: string[] }[] = []
-    const { voice } = hearing('refresh')
+    const { voice } = hearing('what is here')
     voice.model = {
       choose: async question => {
         asked.push({ screen: question.screen, says: question.options.map(option => option.say) })
@@ -1797,6 +1892,239 @@ describe('a hold', () => {
     expect(front()).toBe('')
   })
 
+  describe('a notice while the touchpad is held', () => {
+    const held = async () => {
+      const made = world({ voice: { transcribe: async () => 'refresh' } })
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      expect([made.front().split(' ')[0], made.fake.mic]).toEqual(['Listening', 'glasses'])
+      return made
+    }
+
+    it('E20: is shown under "Listening", not over it: the glasses go on saying that they listen', async () => {
+      const made = await held()
+      made.shell.notice('A new message')
+      await settle()
+      expect(made.fake.mic).toBe('glasses')
+      expect(
+        made
+          .front()
+          .split('\n')
+          .map(line => line.split(' ')[0]),
+      ).toEqual(['Listening', 'A'])
+      expect(made.front().split('\n')[1]).toBe('A new message')
+    })
+
+    it('E20: stays under "Listening" as the meter is drawn again, and goes when its own time is up', async () => {
+      const made = await held()
+      made.shell.notice('A new message')
+      made.fake.sound(tone(400))
+      await settle(400)
+      expect(made.front().split('\n')[1]).toBe('A new message')
+      await settle(10_000)
+      expect(made.front().split('\n')).toHaveLength(1)
+      expect(made.front().split(' ')[0]).toBe('Listening')
+    })
+
+    it('stays for what is left of its time when the app then changes the screen, which ends the hold, and no longer', async () => {
+      const made = await held()
+      made.shell.notice('That thread is gone')
+      await settle(2_500)
+      made.router.open({ id: 'about', view: () => text({ body: 'Earshot' }) })
+      await settle(0)
+      expect([made.front(), made.fake.mic]).toEqual(['That thread is gone', null])
+      await settle(400)
+      expect(made.front()).toBe('That thread is gone')
+      await settle(200)
+      expect(made.front()).toBe('')
+    })
+
+    it('gives way to the command when the touchpad is let go', async () => {
+      const made = await held()
+      made.shell.notice('A new message')
+      made.fake.sound(tone(400))
+      made.fake.release()
+      await settle(50)
+      expect(made.ran).toEqual(['refresh'])
+      expect(made.front()).not.toContain('A new message')
+    })
+  })
+
+  describe('a screen that changes while the touchpad is still held', () => {
+    const held = async (asked: number[] = []) => {
+      const made = world({ voice: { transcribe: async audio => (asked.push(audio.seconds), 'refresh') } })
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(400))
+      await settle(400)
+      expect([made.front().split(' ')[0], made.fake.mic]).toEqual(['Listening', 'glasses'])
+      return made
+    }
+    const gone = (made: { router: Router; shell: Shell }, notice = true) => {
+      made.router.open({ id: 'about', view: () => text({ body: 'Earshot' }) })
+      if (notice) made.shell.notice('That thread is gone')
+    }
+
+    it('E20: ends the hold there: the microphone is let go of for it, though the touchpad is still down', async () => {
+      const made = await held()
+      gone(made, false)
+      await settle()
+      expect(made.fake.mic).toBeNull()
+      expect(made.shell.busy).toBe(false)
+    })
+
+    it('takes "Listening" away at once: nothing says the glasses listen once they do not', async () => {
+      const made = await held()
+      gone(made, false)
+      await settle()
+      expect(made.front()).toBe('')
+    })
+
+    it('leaves a notice the app showed for it: no meter writes over it, however much sound still comes', async () => {
+      const made = await held()
+      gone(made)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.fake.sound(tone(400))
+      await settle(400)
+      expect(made.front()).toBe('That thread is gone')
+    })
+
+    it('leaves that notice when the touchpad is let go, and the words go nowhere', async () => {
+      const asked: number[] = []
+      const made = await held(asked)
+      gone(made)
+      made.fake.sound(tone(400))
+      await settle(400)
+      made.fake.release()
+      await settle(50)
+      expect([made.front(), asked, made.ran]).toEqual(['That thread is gone', [], []])
+    })
+
+    it('lets that notice go when its own time is up, as any notice does', async () => {
+      const made = await held()
+      gone(made)
+      made.fake.release()
+      await settle(10_000)
+      expect(made.front()).toBe('')
+    })
+
+    it('does not take the hold up again when the screen it began on comes back', async () => {
+      const asked: number[] = []
+      const made = await held(asked)
+      gone(made, false)
+      await settle()
+      made.router.back()
+      made.shell.notice('That thread is gone')
+      made.fake.sound(tone(400))
+      await settle(400)
+      expect([made.front(), made.fake.mic]).toEqual(['That thread is gone', null])
+      made.fake.release()
+      await settle(50)
+      expect(asked).toEqual([])
+    })
+
+    it('starts no new recording for the same press when the glasses say again that it is held', async () => {
+      const asked: number[] = []
+      const made = await held(asked)
+      gone(made, false)
+      await settle()
+      made.fake.hold()
+      await settle(50)
+      made.fake.sound(tone(800))
+      await settle(400)
+      expect([made.front(), made.fake.mic]).toEqual(['', null])
+      made.fake.release()
+      await settle(50)
+      expect(asked).toEqual([])
+    })
+
+    it('listens again at the next press', async () => {
+      const made = await held()
+      gone(made, false)
+      await settle()
+      made.fake.release()
+      await settle(50)
+      made.fake.hold()
+      await settle(50)
+      expect([made.front().split(' ')[0], made.fake.mic]).toEqual(['Listening', 'glasses'])
+    })
+  })
+
+  describe('a notice the app showed after it went to another screen while a command was being decided', () => {
+    const gone = (world: { router: Router; shell: Shell }) => {
+      world.router.open({ id: 'about', view: () => text({ body: 'Earshot' }) })
+      world.shell.notice('That thread is gone')
+    }
+
+    it('stays when the words come back for the screen before: the dropped turn takes away only what it drew itself', async () => {
+      let answer = (_: string) => {}
+      const made = world({ voice: { transcribe: () => new Promise<string>(done => (answer = done)) } })
+      await settle()
+      await say(made.fake)
+      gone(made)
+      answer('refresh')
+      await settle()
+      expect(made.ran).toEqual([])
+      expect(made.front()).toBe('That thread is gone')
+    })
+
+    it("stays when the model's answer comes back for the screen before", async () => {
+      let answer = (_: Record<string, number>) => {}
+      const voice: VoiceOptions = { transcribe: async () => 'refresh it', model: { choose: () => new Promise(done => (answer = done)) } }
+      const made = world({ voice })
+      await settle()
+      await say(made.fake)
+      gone(made)
+      answer({})
+      await settle()
+      expect(made.ran).toEqual([])
+      expect(made.front()).toBe('That thread is gone')
+    })
+
+    it('stays when the transcriber fails for the screen before', async () => {
+      let fail = (_: Error) => {}
+      const made = world({ voice: { transcribe: () => new Promise<string>((_, failed) => (fail = failed)) } })
+      await settle()
+      await say(made.fake)
+      gone(made)
+      fail(new SayError('No connection'))
+      await settle()
+      expect(made.front()).toBe('That thread is gone')
+    })
+
+    it('goes when its own time is up, as any notice does', async () => {
+      let answer = (_: string) => {}
+      const made = world({ voice: { transcribe: () => new Promise<string>(done => (answer = done)) } })
+      await settle()
+      await say(made.fake)
+      gone(made)
+      answer('refresh')
+      await settle(10_000)
+      expect(made.front()).toBe('')
+    })
+
+    it('gives way to what an agent that handled the words has to say', async () => {
+      let answer = (_: Verdict) => {}
+      const voice: VoiceOptions = {
+        transcribe: async () => 'tell the team',
+        model: matchWords,
+        agents: [() => new Promise(done => (answer = done))],
+      }
+      const made = world({ voice })
+      await settle()
+      await say(made.fake)
+      gone(made)
+      answer({ kind: 'handled', say: 'Told' })
+      await settle()
+      expect(made.front()).toBe('Told')
+    })
+  })
+
   it("E7: hands the transcriber the command's lifetime, which ends when the command is called off", async () => {
     const { voice } = hearing('refresh')
     const { fake } = world({ voice })
@@ -1951,7 +2279,7 @@ describe('a hold', () => {
     expect(fake.mic).toBeNull()
   })
 
-  it('is called off when the app goes to the background or is closed, while it listens or an agent has something pending', async () => {
+  it('E20: is called off when the app goes to the background or is closed, while it listens or an agent has something pending', async () => {
     const sent: string[] = []
     const asked: number[] = []
     const voice: VoiceOptions = {
@@ -2035,7 +2363,7 @@ describe('a hold', () => {
   it('E12: draws the screen on show again when an action finishes after the screen changed, and runs nothing more', async () => {
     let finish = () => {}
     let drawn = 0
-    const slow = action({ id: 'sync', say: 'Sync', run: () => new Promise<void>(done => (finish = done)) })
+    const slow = action({ id: 'sync', say: 'Sync', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
     const { fake, router, ran } = world({
       home: ({ open }) => ({ id: 'people', actions: () => [open, slow], view: () => list({ action: open }) }),
     })
@@ -2302,14 +2630,14 @@ describe('a hold', () => {
     const ASKED = 'Allow: Run the migration?\nTap to confirm'
 
     it("hands the words to the app's agents at a swipe, and does not run what the navigator chose", async () => {
-      const { voice, got, asked, choose } = noting('allow run the migration')
+      const { voice, got, asked, choose } = noting('allow run the migration now')
       const { fake, front, ran } = world({ voice, home: allowing })
       await settle()
       await say(fake)
       expect(front()).toBe(`${ASKED}\nSwipe: Keep as a note`)
       fake.down()
       await settle()
-      expect(got).toEqual([{ words: 'allow run the migration', seconds: 0.8 }])
+      expect(got).toEqual([{ words: 'allow run the migration now', seconds: 0.8 }])
       expect(ran).toEqual([])
       expect(front()).toBe('Saved')
       expect(asked).toEqual([0.8])

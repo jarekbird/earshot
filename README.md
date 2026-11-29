@@ -30,7 +30,7 @@ The design is in [`docs/design.md`](docs/design.md).
 Not on npm yet. Pin a tag from GitHub:
 
 ```sh
-npm install github:jarekbird/earshot#v0.0.57
+npm install github:jarekbird/earshot#v0.0.64
 ```
 
 npm builds it as it installs. Earshot is built and tested on Node 24, and asks for that or later.
@@ -40,7 +40,7 @@ npm builds it as it installs. Earshot is built and tested on Node 24, and asks f
 `example/` is a whole app that stands alone: a list of notes, a note to read, a screen of its own boxes, hold to talk and a screen that listens. Copy it out and make it yours.
 
 ```sh
-git clone --depth 1 --branch v0.0.57 https://github.com/jarekbird/earshot
+git clone --depth 1 --branch v0.0.64 https://github.com/jarekbird/earshot
 cp -r earshot/example my-app
 cd my-app
 npm install
@@ -64,6 +64,7 @@ import { action } from 'earshot'
 const stop = action({
   id: 'stop',
   say: 'Stop',
+  risk: 'voice',
   blocked: () => (thread.running ? null : 'Not running.'),
   run: () => thread.stop(),
 })
@@ -71,6 +72,7 @@ const stop = action({
 const open = action({
   id: 'open',
   say: 'Open a thread',
+  risk: 'safe',
   targets: () => threads.map(t => ({ id: t.id, say: t.title, value: t })),
   run: thread => show(thread),
 })
@@ -80,6 +82,14 @@ await open.run('t2') // { done: true }
 ```
 
 A target is chosen by id and found again when the action runs. If it left in the meantime, the outcome is `{ done: false, why: 'gone' }` and nothing runs. Mark a target `private: true` to keep its name on the device once a model is choosing.
+
+Every action says its `risk`: there is no default, and an action made without one is refused.
+
+- `safe` runs at once, also when the navigator's model chose it from what was said. It is for what only moves the person around.
+- `voice` runs at once from a touch, and asks "Tap to confirm" when words chose it.
+- `confirm` asks either way.
+
+Only a tap confirms. The model reads the names and the context your app gives it, and some of that text may have been written by someone else, so what changes anything should not run on the model's word alone.
 
 ## Screens and the router
 
@@ -145,6 +155,7 @@ import { action, Glasses, Lifetime, list, Router, Shell, text } from 'earshot'
 const open = action({
   id: 'open',
   say: 'Open note',
+  risk: 'safe',
   targets: () => notes.map(note => ({ id: note.id, say: note.title, value: note })),
   run: note => router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) }),
 })
@@ -161,11 +172,12 @@ const shell = new Shell(life, glasses, router)
 - `list({ title, action, empty })` shows the targets of one action as lines of text. A swipe moves the cursor and a tap runs the action on that item. A tap counts only while the glasses show one whole frame with the cursor on that item: one that comes while the cursor's move, or any other redraw, is still being written to them is dropped. The same holds for a gesture a screen of boxes ties to an action.
 - `text({ title, body })` shows text split into lines that fit. A swipe scrolls it two lines. With `end: true` it shows its last lines and goes on showing the last as the text grows, for a log or a transcript. A swipe up reads back, counted from the page the wearer is looking at (a second swipe before the first is drawn goes on from the first), and the view holds that place while more comes at the end (a text that also loses lines at its start shifts under it); swiped back down to the end, it follows again. A page never holds more than the glasses take in one box: at the end the oldest lines give way, never the newest, and a swipe, or a spoken "scroll up", moves by no more than the page holds, so every line is reached.
 - `boxes(boxes, { on, pictures })` places each box yourself. `on` says which action a tap, a swipe up and a swipe down run: `{ tap: open, up: older, down: { action: open, target: 'next' } }`. A screen gets no raw touches, so whatever touch can do, voice can do too. The other way round is yours where a gesture runs an action on one target only: voice is offered every target of that action, so give touch a way to each, with a gesture for the action as a whole or a cursor of your own. A screen with no `view` lists its actions.
-- By voice, a long text scrolls a screenful ("scroll down"), a list's cursor moves ("move down") and "choose this one" runs the row it is on. The model is told which row that is, unless the row is private. On a list of your screen, that row is offered by its name as well, and the two are one choice: what the model gives "choose this one" counts for the row, so a vote split between them still runs it, and the candidates never hold both. On a list the shell made itself (the candidates, an action's targets, "More…") the two stay apart, since there choosing a row also closes the list.
+- By voice, a long text scrolls a screenful ("scroll down"), a list's cursor moves ("move down") and "choose this one" runs the row it is on. The model is told which row that is, unless the row is private. Where that row is offered by its name as well, the two are one choice: what the model gives "choose this one" counts for the row, so a vote split between them still runs it, and the candidates never hold both. That is so on a list of your screen and on the shell's list of an action's targets. On its list of candidates and behind "More…" a row is not offered under that list's own action, so nothing is joined there.
+- A list the shell made itself (the candidates, an action's targets, "More…") closes when a row of it is said by name, as it does at a tap on that row. "Go back" said there closes the list and goes no further. Anything else that is said runs and leaves the list open.
 - A double tap goes up, to the screen the current one was opened from. From the home screen it asks Even to close the app.
 - Even's menu lists the screen's and the app's other actions. Over ten, the rest go behind "More…". An action with targets asks which one in a list, or on the app's own screen when the action has `choose`. A target can carry its own `risk`, so only the targets that write ask first.
-- An action that is blocked says why over the page, which dims for a few seconds. An action with `risk: 'confirm'` asks first, and only a tap confirms.
-- Call `shell.redraw()` when what a screen shows has changed. `shell.notice(text)` says something over the page. A tap or a swipe while a notice shows only takes it away, since it covers rows; a double tap still goes up, and a pick from Even's menu still runs.
+- An action that is blocked says why over the page, which dims for a few seconds. An action with `risk: 'confirm'` asks first, one with `risk: 'voice'` asks when words chose it, and only a tap confirms.
+- Call `shell.redraw()` when what a screen shows has changed. `shell.notice(text)` says something over the page. While the touchpad is held it goes under "Listening" and not over it, and it gives way to the command at the release. A tap or a swipe while a notice shows only takes it away, since it covers rows; a double tap still goes up, and a pick from Even's menu still runs.
 - `new Shell(life, glasses, router, { words })` lets you change Earshot's own few words.
 
 ## Hold to talk
@@ -187,14 +199,14 @@ new Shell(life, glasses, router, {
 })
 ```
 
-- A hold opens the glasses' microphone and shows "Listening" with eight bars that rise with the voice. The release of the touchpad that was held closes it, unless your app is listening too (below). A release that names another touchpad, or none when the hold named one, does not end it. A recording under half a second, or a silent one, is not sent anywhere.
+- A hold opens the glasses' microphone and shows "Listening" with eight bars that rise with the voice. The microphone opens at the press, so no word is cut off, and "Listening" is drawn a moment after. If the glasses refuse that write, Earshot asks again; until it lands, the hold records with "Listening" not yet on show. The release of the touchpad that was held closes it, unless your app is listening too (below). A release that names another touchpad, or none when the hold named one, does not end it. A recording under half a second, or a silent one, is not sent anywhere.
 - `transcribe` gets the sound as 16 kHz, 16-bit, one-channel PCM, and the turn's lifetime to end its request with, and gives back the words. Earshot opens no connection itself; where the sound goes is yours to decide. A transcriber that cannot transcribe gives back `null`: no model is asked, and the agents get the recording with no words.
 - The words show over the page, and the navigator picks from what the app can do now: go back, go home, each action, and the items of the rolling set.
 - When it is sure, the action runs, and one marked `confirm` still asks first. Mark an action `voice` to ask first only when the words chose it: a touch is the person's own act, the model's choice is a guess. A question is dropped when the screen changes before the tap. When it is unsure, the few candidates are listed to tap. When nothing fits, it says "No match". With `instead` (below), the person can turn the navigator's choice down and hand the words to your agents.
 - One hold is one command. The navigator picks one action and one target, so "open the shopping list and delete it" is not carried out as two steps. Its pick is a guess, least sure among items whose names are much alike: give those items text that tells them apart (below), and mark an action that is costly to get wrong `voice` or `confirm`.
 - `agents` get the words the navigator passes on, in order, with the recording (`audio`) and the turn's lifetime (`life`). An agent answers `{ kind: 'handled', say }`, `{ kind: 'notMine' }`, or with an action to run. What a handled turn says is shown also when the screen changed while it was decided: the agent may have gone to another screen itself, and Earshot cannot tell that from the app changing screens for a reason of its own.
 - An agent that waits before it acts waits through `life`. Any touch while a command is being decided calls it off and does nothing else; a hold calls it off and listens again. Both end `life`.
-- `model` is what the navigator asks. It gets the question, and the turn's lifetime to end its request with, and gives each option a chance. Over 0.7 the navigator is sure; under that it lists the options over 0.15. The default matches the words against the labels and calls no service.
+- `model` is what the navigator asks. It gets the question, and the turn's lifetime to end its request with, and gives each option a chance. Over 0.7 the navigator is sure; under that it lists the options over 0.15. The default matches the words against the labels and calls no service. Words that are exactly one option's label, whatever their case and punctuation, are not put to the model at all: that option is chosen, so "Go back!" from speech-to-text is the command.
 - To weigh the answer yourself, or to note what was decided, wrap the model. Each option names what it would run, `action` and `target` (the ids you gave them; the navigator's own two answers have a `role` and neither), so you need not read its words. `SURE_AT` is the 0.7, so your wrapper draws the line where the navigator does:
 
 ```ts
@@ -215,7 +227,7 @@ const noted: NavigatorModel = {
 
 The navigator counts "choose this one" with the row it stands for only after your model has answered, so your model gives each of the two its own chance. The option that counts toward another names it in `same`, the other's `id`: add its chance to that one, as above, and your wrapper sees what the navigator will decide.
 
-- A double tap calls a command off while it listens, and so does leaving the app. What was said is dropped when the screen changed while it listened. When the screen changed while it was decided, no action is run, no choice is offered and no further agent is asked; only what an agent that had already handled the words says is still shown.
+- A double tap calls a command off while it listens, and so does leaving the app. When the screen changes while it listens, the hold ends there: what was said is dropped, the shell lets go of the microphone for it and takes its "Listening" away at once, though the touchpad is still down. It listens again at the next press, not before. When the screen changed while it was decided, no action is run, no choice is offered and no further agent is asked; only what an agent that had already handled the words says is still shown. Either way Earshot takes away what it drew for the command and nothing else: a notice your app showed when it changed the screen stays for its time, so say there why the words led to nothing.
 - `onListen` is called when a hold starts to listen: bind there what the words are for. `shell.busy` is true from then until the command is done. A hold with no release ends after a minute (`maxHoldMs`, a day at the most). No answer in forty-five seconds is given up on (`timeoutMs`), which ends the turn's lifetime; an answer that comes after that shows nothing.
 - Throw `SayError` from a transcriber to say what went wrong in your own words.
 
@@ -299,7 +311,7 @@ One question, with everything the user could mean:
 ```ts
 import { action, Rolling, Shell } from 'earshot'
 
-const open = action({ id: 'open', say: 'Open thread', hint: 'Shows one conversation', targets, run })
+const open = action({ id: 'open', say: 'Open thread', risk: 'safe', hint: 'Shows one conversation', targets, run })
 
 const rolling = new Rolling(life, { compact })
 rolling.add(open, thread.id, thread.latestText)
@@ -311,7 +323,7 @@ new Shell(life, glasses, router, { voice: { transcribe, rolling, agents: [send],
 - **The rolling set:** items the app adds, each an action on one of its targets, newest first. Adding one again makes it the newest. It holds 255 less the options above, and the oldest leaves. It belongs to the app, so an item can be picked from any screen. A `private` target never enters it.
 - **`otherwise`** names what your other agents take. The navigator offers it only when there is another agent, and picking it passes the words on.
 - **`instead`** names the same thing for the person, in a few words: "Keep as a note". With it, the person can turn the navigator's choice down. A question it raises ("Delete note: Milk? Tap to confirm") gains the line "Swipe: Keep as a note", and its list of candidates gains that as the last row. A swipe either way, or that row, hands the same words to your agents, and what the navigator chose does not run. It is read when the question is asked, so it can name what these words were for. Without it, or with no agent, nothing is offered and a swipe drops the question as before. Like the confirming tap, the swipe has no spoken form: a hold calls the question off and listens anew. A choice that needs no tap has already run: there is nothing to turn down.
-- **Context,** all optional: a `hint` on an action, `context()` on a screen for what is on it now, and text with a rolling item that tells it from the others. A choice or a rolling item with no text of its own is offered with its action's `hint`, on whichever screen. So word a hint for every target of its action: one that describes most of them ("Shows a recipe and its steps") is put to the model for the odd one too. Give that one text of its own.
+- **Context,** all optional: a `hint` on an action, `context()` on a screen for what is on it now, and text with a rolling item that tells it from the others. A choice or a rolling item with no text of its own is offered with its action's `hint`, on whichever screen. So word a hint for every target of its action: one that describes most of them ("Shows a recipe and its steps") is put to the model for the odd one too. Text of its own for the odd one is no sure cure. Earshot's transport hands the model each text as a description of the item, and tells it that a description counts as asking for the item, so a text that names a kind of thing the user says for other items (a person, a date) draws those turns to it. An app that measured the real model found exactly that. Word a text as what the item is, without the nouns of its neighbours' names, and measure.
 - Context can be any length. Over 1,200 characters an item, Earshot asks `compact(text, limit)` for a shorter one in the background and uses the last characters until it is back, or if it fails. Text that is still changing is compacted once it has been still for five seconds. Without `compact`, the last characters are used.
 - A whole question carries at most 240,000 characters. Past that, the oldest rolling items send their name only.
 
@@ -329,7 +341,7 @@ new Shell(life, glasses, router, { voice: { transcribe: service.transcribe, mode
 
 - `host` is your relay (below), not OpenRouter. List it in your `app.json` whitelist, with the `g2-microphone` permission. Earshot holds no address of its own.
 - A recording has thirty seconds to come back as words, a question twelve; both fit in the forty-five the shell gives a command. `service.transcribe` and `service.model` end their requests with the turn's lifetime, so a command that is called off stops asking.
-- A lost connection, too many requests and a busy service each say so in a few words. When the relay is refused or out of credit the glasses say "Voice is off for now". After any but the first of those Earshot holds back for thirty seconds. For your log, each error carries what it knows: a `SayError` or `RelayError` has the `status` the relay answered with, and its `cause` is what kept the call from being made or read.
+- A lost connection, too many requests and a busy service each say so in a few words. When the relay is refused, out of credit or not set up the glasses say "Voice is off for now". After any but the first of those Earshot holds back for thirty seconds. For your log, each error carries what it knows: a `SayError` or `RelayError` has the `status` the relay answered with, and its `cause` is what kept the call from being made or read.
 - `models: { speech, decide, compact }` and `language` change the defaults: `openai/whisper-large-v3-turbo`, `typesafe/jev-1.14` and `mistralai/mistral-nemo`.
 - Tried live on 20 November 2026: Jev answered in about 0.2 seconds, picked the wanted option on 12 of 12 test phrases, and 24 questions cost $0.0006. Through the relay as a Cloudflare Worker, a question took about 0.35 seconds end to end, and eleven seconds of speech became the right words in 1.7 seconds.
 
@@ -374,7 +386,7 @@ export default {
 }
 ```
 
-`relayOptions` names every setting a host passes, set or not, so a host cannot leave one out. `Env` is those settings as your Worker has them, and `sockets` is how a Worker takes and opens a WebSocket, for live speech: copy both from `example/worker.ts`, which is this Worker. A relay without live speech needs no `sockets`, and what `relay` gives back takes one request, as it always did. `MODELS` is the same comma-separated list as `EARSHOT_RELAY_MODELS`, and `CALLS` the same as `EARSHOT_RELAY_CALLS`. The two are one server: what the Node server does the Worker does. With settings that make no relay (no key, an upstream not named with `https`, a call it does not know) the Node server does not start and says why. A Worker cannot refuse to start, so it catches that: it writes why to its own log, and `notSetUp` answers every request with 503 and the browser's first check as a relay does, so your app's page can read the status. Left uncaught, the page would see only a failed connection.
+`relayOptions` names every setting a host passes, set or not, so a host cannot leave one out. `Env` is those settings as your Worker has them, and `sockets` is how a Worker takes and opens a WebSocket, for live speech: copy both from `example/worker.ts`, which is this Worker. A relay without live speech needs no `sockets`, and what `relay` gives back takes one request, as it always did. `MODELS` is the same comma-separated list as `EARSHOT_RELAY_MODELS`, and `CALLS` the same as `EARSHOT_RELAY_CALLS`. The two are one server: what the Node server does the Worker does. With settings that make no relay (no key, an upstream not named with `https`, a call it does not know) the Node server does not start and says why. A Worker cannot refuse to start, so it catches that: it writes why to its own log, and `notSetUp` answers every request with 501 and the browser's first check as a relay does, so your app's page can read the status. Earshot's own transport takes 501 as it takes a relay that is refused: the glasses say "Voice is off for now", not that a service is busy. Left uncaught, the page would see only a failed connection.
 
 `serve` from `earshot/relay/node` starts the same Node server from your own code. Closing that server tells its live callers it is going (1001) and lets go of their upstreams at once. A caller who does not answer a goodbye is let go of a second later. A WebSocket on a path of your own stays yours: add your `upgrade` listener to the server it returns, and have it look at the path before it takes the upgrade, since with live speech on both listeners hear every upgrade (`ws` with `noServer` and `handleUpgrade` for your path; its `{ server, path }` form answers 400 on every other path, the relay's included). With no live speech set, the server takes no WebSocket at all. It can be closed and set listening again.
 
