@@ -30,7 +30,7 @@ The design is in [`docs/design.md`](docs/design.md).
 Not on npm yet. Pin a tag from GitHub:
 
 ```sh
-npm install github:jarekbird/earshot#v0.0.63
+npm install github:jarekbird/earshot#v0.0.64
 ```
 
 npm builds it as it installs. Earshot is built and tested on Node 24, and asks for that or later.
@@ -40,7 +40,7 @@ npm builds it as it installs. Earshot is built and tested on Node 24, and asks f
 `example/` is a whole app that stands alone: a list of notes, a note to read, a screen of its own boxes, hold to talk and a screen that listens. Copy it out and make it yours.
 
 ```sh
-git clone --depth 1 --branch v0.0.63 https://github.com/jarekbird/earshot
+git clone --depth 1 --branch v0.0.64 https://github.com/jarekbird/earshot
 cp -r earshot/example my-app
 cd my-app
 npm install
@@ -64,6 +64,7 @@ import { action } from 'earshot'
 const stop = action({
   id: 'stop',
   say: 'Stop',
+  risk: 'voice',
   blocked: () => (thread.running ? null : 'Not running.'),
   run: () => thread.stop(),
 })
@@ -71,6 +72,7 @@ const stop = action({
 const open = action({
   id: 'open',
   say: 'Open a thread',
+  risk: 'safe',
   targets: () => threads.map(t => ({ id: t.id, say: t.title, value: t })),
   run: thread => show(thread),
 })
@@ -80,6 +82,14 @@ await open.run('t2') // { done: true }
 ```
 
 A target is chosen by id and found again when the action runs. If it left in the meantime, the outcome is `{ done: false, why: 'gone' }` and nothing runs. Mark a target `private: true` to keep its name on the device once a model is choosing.
+
+Every action says its `risk`: there is no default, and an action made without one is refused.
+
+- `safe` runs at once, also when the navigator's model chose it from what was said. It is for what only moves the person around.
+- `voice` runs at once from a touch, and asks "Tap to confirm" when words chose it.
+- `confirm` asks either way.
+
+Only a tap confirms. The model reads the names and the context your app gives it, and some of that text may have been written by someone else, so what changes anything should not run on the model's word alone.
 
 ## Screens and the router
 
@@ -145,6 +155,7 @@ import { action, Glasses, Lifetime, list, Router, Shell, text } from 'earshot'
 const open = action({
   id: 'open',
   say: 'Open note',
+  risk: 'safe',
   targets: () => notes.map(note => ({ id: note.id, say: note.title, value: note })),
   run: note => router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) }),
 })
@@ -165,7 +176,7 @@ const shell = new Shell(life, glasses, router)
 - A list the shell made itself (the candidates, an action's targets, "More…") closes when a row of it is said by name, as it does at a tap on that row. "Go back" said there closes the list and goes no further. Anything else that is said runs and leaves the list open.
 - A double tap goes up, to the screen the current one was opened from. From the home screen it asks Even to close the app.
 - Even's menu lists the screen's and the app's other actions. Over ten, the rest go behind "More…". An action with targets asks which one in a list, or on the app's own screen when the action has `choose`. A target can carry its own `risk`, so only the targets that write ask first.
-- An action that is blocked says why over the page, which dims for a few seconds. An action with `risk: 'confirm'` asks first, and only a tap confirms.
+- An action that is blocked says why over the page, which dims for a few seconds. An action with `risk: 'confirm'` asks first, one with `risk: 'voice'` asks when words chose it, and only a tap confirms.
 - Call `shell.redraw()` when what a screen shows has changed. `shell.notice(text)` says something over the page. While the touchpad is held it goes under "Listening" and not over it, and it gives way to the command at the release. A tap or a swipe while a notice shows only takes it away, since it covers rows; a double tap still goes up, and a pick from Even's menu still runs.
 - `new Shell(life, glasses, router, { words })` lets you change Earshot's own few words.
 
@@ -300,7 +311,7 @@ One question, with everything the user could mean:
 ```ts
 import { action, Rolling, Shell } from 'earshot'
 
-const open = action({ id: 'open', say: 'Open thread', hint: 'Shows one conversation', targets, run })
+const open = action({ id: 'open', say: 'Open thread', risk: 'safe', hint: 'Shows one conversation', targets, run })
 
 const rolling = new Rolling(life, { compact })
 rolling.add(open, thread.id, thread.latestText)
