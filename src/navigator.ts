@@ -176,7 +176,8 @@ function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint
   if (label === UNREAD || say === UNREAD || to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
   const { action, row } = named
-  return row !== undefined && to.context === hint && risk !== UNREAD && reading(() => row.risk ?? action.risk) === risk
+  if (row === undefined || (to.context ?? '') !== (hint ?? '')) return false
+  return risk !== UNREAD && reading(() => row.risk ?? action.risk) === risk
 }
 
 const verdictOf = (meaning: Meaning): Verdict => {
