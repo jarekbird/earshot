@@ -8483,7 +8483,10 @@ describe('a hold', () => {
       transcribe: async () => 'the draft please',
       model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Preview')!.id]: 1 }) },
     }
-    const { fake, front } = world({ voice, home: () => ({ id: 'reports', actions: () => [act, clear], view: () => text({ body: 'Reports' }) }) })
+    const { fake, front } = world({
+      voice,
+      home: () => ({ id: 'reports', actions: () => [act, clear], view: () => text({ body: 'Reports' }) }),
+    })
     await settle()
     await say(fake)
     await settle(100)
