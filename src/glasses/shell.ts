@@ -897,12 +897,13 @@ export class Shell {
     }
   }
 
-  #context(): { screen: string; wrote?: { line: string; whole: string } } {
+  #context(now = false): { screen: string; wrote?: { line: string; whole: string } } {
     const plain = this.#router.current.context?.() ?? ''
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
-    const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
+    const told = under && !under.private && !(now && this.#keptNow(under.id))
+    const selected = told ? `${this.#words.selected}: ${under.say}` : ''
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
     return selected ? { screen, wrote: { line: selected.slice(-screen.length), whole: screen } } : { screen }
   }
@@ -933,9 +934,9 @@ export class Shell {
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
       const began = this.#moves
-      const hear = () => {
+      const hear = (now = false) => {
         const actions = this.#reachable()
-        return { ...this.#context(), actions, rolling: voice.rolling?.items() ?? [] }
+        return { ...this.#context(now), actions, rolling: voice.rolling?.items() ?? [] }
       }
       const first = hear()
       const own = navigate && index === 0
@@ -953,9 +954,9 @@ export class Shell {
         [LEFT]: () => began !== this.#moves,
         [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
         [FRESH]: (heard: Heard): Heard => {
-          if (own || began !== this.#moves) return heard
+          if (own || began !== this.#moves || said.life.ended) return heard
           const { screen, [WROTE]: _, ...given } = heard as Heard & { [WROTE]?: unknown }
-          const now = hear()
+          const now = hear(true)
           const line = first.wrote
           const about =
             (screen ?? '') === first.screen
@@ -966,7 +967,12 @@ export class Shell {
                 }
           return {
             ...given,
-            actions: given.actions === first.actions ? now.actions : given.actions,
+            actions:
+              given.actions === first.actions
+                ? now.actions
+                : given.actions.flatMap(mine =>
+                    first.actions.includes(mine) ? now.actions.filter(found => found.id === mine.id) : [mine],
+                  ),
             rolling: given.rolling === first.rolling ? now.rolling : given.rolling,
             ...about,
           }
