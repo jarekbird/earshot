@@ -254,7 +254,7 @@ export class Shell {
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
   #shows = 0
-  #starts = 0
+  #inputs = 0
   #asks = 0
   #handed = false
   readonly #made = new WeakSet<Action>()
@@ -609,6 +609,7 @@ export class Shell {
 
   #input(input: Input): void {
     if (this.#life.ended) return
+    this.#inputs++
     if (input.kind === 'foreground') return
     if (input.kind === 'background' || input.kind === 'exit') {
       this.#letGo()
@@ -1091,7 +1092,6 @@ export class Shell {
   }
 
   async #start(chosen: Action, targetId?: string, said = false, pass?: () => void, asTold?: Told): Promise<void> {
-    this.#starts++
     const moves = this.#moves
     const turn = this.#turn
     const showings = showingsOf(this.#router)
@@ -1165,7 +1165,7 @@ export class Shell {
       if (moves !== this.#moves) return
       let left = false
       const shows = this.#shows
-      const starts = this.#starts
+      const inputs = this.#inputs
       const still = () => (moves === this.#moves && (!told || turn === this.#turn) && !this.#life.ended) || ((left = true), false)
       const act = () => {
         if (told?.through) return told.through(targetId, still, told.as)
@@ -1179,7 +1179,7 @@ export class Shell {
       const outcome = await this.#life.guard(running)
       if (left) return
       if (outcome.done) return this.redraw()
-      const clear = () => starts === this.#starts && shows === this.#shows && progressOf(this.#glasses).card() === this.#over
+      const clear = () => inputs === this.#inputs && shows === this.#shows && progressOf(this.#glasses).card() === this.#over
       if (outcome.why === 'changed') return still() && clear() ? told?.ask(outcome.say) : undefined
       if (outcome.why === 'blocked') return this.notice(outcome.say)
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
