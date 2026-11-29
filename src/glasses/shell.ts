@@ -233,7 +233,7 @@ export class Shell {
   #decidingOn: object | null = null
   #shutting: (() => void) | undefined
   #owed: Noted | undefined
-  #kept = false
+  #wrote: { row: TargetInfo; plain: string } | undefined
   #shows = 0
   #asks = 0
   #handed = false
@@ -486,10 +486,13 @@ export class Shell {
                         const own = read(() => under.risk)
                         const risk = own === undefined ? read(() => listed.risk) : own
                         const kept = read(() => under.private)
-                        if (kept !== false) this.#kept = true
                         return { private: kept, say, label, hint, risk }
                       }
-                      return { listed, action: name, target: under.id, told }
+                      const written = (kept: boolean) => {
+                        const wrote = this.#wrote
+                        return wrote && (kept || wrote.row !== under) ? wrote.plain : undefined
+                      }
+                      return { listed, action: name, target: under.id, told, written }
                     },
                   },
                 ),
@@ -877,14 +880,15 @@ export class Shell {
     }
   }
 
-  #context(): { screen: string; plain: string } {
+  #context(): string {
     const current = this.#router.current
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
     const selected = under && !under.private ? `${this.#words.selected}: ${under.say}` : ''
     const plain = current.context?.() ?? ''
-    return { screen: [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT), plain: plain.slice(-ITEM_LIMIT) }
+    this.#wrote = under && selected ? { row: under, plain: plain.slice(-ITEM_LIMIT) } : undefined
+    return [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
   }
 
   async #ask(
@@ -895,13 +899,11 @@ export class Shell {
     mine: () => boolean,
   ): Promise<{ answer: Answer; more: boolean }> {
     const gone = () => said.life.ended || moved()
-    let plain = ''
     const asking = (model: NavigatorModel): NavigatorModel => ({
-      choose: ({ screen, ...question }, life) => {
+      choose: (question, life) => {
         const choose = model.choose
         if (gone()) throw new LifetimeEnded()
-        const shown = this.#kept ? plain : screen
-        return Reflect.apply(choose, model, [{ ...question, ...(shown ? { screen: shown } : {}) }, life])
+        return Reflect.apply(choose, model, [question, life])
       },
     })
     const noted: Array<{ stood: Meant; as: Pick }> = []
@@ -910,9 +912,7 @@ export class Shell {
     const agents = [...(navigate ? [own()] : []), ...(voice.agents ?? [])]
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
-      const { screen, plain: bare } = this.#context()
-      plain = bare
-      this.#kept = false
+      const screen = this.#context()
       const heard = {
         ...said,
         actions: this.#reachable(),
@@ -980,7 +980,7 @@ export class Shell {
       const says = reading(() => (row && place ? drawn?.targets[place.cursor]?.say : undefined))
       if (drawn && row && drawn === this.#drawn && name === meant.action && row.target === meant.target && says === meant.told.say) {
         const { told } = meant
-        const named = () => reading(() => row.action.say) === told.label && reading(() => row.action.hint) === told.hint
+        const named = () => reading(() => row.action.say) === told.label && (reading(() => row.action.hint) ?? '') === (told.hint ?? '')
         const same = named()
         if (!still()) return
         if (same && drawn === this.#drawn) {

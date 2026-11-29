@@ -280,6 +280,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: false, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+          written: () => undefined,
         }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
@@ -330,6 +331,7 @@ describe('the navigator', () => {
                   hint: open.hint,
                   risk: open.risk,
                 }),
+                written: () => undefined,
               },
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
@@ -341,6 +343,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'voice',
           told: () => ({ private: true, say: 'Voice', label: open.say, hint: open.hint, risk: open.risk }),
+          written: () => undefined,
         }),
       })
       const { question, stood } = questionFor(heard('x', { actions: [refresh, kept, back, home], rolling: [item(open, 'voice')] }))
@@ -367,6 +370,7 @@ describe('the navigator', () => {
           action: 'cook',
           target: 'soup',
           told: () => ({ private: false, say: 'Soup', label: 'Cook', hint: undefined, risk: UNREAD }),
+          written: () => undefined,
         }),
       })
       const { question } = questionFor(heard('x', { actions: [reached, standing, back, home], rolling: [] }))
@@ -383,6 +387,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: false, say: UNREAD, label: open.say, hint: open.hint, risk: open.risk }),
+          written: () => undefined,
         }),
       })
       const { question } = questionFor(heard('x', { actions: [open, standing, back, home], rolling: [] }))
@@ -399,6 +404,7 @@ describe('the navigator', () => {
           action: 'open',
           target: 'welcome',
           told: () => ({ private: UNREAD, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+          written: () => undefined,
         }),
       })
       let asked = 0
@@ -407,6 +413,29 @@ describe('the navigator', () => {
       const { question } = questionFor(hears)
       expect(question.options.filter(option => option.same !== undefined)).toEqual([])
       return expect(Promise.resolve(agent(hears)).then(verdict => [verdict.kind, asked])).resolves.toEqual(['none', 1])
+    })
+
+    it('take out of the question the option that names the row by its action when the row turned out to be one the app keeps to itself, and a vote for it means nothing', async () => {
+      const kept = (hidden: boolean) =>
+        Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
+          [SAME]: () => ({
+            listed: open,
+            action: 'open',
+            target: 'welcome',
+            told: () => ({ private: hidden, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
+            written: (now: boolean) => (now ? '' : undefined),
+          }),
+        })
+      const hears = (hidden: boolean) => heard('x', { actions: [open, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' })
+      const named = questionFor(hears(false)).question.options.find(option => option.say === 'Open note: Welcome')?.id ?? ''
+      const { question } = questionFor(hears(true))
+      const agent = navigator({ choose: async () => ({ [named]: 1 }) })
+      expect([says(question).includes('Open note: Welcome'), says(question).includes('Open note: Voice'), question.screen]).toEqual([
+        false,
+        true,
+        undefined,
+      ])
+      expect(await agent(hears(true))).toEqual({ kind: 'none' })
     })
 
     it('count as one: a vote the model split between them is one vote, and what runs is the option that names it', async () => {

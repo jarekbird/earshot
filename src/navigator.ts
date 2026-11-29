@@ -71,6 +71,7 @@ interface ToldOf {
 }
 interface Stands extends Under {
   told: () => ToldOf
+  written: (kept: boolean) => string | undefined
 }
 export interface Meant extends Under {
   told: ToldOf
@@ -157,27 +158,41 @@ function asking(heard: Heard): Asked {
     const from = stands && offering(action.id)
     if (stands && from) standing.set(from, stands)
   }
+  const question: Question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
+  const over = () => heard.life?.ended === true
   const join = () => {
     const stood = new Map<string, Meant>()
-    for (const [from, { told, ...under }] of standing) {
+    for (const [from, { told, written, ...under }] of standing) {
       const stands = { ...under, told: told() }
-      const to = stands.told.private === false ? offering(stands.action, stands.target) : undefined
-      const named = to && sources.get(to)
+      const kept = stands.told.private !== false
+      const bare = written(kept)
       stood.set(from.id, stands)
-      if (to && named && oneChoice(to, named, stands)) from.same = to.id
+      if (bare !== undefined) {
+        if (bare) question.screen = bare
+        else delete question.screen
+      }
+      if (kept) {
+        const from = (option: Option) => sources.get(option)
+        const named = options.filter(option => from(option)?.action === stands.listed && from(option)?.row?.id === stands.target)
+        for (const option of named) meanings.delete(option.id)
+        options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
+      }
+      const to = kept || over() ? undefined : offering(stands.action, stands.target)
+      const named = to && sources.get(to)
+      if (to && named && oneChoice(to, named, stands, over)) from.same = to.id
     }
     return stood
   }
-  const question = { words: heard.words, ...(heard.screen ? { screen: heard.screen } : {}), options }
   return { question, meanings, standing: new Set([...standing.keys()].map(option => option.id)), join }
 }
 
-function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint, risk } }: Meant): boolean {
+function oneChoice(to: Option, named: Source, { listed, told: { say, label, hint, risk } }: Meant, over: () => boolean): boolean {
   if (label === UNREAD || say === UNREAD || to.say !== rowSay(label, say)) return false
   if (named.action === listed) return true
   const { action, row } = named
-  if (row === undefined || (to.context ?? '') !== (hint ?? '')) return false
-  return risk !== UNREAD && reading(() => row.risk ?? action.risk) === risk
+  if (row === undefined || risk === UNREAD || (to.context ?? '') !== (hint ?? '')) return false
+  const own = reading(() => row.risk)
+  return own === undefined ? !over() && reading(() => action.risk) === risk : own === risk
 }
 
 const verdictOf = (meaning: Meaning): Verdict => {
