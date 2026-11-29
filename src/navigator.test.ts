@@ -4,15 +4,15 @@ import { Lifetime } from './lifetime.js'
 import { MAX_OPTIONS, matchWords, navigator, questionFor, QUESTION_LIMIT, SAME, SURE_AT, type Heard, type Question } from './navigator.js'
 import type { RollingItem } from './rolling.js'
 
-const back = action({ id: 'back', say: 'Go back', run: () => {} })
-const home = action({ id: 'home', say: 'Go home', run: () => {} })
+const back = action({ id: 'back', say: 'Go back', risk: 'safe', run: () => {} })
+const home = action({ id: 'home', say: 'Go home', risk: 'safe', run: () => {} })
 const notes = [
   { id: 'welcome', say: 'Welcome', value: 1 },
   { id: 'voice', say: 'Voice', value: 2 },
 ]
-const open = action({ id: 'open', say: 'Open note', hint: 'To read a note', targets: () => notes, run: () => {} })
-const remove = action({ id: 'delete', say: 'Delete note', targets: () => notes, run: () => {} })
-const refresh = action({ id: 'refresh', say: 'Refresh', run: () => {} })
+const open = action({ id: 'open', say: 'Open note', risk: 'safe', hint: 'To read a note', targets: () => notes, run: () => {} })
+const remove = action({ id: 'delete', say: 'Delete note', risk: 'safe', targets: () => notes, run: () => {} })
+const refresh = action({ id: 'refresh', say: 'Refresh', risk: 'safe', run: () => {} })
 const item = (from: typeof open, target: string, context = ''): RollingItem => ({
   action: from,
   target,
@@ -30,7 +30,13 @@ const says = (question: Question) => question.options.map(option => option.say)
 
 describe('the question', () => {
   it("offers Earshot's own options, then the actions in the app's order, each with its choices, then the rolling items", () => {
-    const elsewhere = action({ id: 'thread', say: 'Open thread', targets: () => [{ id: 't1', say: 'Billing', value: 1 }], run: () => {} })
+    const elsewhere = action({
+      id: 'thread',
+      say: 'Open thread',
+      risk: 'safe',
+      targets: () => [{ id: 't1', say: 'Billing', value: 1 }],
+      run: () => {},
+    })
     const rolling = [
       { action: elsewhere, target: 't1', say: 'Open thread: Billing', context: '' },
       item(open, 'voice', 'About hold to talk'),
@@ -62,6 +68,7 @@ describe('the question', () => {
     const secret = action({
       id: 'unlock',
       say: 'Unlock',
+      risk: 'safe',
       targets: () => [{ id: 'k', say: 'The spare key', value: 1, private: true }],
       run: () => {},
     })
@@ -73,8 +80,14 @@ describe('the question', () => {
   })
 
   it('names the one choice of an action that has a single choice, and not the action alone', () => {
-    const allow = action({ id: 'allow', say: 'Allow', targets: () => [{ id: 'r1', say: 'Run the migration', value: 1 }], run: () => {} })
-    const none = action({ id: 'deny', say: 'Deny', targets: () => [], run: () => {} })
+    const allow = action({
+      id: 'allow',
+      say: 'Allow',
+      risk: 'safe',
+      targets: () => [{ id: 'r1', say: 'Run the migration', value: 1 }],
+      run: () => {},
+    })
+    const none = action({ id: 'deny', say: 'Deny', risk: 'safe', targets: () => [], run: () => {} })
     expect(says(questionFor(heard('x', { actions: [allow, none], rolling: [] })).question).slice(2)).toEqual([
       'Allow: Run the migration',
       'Deny',
@@ -100,6 +113,7 @@ describe('the question', () => {
     const elsewhere = action({
       id: 'thread',
       say: 'Open thread',
+      risk: 'safe',
       hint: 'Shows one conversation',
       targets: () => [
         { id: 't1', say: 'Billing', value: 1 },
@@ -135,7 +149,13 @@ describe('the question', () => {
   })
 
   it('names them for an item from another screen too', () => {
-    const elsewhere = action({ id: 'thread', say: 'Open thread', targets: () => [{ id: 't1', say: 'Billing', value: 1 }], run: () => {} })
+    const elsewhere = action({
+      id: 'thread',
+      say: 'Open thread',
+      risk: 'safe',
+      targets: () => [{ id: 't1', say: 'Billing', value: 1 }],
+      run: () => {},
+    })
     const rolling = [{ action: elsewhere, target: 't1', say: 'Open thread: Billing', context: '' }]
     const { question } = questionFor(heard('x', { rolling }))
     expect(question.options.find(option => option.say === 'Open thread: Billing')).toMatchObject({ action: 'thread', target: 't1' })
@@ -163,7 +183,7 @@ describe('the question', () => {
   })
 
   it('counts what an action does toward that length too, when it stands in for the text of an item', () => {
-    const wordy = action({ id: 'wordy', say: 'Open', hint: 'x'.repeat(100_000), targets: () => notes, run: () => {} })
+    const wordy = action({ id: 'wordy', say: 'Open', risk: 'safe', hint: 'x'.repeat(100_000), targets: () => notes, run: () => {} })
     const rolling = [0, 1, 2, 3].map(n => ({ action: wordy, target: 'voice', say: `Open: ${n}`, context: '' }))
     const { question } = questionFor(heard('x', { actions: [refresh, back, home], rolling }))
     const sent = question.options.filter(option => option.say.startsWith('Open: ')).map(option => option.context?.length ?? 0)
@@ -232,6 +252,7 @@ describe('the navigator', () => {
       const pick = action({
         id: 'pick',
         say: 'Pick',
+        risk: 'safe',
         targets: () => [
           { id: 'a', say: 'Alpha (show the list)', value: 1 },
           { id: 'b', say: 'Beta', value: 2 },
@@ -254,7 +275,7 @@ describe('the navigator', () => {
         },
       })
       await asks(heard('please go back now'))
-      const twin = action({ id: 'again', say: 'Refresh', run: () => {} })
+      const twin = action({ id: 'again', say: 'Refresh', risk: 'safe', run: () => {} })
       await asks(heard('Refresh', { actions: [refresh, twin, back, home] }))
       await asks(heard('!'))
       expect(asked).toEqual(['please go back now', 'Refresh', '!'])
@@ -274,7 +295,7 @@ describe('the navigator', () => {
     })
 
     it('runs what the option stands for, when it counts as another', async () => {
-      const choose = Object.assign(action({ id: 'choose', say: 'Choose this one', run: () => {} }), {
+      const choose = Object.assign(action({ id: 'choose', say: 'Choose this one', risk: 'safe', run: () => {} }), {
         [SAME]: () => ({ action: 'open', target: 'welcome' }),
       })
       expect(await never(heard('Choose this one.', { actions: [open, choose, back, home], rolling: [] }))).toEqual({
@@ -310,7 +331,7 @@ describe('the navigator', () => {
 
   describe('two options that would do the same thing', () => {
     const standingFor = (target: string | undefined) =>
-      Object.assign(action({ id: 'this', say: 'Choose this one', run: () => {} }), {
+      Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
         [SAME]: () => (target === undefined ? undefined : { action: 'open', target }),
       })
     const withThis = (target: string | undefined) => heard('x', { actions: [open, remove, refresh, standingFor(target), back, home] })
