@@ -5,7 +5,8 @@ import { ITEM_LIMIT } from '../context.js'
 import {
   LEFT,
   matchWords,
-  navigatorNoting,
+  navigator,
+  NOTE,
   SAME,
   type Agent,
   type Meant,
@@ -502,7 +503,7 @@ export class Shell {
                       const after = (first: boolean) => {
                         const kept = first || reading(() => under.private) !== false
                         const wrote = this.#wrote
-                        return { kept, wrote: wrote && (kept || wrote.row !== under) ? wrote : undefined }
+                        return { kept, wrote: wrote && (kept || wrote.row !== under || drawn !== this.#drawn) ? wrote : undefined }
                       }
                       return { listed, action: name, target: under.id, row: under, told, after }
                     },
@@ -921,7 +922,7 @@ export class Shell {
     })
     const noted: Array<{ stood: Meant; as: Pick }> = []
     const meant: Meanings = (action, target) => noted.find(({ as }) => as.action === action && as.target === target)?.stood
-    const own = () => navigatorNoting(asking(voice.model ?? matchWords), (stood, as) => void noted.push({ stood, as }))
+    const own = () => navigator(asking(voice.model ?? matchWords))
     const agents = [...(navigate ? [own()] : []), ...(voice.agents ?? [])]
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
@@ -935,6 +936,7 @@ export class Shell {
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
         ...(screen ? { screen } : {}),
         [LEFT]: () => began !== this.#moves,
+        [NOTE]: (stood: Meant, as: Pick) => void noted.push({ stood, as }),
       }
       if (gone()) throw new LifetimeEnded()
       if (!(navigate && index === 0)) this.#handed = true

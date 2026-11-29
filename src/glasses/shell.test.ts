@@ -7239,7 +7239,7 @@ describe('a hold', () => {
     },
   )
 
-  it('runs what can be reached by name when an agent of the app is itself a navigator and its model chose "choose this one": only the shell\'s own asking runs the row on show', async () => {
+  it('runs the row on show when an agent of the app is itself a navigator and its model chose "choose this one": a navigator of the app tells the shell which row was meant, as the shell\'s own does', async () => {
     const did: string[] = []
     const rows = () => [{ id: 'stock', say: 'Stock', value: 'stock' }]
     const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: rows, run: to => void did.push(`shown ${to}`) })
@@ -7262,7 +7262,7 @@ describe('a hold', () => {
     await settle()
     await say(fake)
     await settle(100)
-    expect(did).toEqual(['reached stock'])
+    expect(did).toEqual(['shown stock'])
   })
 
   it('asks first before the row the model was asked about when "choose this one" was chosen and reading the name of the action of the list, to see that it is still that row, had the app put its rows in another order and draw again', async () => {
@@ -11864,6 +11864,115 @@ describe('a hold', () => {
     await say(fake)
     await settle(100)
     expect(told).toBe('Notes of the week\nSelected: Grandmother soup\nKitchen inventory')
+  })
+
+  it('E22: asks first before the row its model was asked about when a navigator the app put among its agents chose "choose this one" and the app put its rows in another order while that model was at work: a navigator of the app tells the shell which row was meant, as the shell\'s own does', async () => {
+    const did: string[] = []
+    let answer: (votes: Record<string, number>) => void = () => {}
+    let choose = ''
+    let rows = [
+      { id: 'a', say: 'Bin A', value: 'a' },
+      { id: 'b', say: 'Bin B', value: 'b' },
+    ]
+    const shown = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: to => void did.push(`shown ${to}`) })
+    const named = action({
+      id: 'open',
+      say: 'Open',
+      hint: 'Opens a bin from anywhere',
+      risk: 'safe',
+      targets: () => rows,
+      run: to => void did.push(`named ${to}`),
+    })
+    const second = navigator({
+      choose: question =>
+        new Promise(done => {
+          choose = question.options.find(option => option.say === 'Choose this one')?.id ?? ''
+          answer = done
+        }),
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'that one',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [second],
+    }
+    const { fake, front, shell } = world({
+      voice,
+      home: () => ({ id: 'bins', actions: () => [named], view: () => list({ title: 'Bins', action: shown }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle()
+    rows = [rows[1], rows[0]]
+    shell.redraw()
+    await settle()
+    answer({ [choose]: 1 })
+    await settle(100)
+    expect([did, front()]).toEqual([[], 'Open: Bin A?\nTap to confirm'])
+  })
+
+  it('E22: tells the model of an agent of the app nothing of the row under the cursor when the app came to keep that row to itself and drew the list again while the agent was at work: the line the shell wrote was of a list that is no longer the one on show (E6)', async () => {
+    const mine: { shell?: Shell } = {}
+    let told = ''
+    let rows = [{ id: 'soup', say: 'Grandmother soup', value: 'soup', private: false }]
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => rows, run: () => {} })
+    const second = navigator({ choose: async question => ((told = JSON.stringify(question)), {}) })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'pick the highlighted entry',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          rows = [{ ...rows[0], private: true }]
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({
+      id: 'recipes',
+      context: () => 'Recipes of the family',
+      actions: () => [open],
+      view: () => list({ title: 'Recipes', action: open }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([told.includes('Recipes of the family'), told.includes('Grandmother')]).toEqual([true, false])
+  })
+
+  it('E22: offers a row by its name when the app stopped keeping it to itself after the list was drawn: the row under the cursor is what it was when it was drawn, and the row by name is what it is now', async () => {
+    const did: string[] = []
+    let kept = true
+    let words: (said: string) => void = () => {}
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => [{ id: 'welcome', say: 'Welcome', value: 'welcome', private: kept }],
+      run: to => void did.push(to),
+    })
+    const voice: VoiceOptions = {
+      transcribe: () => new Promise<string>(done => (words = done)),
+      model: {
+        choose: async question => {
+          const named = question.options.find(option => option.action === 'open' && option.target === 'welcome')
+          return named ? { [named.id]: 1 } : {}
+        },
+      },
+    }
+    const { fake } = world({
+      voice,
+      home: () => ({ id: 'notes', actions: () => [open], view: () => list({ title: 'Notes', action: open }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(50)
+    kept = false
+    words('Please open Welcome')
+    await settle(100)
+    expect(did).toEqual(['welcome'])
   })
 
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {

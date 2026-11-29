@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { action, UNREAD } from './action.js'
+import { action, UNREAD, type Action } from './action.js'
 import { Lifetime } from './lifetime.js'
 import { MAX_OPTIONS, matchWords, navigator, questionFor, QUESTION_LIMIT, SAME, SURE_AT, type Heard, type Question } from './navigator.js'
 import type { RollingItem } from './rolling.js'
@@ -428,7 +428,7 @@ describe('the navigator', () => {
       ]).toEqual([true, undefined])
     })
 
-    it('do not count as one when the row under the cursor could not say whether the app keeps it to itself: it is then taken to be kept, its name by the action of the list goes out of the question, and words that fitted both are "choose this one"', async () => {
+    it('do not count as one, and the row gives way to no name said outright, when the row under the cursor could not say whether the app keeps it to itself: it is then taken to be kept, and the row by name, which the action offers as it is now, is another choice', async () => {
       const unsure = Object.assign(action({ id: 'this', say: 'Open note: Welcome', risk: 'safe', run: () => {} }), {
         [SAME]: () => ({
           listed: open,
@@ -444,35 +444,42 @@ describe('the navigator', () => {
       const agent = navigator({ choose: async () => (asked++, {}) })
       const hears = heard('Open note: Welcome', { actions: [open, unsure, back, home], rolling: [] })
       const { question } = questionFor(hears)
-      expect([
-        question.options.filter(option => option.same !== undefined),
-        says(question).filter(text => text === 'Open note: Welcome'),
-      ]).toEqual([[], ['Open note: Welcome']])
-      return expect(Promise.resolve(agent(hears)).then(verdict => [verdict, asked])).resolves.toEqual([{ kind: 'sure', action: 'this' }, 0])
+      expect(question.options.filter(option => option.same !== undefined)).toEqual([])
+      return expect(Promise.resolve(agent(hears)).then(verdict => [verdict.kind, asked])).resolves.toEqual(['none', 1])
     })
 
-    it('take out of the question the option that names the row by its action when the row turned out to be one the app keeps to itself, and a vote for it means nothing', async () => {
+    it('take out of the question the option built from the very row that turned out to be kept, and a vote for it means nothing', async () => {
+      const row = { id: 'welcome', say: 'Welcome', private: false }
+      const listed: Action = {
+        id: 'open',
+        say: 'Open note',
+        risk: 'safe',
+        blocked: () => null,
+        targets: () => [row, { id: 'voice', say: 'Voice', private: false }],
+        run: async () => ({ done: true }),
+      }
       const kept = (hidden: boolean) =>
         Object.assign(action({ id: 'this', say: 'Choose this one', risk: 'safe', run: () => {} }), {
           [SAME]: () => ({
-            listed: open,
+            listed,
             action: 'open',
             target: 'welcome',
-            told: () => ({ private: hidden, say: 'Welcome', label: open.say, hint: open.hint, risk: open.risk }),
-            row: notes[0],
-            left: () => false,
-            after: (kept: boolean) => ({ kept, wrote: kept ? { line: 'Selected: Welcome', whole: 'Selected: Welcome' } : undefined }),
+            row,
+            told: () => ({ private: false, say: 'Welcome', label: 'Open note', hint: undefined, risk: 'safe' as const }),
+            after: () => ({ kept: hidden, wrote: hidden ? { line: 'Selected: Welcome', whole: 'Selected: Welcome' } : undefined }),
           }),
         })
-      const hears = (hidden: boolean) => heard('x', { actions: [open, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' })
+      const hears = (hidden: boolean) =>
+        heard('x', { actions: [listed, kept(hidden), back, home], rolling: [], screen: 'Selected: Welcome' })
       const named = questionFor(hears(false)).question.options.find(option => option.say === 'Open note: Welcome')?.id ?? ''
       const { question } = questionFor(hears(true))
       const agent = navigator({ choose: async () => ({ [named]: 1 }) })
-      expect([says(question).includes('Open note: Welcome'), says(question).includes('Open note: Voice'), question.screen]).toEqual([
-        false,
-        true,
-        undefined,
-      ])
+      expect([
+        named !== '',
+        says(question).includes('Open note: Welcome'),
+        says(question).includes('Open note: Voice'),
+        question.screen,
+      ]).toEqual([true, false, true, undefined])
       expect(await agent(hears(true))).toEqual({ kind: 'none' })
     })
 

@@ -57,6 +57,8 @@ const UNSURE_FROM = 0.15
 const UNSURE_AT_MOST = 3
 const STANDARD = ['back', 'home']
 export const LEFT = Symbol('whether the screen the words were heard on has been left since')
+export const NOTE = Symbol('where a navigator says which row "choose this one" stood for')
+type Noted = (stood: Meant, as: Pick) => void
 export const SAME = Symbol('what an action stands for: a row of a list, as it is shown')
 interface Under {
   listed: Action
@@ -189,7 +191,7 @@ function asking(heard: Heard): Asked {
           const row = sources.get(option)?.row
           if (!row || row === under) return row === under
           if (option.target !== stands.target) return false
-          return sources.get(option)?.action === stands.listed || reading(() => row.private) !== false
+          return reading(() => row.private) !== false
         }
         const named = options.filter(built)
         for (const option of named) meanings.delete(option.id)
@@ -253,11 +255,8 @@ function saidByName(fitting: readonly Option[], stood?: ReadonlyMap<string, Mean
 }
 
 export function navigator(model: NavigatorModel): Agent {
-  return navigatorNoting(model, () => {})
-}
-
-export function navigatorNoting(model: NavigatorModel, meant: (stood: Meant, as: Pick) => void): Agent {
   return async heard => {
+    const meant = (heard as Heard & { [NOTE]?: Noted })[NOTE] ?? (() => {})
     const { question, meanings, standing, join, over } = asking(heard)
     const fitting = saidOutright(question, heard.actions)
     const apart = !fitting.some(option => standing.has(option.id))
