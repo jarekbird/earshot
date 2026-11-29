@@ -571,14 +571,23 @@ it('the changelog has an entry for this version and for every version before it:
 })
 
 const LEFT = [11, 12, 13, 20].map(number => `E${number}`)
+const ID = '[EC]\\d+'
+const cites = (text: string) => text.match(new RegExp(`\\b${ID}\\b`, 'g')) ?? []
+
+it('the check of citations knows an ID of any length, and takes no other word for one', () => {
+  expect(cites('E' + '100: one, (C' + '100), E5 and E21.')).toEqual(['E' + '100', 'C' + '100', 'E5', 'E21'])
+  expect(cites('E2E, 0xE1, 4401, v0.0.64, e5, EC2')).toEqual([])
+})
 
 it('a rule that is cited is a rule of CLAUDE.md, and one that left is cited nowhere and never used again', () => {
-  const rules = [...readFileSync(join(root, 'CLAUDE.md'), 'utf8').matchAll(/^- \*\*([EC]\d+)\*\*/gm)].map(found => found[1])
+  const rules = [...readFileSync(join(root, 'CLAUDE.md'), 'utf8').matchAll(new RegExp(`^- \\*\\*(${ID})\\*\\*`, 'gm'))].map(
+    found => found[1],
+  )
   expect(rules.length).toBeGreaterThan(0)
   expect(rules.filter(rule => LEFT.includes(rule))).toEqual([])
   const cited = tracked
     .filter(file => /\.(ts|md|yml|sh|mjs)$/.test(file) && file !== 'CHANGELOG.md')
-    .flatMap(file => [...readFileSync(join(root, file), 'utf8').matchAll(/\b[EC]\d{1,2}\b/g)].map(found => ({ file, rule: found[0] })))
+    .flatMap(file => cites(readFileSync(join(root, file), 'utf8')).map(rule => ({ file, rule })))
   expect(cited.length).toBeGreaterThan(rules.length)
   expect(cited.filter(one => !rules.includes(one.rule)).map(one => `${one.file}: ${one.rule}`)).toEqual([])
 })
