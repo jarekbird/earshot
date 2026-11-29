@@ -506,7 +506,7 @@ export class Shell {
                         const kept = read(() => under.private)
                         return { private: kept, say, label, hint, risk }
                       }
-                      const after = (first: boolean) => (first ? 'kept' : this.#rowNow(under.id))
+                      const after = (first: boolean) => (first ? 'kept' : this.#rowNow(under.id, name))
                       return { listed, action: name, target: under.id, row: under, told, after }
                     },
                   },
@@ -911,9 +911,10 @@ export class Shell {
     return selected ? { screen, selected, wrote: { line: selected.slice(-screen.length), whole: screen } } : { screen, selected }
   }
 
-  #rowNow(id: string): 'kept' | 'gone' | false {
+  #rowNow(id: string, of?: string): 'kept' | 'gone' | false {
     const view = this.#drawn?.view
-    const kept = view?.kind === 'list' ? reading(() => view.action.targets()?.find(row => row.id === id)?.private) : undefined
+    const rows = () => (view?.kind === 'list' && (of === undefined || view.action.id === of) ? view.action.targets() : undefined)
+    const kept = reading(() => rows()?.find(row => row.id === id)?.private)
     return kept === undefined ? 'gone' : kept === false ? false : 'kept'
   }
 

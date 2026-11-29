@@ -12928,6 +12928,48 @@ describe('a hold', () => {
     expect([offered.includes('Open: Soup'), told]).toEqual([true, undefined])
   })
 
+  it('offers the model of an agent of the app a row by its name when the list now on show is of another action and keeps a row of the same id to itself: what another action keeps says nothing of this row, and only the line the shell wrote about it goes', async () => {
+    const mine: { shell?: Shell } = {}
+    let told: string | undefined = 'none'
+    let offered: string[] = []
+    const rows = [{ id: '1', say: 'Soup', private: false }]
+    const recipes: Action = { ...action({ id: 'recipes', say: 'Open', risk: 'safe', run: () => {} }), targets: () => rows }
+    const timers = action({
+      id: 'timers',
+      say: 'Start',
+      risk: 'safe',
+      targets: () => [{ id: '1', say: 'Egg timer', value: 'egg', private: true }],
+      run: () => {},
+    })
+    let now: View = list({ title: 'Kitchen', action: recipes })
+    const second = navigator({
+      choose: async question => {
+        told = question.screen
+        offered = question.options.map(option => option.say)
+        return {}
+      },
+    })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'find the public recipe',
+      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+      agents: [
+        async heard => {
+          await Promise.resolve()
+          now = list({ title: 'Kitchen', action: timers })
+          mine.shell?.redraw()
+          return second(heard)
+        },
+      ],
+    }
+    const { fake, router, shell } = world({ voice })
+    mine.shell = shell
+    router.open({ id: 'kitchen', actions: () => [recipes], view: () => now })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect([offered.includes('Open: Soup'), told]).toEqual([true, undefined])
+  })
+
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
