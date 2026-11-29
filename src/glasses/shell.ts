@@ -899,15 +899,18 @@ export class Shell {
     }
   }
 
-  #context(now = false): { screen: string; wrote?: { line: string; whole: string } } {
-    const plain = this.#router.current.context?.() ?? ''
+  #selected(now = false): string {
     const drawn = this.#drawn
     const showing = showingsOf(this.#router).current
     const under = drawn && drawn.showing === showing ? drawn.targets[(showing && this.#places.get(showing))?.cursor ?? 0] : undefined
-    const told = under && !under.private && !(now && this.#keptNow(under.id))
-    const selected = told ? `${this.#words.selected}: ${under.say}` : ''
+    return under && !under.private && !(now && this.#keptNow(under.id)) ? `${this.#words.selected}: ${under.say}` : ''
+  }
+
+  #context(): { screen: string; selected: string; wrote?: { line: string; whole: string } } {
+    const plain = this.#router.current.context?.() ?? ''
+    const selected = this.#selected()
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
-    return selected ? { screen, wrote: { line: selected.slice(-screen.length), whole: screen } } : { screen }
+    return selected ? { screen, selected, wrote: { line: selected.slice(-screen.length), whole: screen } } : { screen, selected }
   }
 
   #keptNow(id: string): boolean {
@@ -936,11 +939,8 @@ export class Shell {
     for (const [index, agent] of agents.entries()) {
       if (gone()) throw new LifetimeEnded()
       const began = this.#moves
-      const hear = (now = false) => {
-        const actions = this.#reachable()
-        return { ...this.#context(now), actions, rolling: voice.rolling?.items() ?? [] }
-      }
-      const first = hear()
+      const offered = this.#reachable()
+      const first = { ...this.#context(), actions: offered, rolling: voice.rolling?.items() ?? [] }
       const own = navigate && index === 0
       const shown = ({ screen, wrote }: { screen: string; wrote?: { line: string; whole: string } }) => ({
         ...(screen ? { screen } : {}),
@@ -957,27 +957,14 @@ export class Shell {
         [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
         [FRESH]: (heard: Heard): Heard => {
           if (own || began !== this.#moves || said.life.ended) return heard
-          const { screen, [WROTE]: _, ...given } = heard as Heard & { [WROTE]?: unknown }
-          const now = hear(true)
           const line = first.wrote
-          const about =
-            screen === (first.screen || undefined)
-              ? shown(now)
-              : {
-                  ...(screen === undefined ? {} : { screen }),
-                  ...(line ? { [WROTE]: (kept: boolean) => (kept || now.wrote?.line !== line.line ? line : undefined) } : {}),
-                }
-          return {
-            ...given,
-            actions:
-              given.actions === first.actions
-                ? now.actions
-                : given.actions.flatMap(mine =>
-                    this.#made.has(mine) ? now.actions.filter(found => found.id === mine.id && this.#made.has(found)) : [mine],
-                  ),
-            rolling: given.rolling === first.rolling ? now.rolling : given.rolling,
-            ...about,
-          }
+          const other = line && this.#selected(true) !== first.selected
+          const mine = this.#reachable().filter(found => this.#made.has(found))
+          const actions = heard.actions.flatMap(given => (this.#made.has(given) ? mine.filter(found => found.id === given.id) : [given]))
+          return Object.create(heard, {
+            actions: { value: actions, enumerable: true },
+            [WROTE]: { value: (kept: boolean) => (kept || other ? line : undefined), enumerable: true },
+          }) as Heard
         },
       }
       if (gone()) throw new LifetimeEnded()
@@ -1175,6 +1162,7 @@ export class Shell {
       const jumps = this.#jumps(chosen, targetId)
       if (moves !== this.#moves) return
       let left = false
+      const shows = this.#shows
       const still = () => (moves === this.#moves && (!told || turn === this.#turn) && !this.#life.ended) || ((left = true), false)
       const act = () => {
         if (told?.through) return told.through(targetId, still, told.as)
@@ -1188,7 +1176,7 @@ export class Shell {
       const outcome = await this.#life.guard(running)
       if (left) return
       if (outcome.done) return this.redraw()
-      if (outcome.why === 'changed') return still() ? told?.ask(outcome.say) : undefined
+      if (outcome.why === 'changed') return still() && shows === this.#shows ? told?.ask(outcome.say) : undefined
       if (outcome.why === 'blocked') return this.notice(outcome.say)
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {

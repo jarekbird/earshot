@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { action, type Action } from '../action.js'
 import { Lifetime } from '../lifetime.js'
-import { matchWords, navigator, type Verdict } from '../navigator.js'
+import { matchWords, navigator, type Heard, type Verdict } from '../navigator.js'
 import { Rolling } from '../rolling.js'
 import { Router, type Screen } from '../router.js'
 import { boxes, list, text } from '../view.js'
@@ -8427,6 +8427,30 @@ describe('a hold', () => {
     },
   )
 
+  it('does not ask again over a newer question: when the row said something else at the tap and the wearer picked another action from the menu before the shell came to ask again, the question of the pick stays', async () => {
+    const did: string[] = []
+    let row = { id: 'draft', say: 'Preview', value: 'preview' }
+    const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
+    const archive = action({ id: 'archive', say: 'Archive', risk: 'confirm', run: () => void did.push('archive') })
+    const voice: VoiceOptions = {
+      transcribe: async () => 'the draft please',
+      model: { choose: async question => ({ [question.options.find(option => option.say === 'Select: Preview')!.id]: 1 }) },
+    }
+    const { fake, front } = world({
+      voice,
+      home: () => ({ id: 'reports', actions: () => [act, archive], view: () => text({ body: 'Reports' }) }),
+    })
+    await settle()
+    await say(fake)
+    await settle(100)
+    expect(front()).toBe('Select: Preview?\nTap to confirm')
+    row = { id: 'draft', say: 'Publish', value: 'publish' }
+    fake.tap()
+    fake.pick('Archive')
+    await settle()
+    expect([did, front()]).toEqual([[], 'Archive?\nTap to confirm'])
+  })
+
   it('runs the row at a tap without reading what the row says: an app whose row opens a screen when it is asked for its label loses no tap to that', async () => {
     const made: { router?: Router } = {}
     const did: string[] = []
@@ -12255,7 +12279,7 @@ describe('a hold', () => {
     ]).toEqual([undefined, true, false])
   })
 
-  it('E22: tells the model of an agent of the app what is on show when its navigator is asked, not what was when the agent was handed the words: a list of another action, drawn while the agent was at work, with a row of the same id, has its own row told and not the row that was there (E6)', async () => {
+  it('E22: tells the model of an agent of the app nothing of a row that is no longer under the cursor when the app, while the agent was at work, drew a list of another action with a row of the same id: the line the shell wrote goes, and nothing is put in its place, since what an agent hands on is its word (E6)', async () => {
     const mine: { shell?: Shell } = {}
     let told = ''
     const recipes = [{ id: '1', say: 'Family recipe', value: 'recipe', private: false }]
@@ -12288,10 +12312,10 @@ describe('a hold', () => {
     await settle()
     await say(fake)
     await settle(100)
-    expect([told.includes('Family recipe'), told.includes('Selected: Egg timer')]).toEqual([false, true])
+    expect([told.includes('Family recipe'), told.includes('Selected:')]).toEqual([false, false])
   })
 
-  it('E22: offers the model of an agent of the app the rows as they are when its navigator is asked: a row the app came to keep to itself while the agent was at work, by putting another action of the same names in the place of the one the agent was handed, is neither in the line about the row under the cursor nor among the choices (E6)', async () => {
+  it("E22: takes the line about the row under the cursor out of what the model of an agent of the app is told when the app came to keep that row to itself while the agent was at work, by putting another action of the same names in the place of the one the agent was handed: the line is the shell's to take back, and the actions the agent handed on are the agent's", async () => {
     const mine: { shell?: Shell } = {}
     let told = ''
     const make = (kept: boolean) =>
@@ -12325,7 +12349,7 @@ describe('a hold', () => {
     await settle()
     await say(fake)
     await settle(100)
-    expect([told.includes('Open: Tea notes'), told.includes('Grandmother')]).toEqual([true, false])
+    expect([told.includes('Open: Tea notes'), told.includes('Selected: Grandmother')]).toEqual([true, false])
   })
 
   it('E22: asks first when the navigator of an agent of the app chose "choose this one" and the app had come to keep the row to itself while the agent was at work, with nothing drawn again: that the row is kept by now takes it out of what the model is told, and the row is still held to what it was when it was drawn', async () => {
@@ -12369,6 +12393,7 @@ describe('a hold', () => {
   it('asks the app nothing more about a screen that was left when an agent hands the words on to its navigator after it opened another screen: what the navigator hears is made anew only on the screen the words were said on', async () => {
     const mine: { router?: Router } = {}
     let asked = 0
+    let during = -1
     const second = navigator({ choose: async () => ({}) })
     const voice: VoiceOptions = {
       transcribe: async () => 'tell me more of this',
@@ -12376,8 +12401,11 @@ describe('a hold', () => {
       agents: [
         async heard => {
           await Promise.resolve()
-          mine.router?.open({ id: 'elsewhere', context: () => (asked++, 'Elsewhere'), view: () => text({ body: 'Elsewhere' }) })
-          return second(heard)
+          mine.router?.open({ id: 'elsewhere', actions: () => (asked++, []), view: () => text({ body: 'Elsewhere' }) })
+          const before = asked
+          const answer = second(heard)
+          during = asked - before
+          return answer
         },
       ],
     }
@@ -12387,7 +12415,7 @@ describe('a hold', () => {
     await settle()
     await say(fake)
     await settle(100)
-    expect([router.current.id, asked]).toEqual(['elsewhere', 0])
+    expect([router.current.id, during]).toEqual(['elsewhere', 0])
   })
 
   it.each([
@@ -12456,30 +12484,6 @@ describe('a hold', () => {
     },
   )
 
-  it('E22: offers the model of an agent of the app the rolling items as they are when its navigator is asked: one the app took away while the agent was at work is not among the choices', async () => {
-    let told: string[] = []
-    const mine: { people?: string[] } = {}
-    const second = navigator({ choose: async question => ((told = question.options.map(option => option.say)), {}) })
-    const voice: VoiceOptions = {
-      transcribe: async () => 'tell me more of this',
-      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
-      agents: [
-        async heard => {
-          await Promise.resolve()
-          mine.people?.splice(mine.people.indexOf('Ana'), 1)
-          return second(heard)
-        },
-      ],
-    }
-    const { fake, router, people } = world({ voice })
-    mine.people = people
-    router.open({ id: 'page', view: () => text({ body: 'Page' }) })
-    await settle()
-    await say(fake)
-    await settle(100)
-    expect([told.includes('Open: Ana'), told.includes('Open: Ben')]).toEqual([false, true])
-  })
-
   it('E22: tells the model of an agent of the app nothing of the row under the cursor when the app came to keep that row to itself while the agent was at work, drew nothing again, and the agent hands its navigator actions of its own: the line is written of the row as it is now, with or without "choose this one" to say it of (E6)', async () => {
     let told: string | undefined = 'none'
     let offered: string[] = []
@@ -12515,6 +12519,7 @@ describe('a hold', () => {
   it('asks the app nothing more for a command the wearer called off while an agent was at work, when the agent then hands the words on to its navigator: what the navigator hears is not made anew for a command that is over', async () => {
     let asked = 0
     let models = 0
+    let during = -1
     let go: () => void = () => {}
     const second = navigator({ choose: async () => (models++, {}) })
     const voice: VoiceOptions = {
@@ -12523,27 +12528,30 @@ describe('a hold', () => {
       agents: [
         async heard => {
           await new Promise<void>(done => (go = done))
-          return second(heard)
+          const before = asked
+          const answer = second(heard)
+          during = asked - before
+          return answer
         },
       ],
     }
     const { fake, router } = world({ voice })
-    router.open({ id: 'page', context: () => (asked++, 'A page of text'), view: () => text({ body: 'Page' }) })
+    router.open({ id: 'page', actions: () => (asked++, []), view: () => text({ body: 'Page' }) })
     await settle()
     await say(fake)
     await settle(100)
-    const before = asked
     fake.tap()
     await settle()
     go()
     await settle(100)
-    expect([asked - before, models]).toEqual([0, 0])
+    expect([during, models]).toEqual([0, 0])
   })
 
-  it('E22: has "choose this one" stand for the row its model is told is under the cursor when an agent of the app hands its navigator a list of actions it picked out before the app drew another list: an action of the shell\'s among them is the one the shell would hand over now', async () => {
+  it('E22: runs the row on show for "choose this one" when an agent of the app hands its navigator a list of actions it picked out before the app drew another list: an action of the shell\'s among them is the one the shell would hand over now, and its line about the row that was under the cursor goes', async () => {
     const mine: { shell?: Shell } = {}
     const did: string[] = []
     let told: string | undefined = 'none'
+    let offered: string[] = []
     const first = action({
       id: 'open',
       say: 'Open',
@@ -12562,6 +12570,7 @@ describe('a hold', () => {
     const second = navigator({
       choose: async question => {
         told = question.screen
+        offered = question.options.map(option => option.say)
         return { [question.options.find(option => option.say === 'Choose this one')?.id ?? '']: 1 }
       },
     })
@@ -12584,7 +12593,7 @@ describe('a hold', () => {
     await settle()
     await say(fake)
     await settle(100)
-    expect([told, did]).toEqual(['Selected: Egg timer', ['other egg']])
+    expect([told, did, offered.includes('Move down')]).toEqual([undefined, ['other egg'], false])
   })
 
   it('tells the model of an agent of the app nothing of the screen when the agent hands its navigator an empty text of the screen, though the shell handed it none and the screen has one by then: no text and an empty text are not the same, and what an agent wrote stays', async () => {
@@ -12610,29 +12619,6 @@ describe('a hold', () => {
     await say(fake)
     await settle(100)
     expect([had, told]).toEqual([false, undefined])
-  })
-
-  it('E22: tells the model of an agent of the app the text the screen has when its navigator is asked, where the shell handed the agent none and the agent hands on what it heard', async () => {
-    let context = ''
-    let told: string | undefined = 'none'
-    const second = navigator({ choose: async question => ((told = question.screen), {}) })
-    const voice: VoiceOptions = {
-      transcribe: async () => 'tell me more of this',
-      model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
-      agents: [
-        async heard => {
-          await Promise.resolve()
-          context = 'Notes of the day, loaded since'
-          return second(heard)
-        },
-      ],
-    }
-    const { fake, router } = world({ voice })
-    router.open({ id: 'page', context: () => context, view: () => text({ body: 'Page' }) })
-    await settle()
-    await say(fake)
-    await settle(100)
-    expect(told).toBe('Notes of the day, loaded since')
   })
 
   it("offers the model of an agent of the app the actions the agent picked out, as it picked them, when the app has put another action under the same id by the time its navigator is asked: only an action of the shell's is made anew in a list the agent chose", async () => {
@@ -12725,6 +12711,47 @@ describe('a hold', () => {
     await settle(100)
     expect([offered.includes('Keep as a note'), offered.includes('Delete the note')]).toEqual([true, false])
   })
+
+  it.each([
+    ['hands on what it heard', (heard: Heard): Heard => heard],
+    ['hands on the same text of the screen as its own', (heard: Heard): Heard => ({ ...heard, screen: 'Kitchen' })],
+    [
+      'hands on what it heard behind an object of its own, with its own text of the screen',
+      (heard: Heard): Heard => Object.create(heard, { screen: { value: 'Kitchen', enumerable: true } }) as Heard,
+    ],
+  ] as const)(
+    'tells the model of an agent of the app the text of the screen the agent handed its navigator, and no more, when the screen has come to say more while the agent was at work and the agent %s: what an agent hands on is its word, and its actions come with it',
+    async (_how, pass) => {
+      let context = 'Kitchen'
+      let told: string | undefined = 'none'
+      let offered: string[] = []
+      const open = action({ id: 'open', say: 'Open the oven', risk: 'safe', run: () => {} })
+      const second = navigator({
+        choose: async question => {
+          told = question.screen
+          offered = question.options.map(option => option.say)
+          return {}
+        },
+      })
+      const voice: VoiceOptions = {
+        transcribe: async () => 'tell me more of this',
+        model: { choose: async question => ({ [question.options.find(option => option.role === 'pass')?.id ?? '']: 1 }) },
+        agents: [
+          async heard => {
+            await Promise.resolve()
+            context = 'Kitchen, and the code of the door is 1234'
+            return second(pass(heard))
+          },
+        ],
+      }
+      const { fake, router } = world({ voice })
+      router.open({ id: 'page', context: () => context, actions: () => [open], view: () => text({ body: 'Page' }) })
+      await settle()
+      await say(fake)
+      await settle(100)
+      expect([told, offered.includes('Open the oven')]).toEqual(['Kitchen', true])
+    },
+  )
 
   it('does not ask an action whether it is blocked to tell the model the options: an action whose answer to that opens another screen is asked only when it is the one chosen', async () => {
     const made: { router?: Router } = {}
