@@ -154,6 +154,11 @@ const aimOf = (kind: View['kind'], action: string, target?: string): string => J
 
 type Meanings = (candidate?: Pick) => Meant | undefined
 
+interface Named {
+  action?: string
+  target?: string
+}
+
 const twice = (same: () => boolean): boolean => same() && same()
 
 interface Noted {
@@ -899,7 +904,9 @@ export class Shell {
     const screen = [plain, selected].filter(Boolean).join('\n').slice(-ITEM_LIMIT)
     if (!drawn || !under || !selected) return { screen, wrote: undefined }
     const of = { line: selected.slice(-screen.length), whole: screen }
-    const gone = () => this.#drawn !== drawn || !drawn.targets.includes(under)
+    const { view } = drawn
+    const id = under.id
+    const gone = () => view.kind !== 'list' || reading(() => view.action.targets()?.find(row => row.id === id)?.private) !== false
     return { screen, wrote: kept => (kept || gone() ? of : undefined) }
   }
 
@@ -918,7 +925,7 @@ export class Shell {
         return Reflect.apply(choose, model, [question, life])
       },
     })
-    const noted: Array<{ stood: Meant; of: object }> = []
+    const noted: Array<{ stood: Meant; of: Named; action?: string; target?: string }> = []
     const own = () => navigator(asking(voice.model ?? matchWords))
     const agents = [...(navigate ? [own()] : []), ...(voice.agents ?? [])]
     for (const [index, agent] of agents.entries()) {
@@ -933,14 +940,18 @@ export class Shell {
         ...(voice.otherwise === undefined ? {} : { otherwise: voice.otherwise }),
         ...(screen ? { screen } : {}),
         [LEFT]: () => began !== this.#moves,
-        [NOTE]: (stood: Meant, of: object) => void noted.push({ stood, of }),
+        [NOTE]: (stood: Meant, of: Named) => void noted.push({ stood, of, action: of.action, target: of.target }),
         ...(wrote ? { [WROTE]: wrote } : {}),
       }
       if (gone()) throw new LifetimeEnded()
       if (!(navigate && index === 0)) this.#handed = true
       const given = await agent(heard)
       if (!mine()) throw new LifetimeEnded()
-      const answer = once(given, mine, candidate => noted.find(({ of }) => of === (candidate ?? given))?.stood)
+      const answer = once(given, mine, candidate => {
+        const of = (candidate ?? given) as Named
+        const note = noted.find(told => told.of === of)
+        return note && of.action === note.action && of.target === note.target ? note.stood : undefined
+      })
       if (answer.kind !== 'notMine') return { answer, more: navigate && index === 0 && agents.length > 1 }
     }
     return { answer: NONE, more: false }

@@ -194,7 +194,7 @@ function asking(heard: Heard): Asked {
         options.splice(0, options.length, ...options.filter(option => !named.includes(option)))
       } else if (one) from.same = to.id
     }
-    const wrote = (heard as Heard & { [WROTE]?: Wrote })[WROTE]?.(hidden)
+    const wrote = over() ? undefined : (heard as Heard & { [WROTE]?: Wrote })[WROTE]?.(hidden)
     const screen = question.screen
     if (wrote && screen !== undefined) {
       const bare = wrote.whole.slice(0, -wrote.line.length).replace(/\n$/, '')
