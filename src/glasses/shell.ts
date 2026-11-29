@@ -255,6 +255,7 @@ export class Shell {
   #shows = 0
   #asks = 0
   #handed = false
+  readonly #made = new WeakSet<Action>()
   readonly #frames: Frames
   #pending: number[] = []
   #moves = 0
@@ -514,6 +515,7 @@ export class Shell {
                 ),
               ]
     const taken = new Set(actions.map(a => a.id))
+    if (view.kind !== 'boxes') for (const made of own) this.#made.add(made)
     return [...actions, ...own.filter(a => !taken.has(a.id) && (taken.add(a.id), true))]
   }
 
@@ -959,7 +961,7 @@ export class Shell {
           const now = hear(true)
           const line = first.wrote
           const about =
-            (screen ?? '') === first.screen
+            screen === (first.screen || undefined)
               ? shown(now)
               : {
                   ...(screen === undefined ? {} : { screen }),
@@ -971,7 +973,7 @@ export class Shell {
               given.actions === first.actions
                 ? now.actions
                 : given.actions.flatMap(mine =>
-                    first.actions.includes(mine) ? now.actions.filter(found => found.id === mine.id) : [mine],
+                    this.#made.has(mine) ? now.actions.filter(found => found.id === mine.id && this.#made.has(found)) : [mine],
                   ),
             rolling: given.rolling === first.rolling ? now.rolling : given.rolling,
             ...about,
