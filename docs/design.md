@@ -92,8 +92,10 @@ thousand parts is no input, since what was not read may name a type. A pick from
 input when the event also names a type the SDK did not read, carries a gesture, or names an item the SDK could not
 read, which would otherwise be taken for item 0.
 
-- One draw at a time, and only the newest frame waits. Text and brightness change in place; anything else about a box,
-  or a change of menu, rebuilds the page, at most once in 300 ms. A refused draw is retried after 0.5, 1, 2 and then
+- One draw at a time, and only the newest frame waits. A page the glasses are known to show is rebuilt only when its
+  boxes, its pictures' boxes or its menu change, at most once in 300 ms: text and brightness change in place, and the
+  overlay rebuilds nothing. A page that is not known is built: the first one, one that an earlier load of the app
+  left, and the next after a rebuild the glasses refused. A refused draw is retried after 0.5, 1, 2 and then
   4 seconds.
 - A full-screen box behind the others takes the input. It holds no text of the page's, because the firmware animates
   a bounce on the box that takes the swipes. The overlay goes there, on the last lines, so the overlay
@@ -171,15 +173,23 @@ then to the app's agents. The navigator asks one question of a model behind one 
 hold without a release ends after a minute, and an answer that takes over forty-five seconds is given up on. A hold while
 a question is up calls the question off. A hold whose screen changes under it ends there, before the release: what it
 heard was for a screen that is gone, so it lets go of the microphone and takes "Listening" away at once, and nothing
-says the glasses listen while they do not, or hides that they do. The same press starts no other hold. For as long as
-a hold records, "Listening" is what the shell has the glasses show (E20): a notice in that time is written as a line
+says the glasses listen while they do not, or hides that they do. The same press starts no other hold. Leaving the
+app, to the background or for good, ends the hold and what still waits on its words. For as long as
+a hold records, "Listening" is what the shell has the glasses show, and nothing is drawn over it: a hold that cannot
+go on ends and lets go of the microphone, and a notice in that time is written as a line
 under it, for the notice's own time, and is shown on for what is left of that time when the hold ends by a change of
 screen. The microphone opens at the press, before the glasses have drawn anything, so that the first word is not lost.
-The rule is of what the shell asks for, not of what the glasses have drawn: a write they refuse is asked again, and
+This is of what the shell asks for, not of what the glasses have drawn: a write they refuse is asked again, and
 until it lands the hold records with "Listening" not yet on show. Ending such a hold after a few seconds was built and
 taken out again: whether the glasses have drawn a text cannot be told surely from here (a write may be slow, refused,
 left out as unchanged, or land though refused), and each way of judging it that was tried ended some hold wrongly or let
 one go on.
+
+After each wait (for the transcriber, for the navigator's model, for an agent, for an action that runs) the shell
+runs nothing and asks no further agent unless the command, the screen and the target are still the ones it began
+with: an answer that was for another screen is dropped. It may still say what was already done or tried (what an
+agent that handled the words has to say, why an action that ran could not finish), and it draws the screen on show
+again.
 
 Not built yet, and belonging to the next slice: Jev as the model, the rolling queue of items, context and its
 compaction, and the default transports.
@@ -342,8 +352,9 @@ use it, compaction. Earshot ships all three for OpenRouter, paid by the develope
   cannot read, so the app would take a relay that is not set up for a lost connection. The answer does not say
   which setting is wrong. It is 501 and not 503, so that it can be told from an upstream that is busy: waiting
   does not help, and the app's transport says that voice is off.
-- **Its two hosts are one server (E13).** The Node server and the example's Worker only hand requests to `relay`, and
-  read their settings through `relayOptions`, whose type names every setting a host must pass. One table of calls
+- **Its two hosts are one server.** The Node server and the example's Worker only hand requests to `relay`, and
+  read their settings through `relayOptions`, whose type names every setting a host must pass. A setting or a
+  feature of one is in the other in the same change. One table of calls
   runs against both and their answers must match. Only where a host listens (`PORT`, `HOST`) is its own, and for
   live speech how it takes and opens a WebSocket (below).
 - **A long recording goes in parts.** Over a minute, the transcriber cuts it at its quietest moment near each minute
@@ -463,7 +474,9 @@ The microphone is open while anything listens. A hold is one listener; an app th
   then 4 seconds. A close is done when it is answered, whatever the answer: Even's simulator answers `true` to an open
   and `false` to a close that worked. A simulator test holds that, and the stand-in bridge answers the same. Its
   timers are its own, so a close that fails as the app ends is still asked again, five times in all, and then no
-  more. An open that was asked for and not yet answered as the app ends is owed a close too.
+  more. An open that was asked for and not yet answered as the app ends is owed a close too. So a microphone Earshot
+  opened is closed once nothing listens, in whatever order the opens, the closes and the glasses' answers to them
+  came: a test tries them in random orders.
 - Sound that arrives is proof the microphone is on, whatever a call answered: a refused try to get it back fails
   nothing that is hearing, and capture that proves to be on with nobody listening is closed. A sound is handed out
   before its news is told, and only to those who were to hear it when it came.
@@ -615,9 +628,9 @@ The line, as states:
   relay stops passing to a side that has stopped taking once a mebibyte is queued for it (1013). A Worker's
   WebSocket does not say how much it has queued, so there the runtime's memory limit is the bound.
 - **The upstream is Cloudflare's AI Gateway, for both hosts.** Reaching Workers AI through a Worker's own binding
-  would have made the Worker a different server from the Node one (E13). Tried on 2026-11-23: a WebSocket to the
+  would have made the Worker a different server from the Node one. Tried on 2026-11-23: a WebSocket to the
   gateway's Workers AI path opens with the header `cf-aig-authorization`, and Flux answers as it does directly.
-- **Each host takes and opens a WebSocket in its own way** (E13, as Jarek agreed on 2026-11-23), because no web
+- **Each host takes and opens a WebSocket in its own way** (as Jarek agreed on 2026-11-23), because no web
   standard covers either: a Worker takes one with `WebSocketPair` and opens one with its own headers through
   `fetch`; Node does both with the `ws` package. Each is a few lines beside `relay`, and every case of the live path
   runs against both hosts for real, the Worker in Cloudflare's own runtime on the test machine. The tool that runs it
