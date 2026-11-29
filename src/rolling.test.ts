@@ -9,8 +9,8 @@ const notes = [
   { id: 'c', say: 'Gamma', value: 3 },
   { id: 'secret', say: 'Diary', value: 4, private: true },
 ]
-const open = action({ id: 'open', say: 'Open', targets: () => notes, run: () => {} })
-const send = action({ id: 'send', say: 'Send to', targets: () => notes, run: () => {} })
+const open = action({ id: 'open', say: 'Open', risk: 'safe', targets: () => notes, run: () => {} })
+const send = action({ id: 'send', say: 'Send to', risk: 'safe', targets: () => notes, run: () => {} })
 const says = (rolling: Rolling) => rolling.items().map(item => item.say)
 
 describe('the rolling set', () => {
@@ -51,7 +51,7 @@ describe('the rolling set', () => {
 
   it('names a target as it is called now, and drops one that has left', () => {
     const live = [...notes]
-    const edit = action({ id: 'edit', say: 'Edit', targets: () => live, run: () => {} })
+    const edit = action({ id: 'edit', say: 'Edit', risk: 'safe', targets: () => live, run: () => {} })
     const rolling = new Rolling(new Lifetime())
     rolling.add(edit, 'a')
     rolling.add(edit, 'b')
