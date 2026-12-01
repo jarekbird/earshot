@@ -30,8 +30,8 @@ function service(...answers: Array<Response | Error>) {
   return { sent, cloud: earshotCloud({ host: 'https://alerts.example/', app: 'app_trader', fetch: fetcher }) }
 }
 
-const pairing = { id: 'pair_1', secret: 'the pairing secret' }
-const asked = { id: 'pair_1', secret: 'the pairing secret', code: '12345678', expiresAt: 1_800_000_000_000 }
+const pairing = { id: 'pair_1', secret: 'the-pairing-secret' }
+const asked = { id: 'pair_1', secret: 'the-pairing-secret', code: '12345678', expiresAt: 1_800_000_000_000 }
 
 it('asks for a pairing for the app it names, and gives the code with the pairing it belongs to', async () => {
   const { sent, cloud } = service(json(asked, 201))
@@ -44,7 +44,7 @@ it('asks for a pairing for the app it names, and gives the code with the pairing
 it('asks after a pairing with its secret, in a header, and reads its state', async () => {
   const { sent, cloud } = service(json({ state: 'waiting' }), json({ state: 'paired' }), json({ state: 'expired' }))
   expect([await cloud.state(pairing), await cloud.state(pairing), await cloud.state(pairing)]).toEqual(['waiting', 'paired', 'expired'])
-  expect(sent[0]).toMatchObject({ method: 'GET', url: 'https://alerts.example/v1/pairings/pair_1', key: 'Bearer the pairing secret' })
+  expect(sent[0]).toMatchObject({ method: 'GET', url: 'https://alerts.example/v1/pairings/pair_1', key: 'Bearer the-pairing-secret' })
 })
 
 it('calls a pairing gone once the service no longer knows its secret, as when the phone removed it', async () => {
@@ -66,7 +66,7 @@ it('sends a test through the pairing and says whether it reached a phone', async
   expect(sent[0]).toMatchObject({
     method: 'POST',
     url: 'https://alerts.example/v1/pairings/pair_1/tests',
-    key: 'Bearer the pairing secret',
+    key: 'Bearer the-pairing-secret',
   })
 })
 
@@ -110,4 +110,48 @@ it('carries a pairing secret only to a service named with https, plain only on t
   expect(() => earshotCloud({ host: 'http://alerts.example', app: 'app_trader' })).toThrow('https')
   expect(() => earshotCloud({ host: 'https://alerts.example/?x=1', app: 'app_trader' })).toThrow('address alone')
   expect(() => earshotCloud({ host: 'http://127.0.0.1:8787', app: 'app_trader' })).not.toThrow()
+})
+
+it('names its service by address and app, so a pairing kept for one is never shown to another', () => {
+  const named = (host: string, app: string) => earshotCloud({ host, app, fetch: async () => json({}) }).service
+  expect(named('https://alerts.example/', 'app_trader')).toBe('https://alerts.example app_trader')
+  expect(named('https://alerts.example', 'app_other')).not.toBe(named('https://alerts.example', 'app_trader'))
+  expect(named('https://other.example', 'app_trader')).not.toBe(named('https://alerts.example', 'app_trader'))
+})
+
+it('fails with words of its own when the request cannot be made, carrying nothing the failure held', async () => {
+  const marker = 'secret-marker'
+  const cloud = earshotCloud({
+    host: 'https://alerts.example',
+    app: 'app_trader',
+    fetch: async () => {
+      throw new TypeError(`Invalid header value: Bearer ${marker}`, { cause: marker })
+    },
+  })
+  const failure: Error = await cloud.unpair({ id: 'pair_1', secret: marker }).then(
+    () => new Error('it did not fail'),
+    (error: Error) => error,
+  )
+  expect(failure.message).toBe('The alerts service could not be reached.')
+  expect(failure.cause).toBeUndefined()
+  expect(JSON.stringify({ ...failure, message: failure.message })).not.toContain(marker)
+})
+
+it.each([
+  ['an id that leaves its path', { ...asked, id: '..' }],
+  ['an empty id', { ...asked, id: '' }],
+  ['an empty secret', { ...asked, secret: '' }],
+  ['a secret no header can carry', { ...asked, secret: 'two\nlines' }],
+  ['a time that never comes', { ...asked, expiresAt: 1e400 }],
+])('takes no pairing with %s (E14)', async (_, answer) => {
+  const { cloud } = service(new Response(JSON.stringify(answer).replace('"expiresAt":null', '"expiresAt":1e400'), { status: 201 }))
+  await expect(cloud.pair()).rejects.toThrow('did not answer')
+})
+
+it('sends nothing for a pairing it could not have given, as one read back from a store', async () => {
+  const { sent, cloud } = service()
+  await expect(cloud.state({ id: '../alerts', secret: 'x' })).rejects.toThrow('not a pairing')
+  await expect(cloud.test({ id: 'pair_1', secret: '' })).rejects.toThrow('not a pairing')
+  await expect(cloud.unpair({ id: 'pair 1', secret: 'x' })).rejects.toThrow('not a pairing')
+  expect(sent).toEqual([])
 })

@@ -1,4 +1,4 @@
-import type { Alerts, PairingState } from '../alerts.js'
+import type { Alerts, Pairing, PairingState } from '../alerts.js'
 import type { Lifetime } from '../lifetime.js'
 import { relayAddress } from '../relayAddress.js'
 
@@ -11,6 +11,11 @@ export interface EarshotCloudOptions {
 const TIMEOUT_MS = 12_000
 const STATES: readonly unknown[] = ['waiting', 'paired', 'expired'] satisfies PairingState[]
 const UNREAD = 'The alerts service did not answer as it should.'
+const UNREACHED = 'The alerts service could not be reached.'
+const ID = /^[\w-]{1,128}$/
+const SECRET = /^[\x21-\x7e]{1,1024}$/
+const usable = (id: unknown, secret: unknown): boolean =>
+  typeof id === 'string' && ID.test(id) && typeof secret === 'string' && SECRET.test(secret)
 
 class Refused extends Error {
   constructor(readonly status: number) {
@@ -27,16 +32,21 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
 
   const call = async (method: string, path: string, life: Lifetime | undefined, secret?: string, body?: unknown) => {
     const timeout = AbortSignal.timeout(TIMEOUT_MS)
-    const response = await fetcher(`${base}${path}`, {
-      method,
-      headers: {
-        ...(secret ? { authorization: `Bearer ${secret}` } : {}),
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
-      },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-      redirect: 'manual',
-      signal: life ? AbortSignal.any([life.signal, timeout]) : timeout,
-    })
+    let response: Response
+    try {
+      response = await fetcher(`${base}${path}`, {
+        method,
+        headers: {
+          ...(secret ? { authorization: `Bearer ${secret}` } : {}),
+          ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        redirect: 'manual',
+        signal: life ? AbortSignal.any([life.signal, timeout]) : timeout,
+      })
+    } catch {
+      throw new Error(UNREACHED)
+    }
     if (!response.ok) {
       await response.body?.cancel().catch(() => {})
       throw new Refused(response.status)
@@ -48,23 +58,28 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
     }
   }
   const gone = (error: unknown) => error instanceof Refused && error.status === 401
+  const of = (pairing: Pairing) => {
+    if (!usable(pairing.id, pairing.secret)) throw new Error('This is not a pairing the alerts service gave.')
+    return `/v1/pairings/${pairing.id}`
+  }
 
   return {
+    service: `${base} ${app}`,
     async pair(life) {
       const { id, secret, code, expiresAt } = await call('POST', '/v1/pairings', life, undefined, { app })
       if (
-        typeof id !== 'string' ||
-        typeof secret !== 'string' ||
+        !usable(id, secret) ||
         typeof code !== 'string' ||
         !/^\d{8}$/.test(code) ||
-        typeof expiresAt !== 'number'
+        typeof expiresAt !== 'number' ||
+        !Number.isFinite(expiresAt)
       )
         throw new Error(UNREAD)
-      return { pairing: { id, secret }, code, expiresAt }
+      return { pairing: { id: id as string, secret: secret as string }, code, expiresAt }
     },
     async state(pairing, life) {
       try {
-        const { state } = await call('GET', `/v1/pairings/${encodeURIComponent(pairing.id)}`, life, pairing.secret)
+        const { state } = await call('GET', of(pairing), life, pairing.secret)
         if (!STATES.includes(state)) throw new Error(UNREAD)
         return state as PairingState
       } catch (error) {
@@ -73,13 +88,13 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
       }
     },
     async test(pairing, life) {
-      const { sent } = await call('POST', `/v1/pairings/${encodeURIComponent(pairing.id)}/tests`, life, pairing.secret)
+      const { sent } = await call('POST', `${of(pairing)}/tests`, life, pairing.secret)
       if (sent !== 0 && sent !== 1) throw new Error(UNREAD)
       return sent === 1
     },
     async unpair(pairing, life) {
       try {
-        await call('DELETE', `/v1/pairings/${encodeURIComponent(pairing.id)}`, life, pairing.secret)
+        await call('DELETE', of(pairing), life, pairing.secret)
       } catch (error) {
         if (!gone(error)) throw error
       }

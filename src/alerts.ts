@@ -18,6 +18,7 @@ export interface PairingCode {
 export type PairingState = 'waiting' | 'paired' | 'expired' | 'gone'
 
 export interface Alerts {
+  readonly service: string
   pair(life?: Lifetime): Promise<PairingCode>
   state(pairing: Pairing, life?: Lifetime): Promise<PairingState>
   test(pairing: Pairing, life?: Lifetime): Promise<boolean>
@@ -39,7 +40,7 @@ export interface AlertsScreenOptions {
   alerts: Alerts
   store: Store
   redraw: () => void
-  changed?: (pairing: Pairing | null) => void
+  changed?: (id: string | null) => void
   key?: string
   words?: Partial<AlertsWords>
 }
@@ -70,7 +71,7 @@ function kept(saved: string | null): Pairing | null {
   if (saved === null) return null
   try {
     const { id, secret } = JSON.parse(saved) as Partial<Pairing>
-    return typeof id === 'string' && typeof secret === 'string' ? { id, secret } : null
+    return typeof id === 'string' && id && typeof secret === 'string' && secret ? { id, secret } : null
   } catch {
     return null
   }
@@ -78,11 +79,13 @@ function kept(saved: string | null): Pairing | null {
 
 export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = KEY, words: given }: AlertsScreenOptions): Screen {
   const words = { ...WORDS, ...given }
+  const where = `${key} ${alerts.service}`
   let showing: Showing = { kind: 'asking' }
   let screen: Lifetime | undefined
   let attempt: Lifetime | undefined
 
-  const show = (next: Showing) => {
+  const show = (life: Lifetime, next: Showing) => {
+    if (life.ended) return
     showing = next
     redraw()
   }
@@ -92,64 +95,95 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
     return attempt
   }
 
-  const paired = async (life: Lifetime, pairing: Pairing) => {
-    await life.guard(store.set(key, JSON.stringify(pairing)))
-    show({ kind: 'paired', pairing })
-    changed(pairing)
+  const commit = async (pairing: Pairing) => {
+    await store.set(where, JSON.stringify(pairing))
+    changed(pairing.id)
+  }
+  const forget = async () => {
+    await store.remove(where)
+    changed(null)
+  }
+  const abandon = async (code: PairingCode) => {
+    const state = await alerts.state(code.pairing).catch(() => 'waiting' as const)
+    if (state === 'paired') await commit(code.pairing)
+    else if (state === 'waiting') await alerts.unpair(code.pairing)
   }
 
   const waitFor = (life: Lifetime, code: PairingCode) => {
-    show({ kind: 'waiting', code })
-    let used = false
-    life.own(() => {
-      if (!used) alerts.unpair(code.pairing).catch(() => {})
-    })
+    show(life, { kind: 'waiting', code })
+    let settled = false
     let checking = false
-    const timer = life.interval(() => {
-      if (checking) return
+    life.own(() => {
+      if (!settled) abandon(code).catch(() => {})
+    })
+    const settle = () => {
+      settled = true
+      timer.cancel()
+    }
+    const check = async () => {
+      if (checking || settled) return
+      if (Date.now() >= code.expiresAt) {
+        settle()
+        return show(life, { kind: 'expired' })
+      }
       checking = true
-      life
-        .guard(alerts.state(code.pairing, life))
-        .then(
-          async state => {
-            if (state === 'waiting') return
-            used = true
-            timer.cancel()
-            if (state === 'paired') await paired(life, code.pairing)
-            else show({ kind: 'expired' })
-          },
-          () => {},
-        )
-        .catch(() => void (life.ended || show({ kind: 'failed' })))
-        .finally(() => (checking = false))
-    }, CHECK_MS)
+      let state: PairingState
+      try {
+        state = await life.guard(alerts.state(code.pairing, life))
+      } catch {
+        return
+      } finally {
+        checking = false
+      }
+      if (state === 'waiting' || settled) return
+      settle()
+      if (state !== 'paired') return show(life, { kind: 'expired' })
+      try {
+        await commit(code.pairing)
+      } catch {
+        alerts.unpair(code.pairing).catch(() => {})
+        return show(life, { kind: 'failed' })
+      }
+      show(life, { kind: 'paired', pairing: code.pairing })
+    }
+    const timer = life.interval(() => void check(), CHECK_MS)
   }
 
   const ask = async () => {
     const life = begin()
     if (!life) return
-    show({ kind: 'asking' })
+    show(life, { kind: 'asking' })
+    let code: PairingCode
     try {
-      waitFor(life, await life.guard(alerts.pair(life)))
+      code = await alerts.pair(life)
     } catch {
-      if (!life.ended) show({ kind: 'failed' })
+      return show(life, { kind: 'failed' })
     }
+    if (life.ended) return void abandon(code).catch(() => {})
+    waitFor(life, code)
   }
 
-  const load = async (life: Lifetime) => {
+  const load = async () => {
+    const life = begin()
+    if (!life) return
     let pairing: Pairing | null
     try {
-      pairing = kept(await life.guard(store.get(key)))
+      pairing = kept(await life.guard(store.get(where)))
     } catch {
-      return void (life.ended || show({ kind: 'failed' }))
+      return show(life, { kind: 'failed' })
     }
     if (!pairing) return ask()
-    show({ kind: 'paired', pairing })
-    const state = await life.guard(alerts.state(pairing, life)).catch(() => 'paired' as const)
+    show(life, { kind: 'paired', pairing })
+    changed(pairing.id)
+    let state: PairingState
+    try {
+      state = await life.guard(alerts.state(pairing, life))
+    } catch {
+      return
+    }
     if (state === 'paired' || state === 'waiting') return
-    await life.guard(store.remove(key)).catch(() => {})
-    changed(null)
-    await ask()
+    await forget().catch(() => {})
+    if (!life.ended) await ask()
   }
 
   const pairingOf = () => (showing.kind === 'paired' ? showing.pairing : null)
@@ -171,9 +205,15 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
     blocked: () => (pairingOf() ? null : 'Not paired yet'),
     run: async () => {
       const pairing = pairingOf()
-      if (!pairing || !screen) return
-      const sent = await screen.guard(alerts.test(pairing, screen)).catch(() => false)
-      if (pairingOf() === pairing) show({ kind: 'paired', pairing, tested: sent })
+      const life = screen
+      if (!pairing || !life) return
+      let sent = false
+      try {
+        sent = await life.guard(alerts.test(pairing, life))
+      } catch {
+        if (life.ended) return
+      }
+      if (pairingOf() === pairing) show(life, { kind: 'paired', pairing, tested: sent })
     },
   })
 
@@ -185,11 +225,12 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
     blocked: () => (pairingOf() ? null : 'Not paired yet'),
     run: async () => {
       const pairing = pairingOf()
-      if (!pairing || !screen) return
-      await screen.guard(alerts.unpair(pairing, screen))
-      await screen.guard(store.remove(key))
-      changed(null)
-      await ask()
+      const life = screen
+      if (!pairing || !life) return
+      attempt?.end()
+      await alerts.unpair(pairing)
+      await forget()
+      if (!life.ended) await ask()
     },
   })
 
@@ -220,7 +261,7 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
         screen = undefined
         attempt = undefined
       })
-      void load(life).catch(() => {})
+      void load().catch(() => {})
     },
   }
 }
@@ -228,6 +269,7 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
 export function scriptedAlerts(states: readonly PairingState[]): Alerts {
   let asked = 0
   return {
+    service: 'scripted',
     async pair() {
       asked = 0
       return { pairing: { id: 'pair_scripted', secret: 'scripted' }, code: '12345678', expiresAt: Date.now() + 600_000 }

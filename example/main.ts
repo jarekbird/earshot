@@ -32,7 +32,6 @@ import {
   type Audio,
   type LiveState,
   type NavigatorModel,
-  type Pairing,
   type PairingState,
   type Speaker,
 } from 'earshot'
@@ -80,8 +79,8 @@ const alerts: Alerts | undefined = scriptedStates
     ? earshotCloud({ host: EARSHOT_CLOUD, app: EARSHOT_CLOUD_APP })
     : undefined
 const pairingNote = document.getElementById('pairing')!
-const paired = (pairing: Pairing | null) => {
-  pairingNote.textContent = pairing ? `Paired. A server sends this app's alerts to ${pairing.id}.` : 'Not paired.'
+const paired = (id: string | null) => {
+  pairingNote.textContent = id ? `Paired. A server sends this app's alerts to ${id}.` : 'Not paired.'
 }
 
 const life = new Lifetime()
