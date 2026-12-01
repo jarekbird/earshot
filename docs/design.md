@@ -698,8 +698,10 @@ first notification) and allowed it.
   and the app's store, to ask after the pairing, test it and remove it. Two unlike apps use it alike: one that watches a price and one that runs a long job each open the screen once,
   hand the `id` to their server, and their server alerts when its own work says so. What an alert says, and when, is
   the app's: Earshot only pairs.
-- **The transport is `Alerts`**, four calls an app can replace (E2): `pair`, `state`, `test` and `unpair`, and the
-  name of its service. The screen keeps a pairing under that name, so a pairing and its secret never reach another
+- **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
+  and the name of its service. `drop` removes a pairing only while no phone has typed its code, in one step at the
+  service, so a code left behind can never take a pairing the phone just made with it. The screen keeps a pairing
+  under the app's key and that name, written apart so that no two of them read the same, so a pairing and its secret never reach another
   service, and a demo with the stand-in never touches a real pairing.
   `earshotCloud` (`src/cloud`, the third folder that may open a connection) is the hosted service's;
   `scriptedAlerts` stands in for it in tests and demos (E4). The app names the service's address and its own public
@@ -729,16 +731,24 @@ first notification) and allowed it.
   kept pairing each end when the next begins, so a late answer about a pairing that was replaced touches nothing.
   What the wearer has done is kept whatever the screen does next: a pairing the phone made is saved and given to the
   app even when the screen was left before the screen saw it, and the app hears `null` only once the service has
-  removed a pairing. Every input is an
+  removed a pairing. Writes to the store take turns, and a step that was left behind writes only where it still
+  owns the place: a pairing found after the screen was left is saved only when no other pairing has been kept
+  since (one that has been is the wearer's newer choice, and the late one is unpaired), and a removal removes only
+  the pairing it was for. What `changed` throws or rejects with is the app's, and changes nothing of the pairing.
+  A step that cannot read the service's answer changes nothing at the service (E14). Every input is an
   action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
   nothing is paired, and Unpair asks first (E21).
 
-- **What the screen starts ends with it (E7).** Leaving it stops the checks. A code is then asked after once more: a
-  phone that typed it keeps its pairing, and a code nobody typed is dropped at the service, so it cannot pair a phone
-  after the wearer has gone. A code the service gives only after the screen was left is dropped too. When the service
-  cannot be reached to drop a code, the code runs out there in ten minutes. A new code drops the one before.
-- **The code is on the glasses**, so the build the simulator tests make writes it to the console with each frame,
-  as it writes what live speech heard. The packed build writes no frames.
+- **What the screen starts ends with it (E7).** Leaving it stops the checks and drops the code: a phone that typed
+  it keeps its pairing, and a code nobody typed cannot pair a phone after the wearer has gone. A code the service
+  gives only after the screen was left is dropped too; asking for one is not cut short, so its answer comes and can
+  be dropped. When the service cannot be reached, the code runs out there in ten minutes. A new code drops the one
+  before, and a code that ran out on the glasses is dropped as well, so a phone that typed it just in time keeps it.
+- **A failure says only the screen's own words.** An unpair the service refused fails with the screen's words and
+  nothing of the transport's error, which may hold the secret; once the screen is gone it says nothing.
+- **The code is on the glasses**, so `trace` writes it to the console with each frame, as it writes what live speech
+  heard: a trace writes all the glasses show, which is what the simulator tests read the code from. So it is for a
+  build for tests only, as the README says; the example's packed build writes no frames.
 - **A test is fixed words.** The service pushes "Alerts from this app reach your phone." under the app's name, three
   a minute, so a glasses app with no server can check the way, and the test can say nothing else.
 - Not tried yet: the Even app's web view reaching the service (the service answers any page's first check, as the

@@ -190,6 +190,7 @@ describe('the example app in the real Even Hub simulator', () => {
       })
     })
     await new Promise<void>(done => service.listen(0, '127.0.0.1', done))
+    onTestFinished(() => void service.close())
     const bundle = await build({
       entryPoints: ['example/main.ts'],
       tsconfig: 'tsconfig.json',
@@ -211,10 +212,7 @@ describe('the example app in the real Even Hub simulator', () => {
       response.end(wanted ? bundle.outputFiles[0].text : page)
     })
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    onTestFinished(() => {
-      server.close()
-      service.close()
-    })
+    onTestFinished(() => void server.close())
     const sim = await Simulator.start({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/#`, limitSeconds: 300 })
     onTestFinished(() => sim.stop())
     await sim.shows('Earshot example', 60_000)

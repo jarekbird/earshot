@@ -148,10 +148,29 @@ it.each([
   await expect(cloud.pair()).rejects.toThrow('did not answer')
 })
 
-it('sends nothing for a pairing it could not have given, as one read back from a store', async () => {
+it('sends nothing for a pairing it could not have given, as one read back from a store, and calls such a pairing gone', async () => {
   const { sent, cloud } = service()
-  await expect(cloud.state({ id: '../alerts', secret: 'x' })).rejects.toThrow('not a pairing')
+  expect(await cloud.state({ id: '../alerts', secret: 'x' })).toBe('gone')
+  await expect(cloud.drop({ id: 'pair_1', secret: 'a b' })).rejects.toThrow('not a pairing')
   await expect(cloud.test({ id: 'pair_1', secret: '' })).rejects.toThrow('not a pairing')
   await expect(cloud.unpair({ id: 'pair 1', secret: 'x' })).rejects.toThrow('not a pairing')
   expect(sent).toEqual([])
+})
+
+it('drops a code only while no phone has typed it, and says whether it was dropped or is paired', async () => {
+  const { sent, cloud } = service(
+    json({ state: 'dropped' }),
+    json({ state: 'paired' }),
+    json({ error: 'Not this pairing.' }, 401),
+    json({ state: 'maybe' }),
+  )
+  expect(await cloud.drop(pairing)).toBe('dropped')
+  expect(await cloud.drop(pairing)).toBe('paired')
+  expect(await cloud.drop(pairing)).toBe('dropped')
+  await expect(cloud.drop(pairing)).rejects.toThrow('did not answer')
+  expect(sent[0]).toMatchObject({
+    method: 'DELETE',
+    url: 'https://alerts.example/v1/pairings/pair_1/code',
+    key: 'Bearer the-pairing-secret',
+  })
 })

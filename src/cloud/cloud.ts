@@ -78,12 +78,23 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
       return { pairing: { id: id as string, secret: secret as string }, code, expiresAt }
     },
     async state(pairing, life) {
+      if (!usable(pairing.id, pairing.secret)) return 'gone'
       try {
         const { state } = await call('GET', of(pairing), life, pairing.secret)
         if (!STATES.includes(state)) throw new Error(UNREAD)
         return state as PairingState
       } catch (error) {
         if (gone(error)) return 'gone'
+        throw error
+      }
+    },
+    async drop(pairing, life) {
+      try {
+        const { state } = await call('DELETE', `${of(pairing)}/code`, life, pairing.secret)
+        if (state !== 'dropped' && state !== 'paired') throw new Error(UNREAD)
+        return state
+      } catch (error) {
+        if (gone(error)) return 'dropped'
         throw error
       }
     },
