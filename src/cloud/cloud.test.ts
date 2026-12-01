@@ -71,7 +71,7 @@ it('sends a test through the pairing and says whether it reached a phone', async
 })
 
 it('removes a pairing, and takes one the service no longer knows as removed', async () => {
-  const { sent, cloud } = service(json({}), json({ error: 'Not this pairing.' }, 401))
+  const { sent, cloud } = service(json({ state: 'removed' }), json({ error: 'Not this pairing.' }, 401))
   await cloud.unpair(pairing)
   await cloud.unpair(pairing)
   expect(sent.map(call => `${call.method} ${call.url}`)).toEqual(Array(2).fill('DELETE https://alerts.example/v1/pairings/pair_1'))
@@ -173,4 +173,14 @@ it('drops a code only while no phone has typed it, and says whether it was dropp
     url: 'https://alerts.example/v1/pairings/pair_1/code',
     key: 'Bearer the-pairing-secret',
   })
+})
+
+it('takes a pairing as removed only when the service says removed (E14)', async () => {
+  const { cloud } = service(json({ state: 'paired' }, 202), json({}))
+  await expect(cloud.unpair(pairing)).rejects.toThrow('did not answer')
+  await expect(cloud.unpair(pairing)).rejects.toThrow('did not answer')
+})
+
+it('names Earshot as the phone app a code is typed into', () => {
+  expect(earshotCloud({ host: 'https://alerts.example', app: 'app_trader' }).phoneApp).toBe('Earshot')
 })

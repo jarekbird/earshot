@@ -65,6 +65,7 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
 
   return {
     service: `${base} ${app}`,
+    phoneApp: 'Earshot',
     async pair(life) {
       const { id, secret, code, expiresAt } = await call('POST', '/v1/pairings', life, undefined, { app })
       if (
@@ -104,11 +105,14 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
       return sent === 1
     },
     async unpair(pairing, life) {
+      let said: Record<string, unknown>
       try {
-        await call('DELETE', of(pairing), life, pairing.secret)
+        said = await call('DELETE', of(pairing), life, pairing.secret)
       } catch (error) {
-        if (!gone(error)) throw error
+        if (gone(error)) return
+        throw error
       }
+      if (said.state !== 'removed') throw new Error(UNREAD)
     },
   }
 }

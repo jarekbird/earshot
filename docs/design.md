@@ -699,7 +699,7 @@ first notification) and allowed it.
   hand the `id` to their server, and their server alerts when its own work says so. What an alert says, and when, is
   the app's: Earshot only pairs.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
-  and the name of its service. `drop` removes a pairing only while no phone has typed its code, in one step at the
+  the name of its service, and the name of the phone app its codes are typed into, which the screen names. `drop` removes a pairing only while no phone has typed its code, in one step at the
   service, so a code left behind can never take a pairing the phone just made with it. The screen keeps a pairing
   under the app's key and that name, written apart so that no two of them read the same, so a pairing and its secret never reach another
   service, and a demo with the stand-in never touches a real pairing.
@@ -725,17 +725,23 @@ first notification) and allowed it.
 
   A screen with a kept pairing opens on paired, tells the app its id again, and asks the service once whether the
   pairing is still there. A check that fails while waiting is let go: the next one, three seconds on, may reach the
-  service. A code says it ran out at the time the service gave, whether or not the service answers.
+  service. A code says it ran out at the very time the service gave, whether or not the service answers.
 
 - **Each step of the screen runs in a lifetime of its own (E7).** Asking for a code, waiting for it and checking a
   kept pairing each end when the next begins, so a late answer about a pairing that was replaced touches nothing.
   What the wearer has done is kept whatever the screen does next: a pairing the phone made is saved and given to the
   app even when the screen was left before the screen saw it, and the app hears `null` only once the service has
-  removed a pairing. Writes to the store take turns, and a step that was left behind writes only where it still
-  owns the place: a pairing found after the screen was left is saved only when no other pairing has been kept
-  since (one that has been is the wearer's newer choice, and the late one is unpaired), and a removal removes only
-  the pairing it was for. What `changed` throws or rejects with is the app's, and changes nothing of the pairing.
-  A step that cannot read the service's answer changes nothing at the service (E14). Every input is an
+  removed a pairing. Each asking for a code is numbered. Writes to the store take turns, and a step that was left
+  behind writes only where it still owns the place: a pairing is saved unless one from a later asking has been
+  saved (that one is the wearer's newer choice, and the late one is unpaired), a pairing that replaces another in
+  the store unpairs the other, and a removal removes only the pairing it was for. A kept pairing is told to the app
+  only while the store still holds it. The app is told one change at a time, in the order they happened, and the
+  screen waits for what `changed` returns before the next; what it throws or rejects with is the app's, and changes
+  nothing of the pairing. A step that cannot read the service's answer changes nothing at the service (E14), and an
+  unpair counts only when the service says the pairing is removed.
+- **Each showing of the screen is its own.** The same screen may be opened over itself, as any screen may; each
+  showing keeps its own code and checks, and the one under goes on working when the one over it is left. A second
+  Unpair waits for the first. Every input is an
   action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
   nothing is paired, and Unpair asks first (E21).
 
