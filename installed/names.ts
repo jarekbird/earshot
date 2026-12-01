@@ -24,6 +24,7 @@ export const NAMES: Record<string, string> = {
   life: `declare const life: ${E}.Lifetime`,
   glasses: `declare const glasses: ${E}.Glasses`,
   router: `declare const router: ${E}.Router`,
+  shell: `declare const shell: ${E}.Shell`,
   bridge: `declare const bridge: ${E}.EvenStorage`,
   takeNote: `declare const takeNote: ${E}.Agent`,
   send: `declare const send: ${E}.Agent`,

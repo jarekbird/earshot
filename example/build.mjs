@@ -1,16 +1,22 @@
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { build, context } from 'esbuild'
-import { relayAddress } from './address.mjs'
+import { cloud, relayAddress } from './address.mjs'
 
 const here = (...path) => join(import.meta.dirname, ...path)
 const relay = relayAddress(process.env.EARSHOT_RELAY)
+const alerts = cloud(process.env.EARSHOT_CLOUD, process.env.EARSHOT_CLOUD_APP)
 const options = {
   entryPoints: [here('main.ts')],
   bundle: true,
   format: 'esm',
   minify: true,
-  define: { EARSHOT_RELAY: JSON.stringify(relay), EARSHOT_TRACE: 'false' },
+  define: {
+    EARSHOT_RELAY: JSON.stringify(relay),
+    EARSHOT_TRACE: 'false',
+    EARSHOT_CLOUD: JSON.stringify(alerts.host),
+    EARSHOT_CLOUD_APP: JSON.stringify(alerts.app),
+  },
   outfile: here('dist/main.js'),
   logLevel: 'error',
 }
@@ -20,11 +26,24 @@ mkdirSync(here('build'), { recursive: true })
 cpSync(here('index.html'), here('dist/index.html'))
 const manifest = JSON.parse(readFileSync(here('app.json'), 'utf8'))
 manifest.version = JSON.parse(readFileSync(here('package.json'), 'utf8')).version
-if (relay) {
+const reached = [
+  ...(relay
+    ? [
+        {
+          says: "Sends your voice commands, and what the Listen screen hears, to this app's server, which turns them into words and actions.",
+          hosts: [new URL(relay).origin, new URL(relay).origin.replace(/^http/, 'ws')],
+        },
+      ]
+    : []),
+  ...(alerts.host
+    ? [{ says: 'Pairs your phone with the alerts service, so alerts reach the glasses.', hosts: [new URL(alerts.host).origin] }]
+    : []),
+]
+if (reached.length) {
   manifest.permissions.unshift({
     name: 'network',
-    desc: "Sends your voice commands, and what the Listen screen hears, to this app's server, which turns them into words and actions.",
-    whitelist: [new URL(relay).origin, new URL(relay).origin.replace(/^http/, 'ws')],
+    desc: reached.map(one => one.says).join(' '),
+    whitelist: reached.flatMap(one => one.hosts),
   })
 }
 writeFileSync(here('build/app.json'), `${JSON.stringify(manifest, null, 2)}\n`)

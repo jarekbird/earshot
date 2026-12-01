@@ -53,6 +53,7 @@ npm run sim    # in a second terminal: Even's simulator, on that address
 - `main.ts` is the app: its actions, its screens and what it does with the words. `app.json` is what the Even Hub reads; give it your own `package_id` and `name`. `package.json` has the version, which the build writes into the app.
 - `npm run typecheck` checks the types, `npm run check` runs the store check below on what was built, and `npm run pack` makes the package for the Even Hub in `build/`, which Even's own `evenhub` command then creates the app from or uploads.
 - For voice from a real service, run the relay below and build with its address: `EARSHOT_RELAY=https://relay.example.com npm run build`. `worker.ts` and `wrangler.toml` are that relay as a Cloudflare Worker.
+- For alerts, build with the address of the alerts service and your app's id there: `EARSHOT_CLOUD=https://alerts.example.com EARSHOT_CLOUD_APP=app_... npm run build`. The home screen then has an Alerts action. To try its screen with no service, open `http://127.0.0.1:5173/#alerts=waiting|paired`: each check of the code gets the next of those states, and the last one for good.
 
 ## Actions
 
@@ -513,6 +514,48 @@ const forTests = createStore([memoryPlace()])
 - Changes to one key land in the order they were made.
 - Text an app saved under the same key before it used Earshot is read as it is.
 - A place is `{ read, write }`, so an app can add its own.
+
+## Alerts
+
+An app on the glasses runs only while it is open in front. To reach the wearer when it is not, your server sends an alert to their phone, and the phone shows it as an ordinary notification, which the glasses show whatever is in front. The wearer pairs once: your app shows a code, and they type it into Earshot, a web app on their phone.
+
+```ts
+import { action, alertsScreen, createStore, earshotCloud, evenPlace, webPlace } from 'earshot'
+
+const alerts = earshotCloud({ host: 'https://alerts.example.com', app: 'app_yourapp' })
+const store = createStore([evenPlace(bridge), webPlace()])
+
+const pair = action({
+  id: 'alerts',
+  say: 'Alerts',
+  risk: 'safe',
+  run: () =>
+    router.open(
+      alertsScreen({
+        alerts,
+        store,
+        redraw: () => shell.redraw(),
+        changed: paired => void fetch(`${myServer}/alerts`, { method: 'POST', body: JSON.stringify({ to: paired?.id ?? null }) }),
+      }),
+    ),
+})
+```
+
+Your server then sends an alert to that pairing, with the server key the service gave your app:
+
+```sh
+curl -X POST https://alerts.example.com/v1/alerts -H "authorization: Bearer $SERVER_KEY" \
+  -H 'content-type: application/json' -d '{"to": "pair_...", "text": "The build finished."}'
+```
+
+- The screen asks the service for a code and shows it. It checks every three seconds whether a phone has typed it, and once one has it keeps the pairing in your store (`earshot.alerts`) and tells `changed`. Opened again, it shows the pairing it kept, and checks that the phone has not removed it; if it has, `changed` hears `null` and the screen shows a new code.
+- Leaving the screen stops the checks and drops a code nobody typed. A code is good for ten minutes; one that ran out says so, and "New code" in Even's menu gets another. "Send a test alert" sends fixed words to the paired phone, and "Unpair" asks first, then stops this app's alerts.
+- `changed` is where your app hands the pairing's `id` to your server, which is the only part that sends alerts. The `secret` stays on the glasses: the screen uses it to ask after the pairing, test it and remove it.
+- The answer to an alert says `sent: 1`, or `sent: 0` when no phone is paired or the phone is gone. An alert is at most 1,000 bytes of text, thirty a minute for one user. The service shows it under your app's name.
+- List the service's address in your app's `network` whitelist. Earshot holds no address of its own (E2).
+- Once, on the phone: Earshot's notifications must be on, and the Even app must allow Earshot under its notifications. It lists Earshot only after Earshot's first notification, so Earshot's own test comes first.
+- `Alerts` is an interface of four calls, so an app can bring its own service. `scriptedAlerts(['waiting', 'paired'])` stands in for one in tests and demos (E4).
+- `words` changes the screen's few words.
 
 ## Develop
 

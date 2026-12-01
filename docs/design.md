@@ -680,6 +680,54 @@ The line, as states:
   was said.
 - Not tried yet: a deployed Worker, and live speech from inside the Even app.
 
+## Alerts (slice 7, built)
+
+An app on the glasses is a web page that runs only while it is open in front. Even's SDK (0.0.16) gives it no way to
+post a notification or to come to the front, so a server that wants the wearer's attention while another app is in
+front has no way through it. The glasses do show the phone's notifications whatever is in front. So an alert goes to
+the phone: a server sends it to a hosted service, the service pushes it to Earshot, a web app on the wearer's phone,
+and the phone shows it as any app's notification. Tried on 2026-11-30 on an iPhone: a Home Screen web app's
+notification reaches the lens over a Hub app, once the Even app has listed the web app (it does after the web app's
+first notification) and allowed it.
+
+- **Every app that adopts Earshot gets it at once.** The other way considered, a card drawn by whichever Earshot app
+  is in front, pays off only once one wearer runs several Earshot apps.
+- **Pairing is a code.** The glasses app asks the service for a pairing and shows its eight digits; the wearer types
+  them into Earshot on the phone. The pairing's `id` is what the app's server sends alerts to, with the server key
+  the service gave the app; the pairing's `secret` stays on the glasses, to ask after the pairing, test it and remove
+  it. Two unlike apps use it alike: one that watches a price and one that runs a long job each open the screen once,
+  hand the `id` to their server, and their server alerts when its own work says so. What an alert says, and when, is
+  the app's: Earshot only pairs.
+- **The transport is `Alerts`**, four calls an app can replace (E2): `pair`, `state`, `test` and `unpair`.
+  `earshotCloud` (`src/cloud`, the third folder that may open a connection) is the hosted service's;
+  `scriptedAlerts` stands in for it in tests and demos (E4). The app names the service's address and its own public
+  id; Earshot holds neither. The secret travels in a header, and only to a service named with `https`, plain only
+  on the same device, with the address check the relay's transports use. A redirect is followed nowhere.
+- **What the service answers is read in full or not at all (E14).** A state it does not name, or a code that is not
+  eight digits, is no answer: a check that gets one fails, and asking for a code that gets one fails.
+- **The screen** (`alertsScreen`) keeps the pairing in the app's store and tells the app (`changed`) when it pairs
+  and when it is gone. Its states:
+
+  | State   | Shows                                  | Goes on to                                                |
+  | ------- | -------------------------------------- | --------------------------------------------------------- |
+  | asking  | Getting a code…                        | waiting with the code, or failed                          |
+  | waiting | Open Earshot on your phone and type it | paired, or expired when the service says the code ran out |
+  | paired  | Alerts from this app reach your phone  | asking, after Unpair or when the phone removed it         |
+  | expired | The code ran out                       | asking, on New code                                       |
+  | failed  | The alerts service did not answer      | asking, on New code                                       |
+
+  A screen with a kept pairing opens on paired and asks the service once whether the pairing is still there. A
+  check that fails while waiting is let go: the next one, three seconds on, may reach the service. Every input is an
+  action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
+  nothing is paired, and Unpair asks first (E21).
+
+- **What the screen starts ends with it (E7).** Leaving it stops the checks, and a code nobody typed is dropped at
+  the service, so it cannot pair a phone after the wearer has gone. A new code drops the one before.
+- **A test is fixed words.** The service pushes "Alerts from this app reach your phone." under the app's name, three
+  a minute, so a glasses app with no server can check the way, and the test can say nothing else.
+- Not tried yet: the Even app's web view reaching the service (the service answers any page's first check, as the
+  relay does), and the screen on real glasses.
+
 ## Wake word (built with the first app that uses it, E8)
 
 A second way to start a voice command, hands-free: a spoken phrase in place of a hold. Hold and the phrase are two

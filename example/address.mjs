@@ -2,8 +2,19 @@
 const LOOPBACK = /^(?:127(?:\.\d{1,3}){3}|\[::ffff:7f[\da-f]{2}:[\da-f]{1,4}\])$/
 const onThisMachine = hostname => hostname === 'localhost' || hostname === '[::1]' || LOOPBACK.test(hostname)
 const WRONG = 'EARSHOT_RELAY is the address of your relay alone: https, with no query, no fragment and no name or password.'
+const WRONG_CLOUD = 'EARSHOT_CLOUD is the address of your alerts service alone: https, with no query, no fragment and no name or password.'
+const NO_APP = "EARSHOT_CLOUD_APP is your app's public id at the alerts service, app_ and letters, digits, _ or -."
 
-export function relayAddress(given) {
+export const relayAddress = given => alone(given, WRONG)
+
+export function cloud(address, app) {
+  const host = alone(address, WRONG_CLOUD)
+  if (!host) return { host: '', app: '' }
+  if (!/^app_[\w-]+$/.test(app ?? '')) throw new Error(NO_APP)
+  return { host, app }
+}
+
+function alone(given, WRONG) {
   if (!given) return ''
   let relay
   try {

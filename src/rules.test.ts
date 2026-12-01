@@ -27,9 +27,10 @@ it('E1: only src/glasses imports the Even SDK', () => {
   expect(breaking(/@evenrealities\//, file => file.startsWith(`glasses${sep}`))).toEqual([])
 })
 
-it('E2: only src/openrouter and src/flux open a connection', () => {
+it('E2: only src/openrouter, src/flux and src/cloud open a connection', () => {
   const connects = /\bfetch\b|\bWebSocket\b|\bXMLHttpRequest\b|\bEventSource\b|\bsendBeacon\b/
-  expect(breaking(connects, file => file.startsWith(`openrouter${sep}`) || file.startsWith(`flux${sep}`))).toEqual([])
+  const transports = ['openrouter', 'flux', 'cloud'].map(folder => `${folder}${sep}`)
+  expect(breaking(connects, file => transports.some(folder => file.startsWith(folder)))).toEqual([])
 })
 
 it('E2: the framework holds no address of its own', () => {
@@ -91,11 +92,8 @@ const NOT_IN_THE_EXAMPLE = [
   'navigator',
   'RelayError',
   'SayError',
-  'createStore',
-  'evenPlace',
   'memoryPlace',
   'StoreError',
-  'webPlace',
 ]
 
 it('E8: the example app uses every value the framework exports, but for a list that only gets shorter', () => {

@@ -78,7 +78,12 @@ describe('the example app in the real Even Hub simulator', () => {
       format: 'esm',
       write: false,
       logLevel: 'silent',
-      define: { EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`), EARSHOT_TRACE: 'true' },
+      define: {
+        EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
+        EARSHOT_TRACE: 'true',
+        EARSHOT_CLOUD: '""',
+        EARSHOT_CLOUD_APP: '""',
+      },
     })
     const script = bundle.outputFiles[0].text
     const page = readFileSync('example/index.html', 'utf8')
@@ -151,6 +156,14 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('Tap to confirm')
     await sim.input('tap')
     expect(await sim.shows('> Voice')).toEqual(['Earshot example', '> Voice', 'A long note'])
+  })
+
+  it('pairs for alerts: shows a code, then says the phone is paired once the service says so', async () => {
+    const sim = await start('&alerts=waiting|paired')
+    await sim.pick('Alerts')
+    expect(await sim.shows('1234 5678')).toEqual(['Alerts', 'Open Earshot on your phone and type', '1234 5678'])
+    await sim.shows('Alerts from this app reach your phone')
+    expect(sim.menu()).toContain('Send a test alert')
   })
 
   it('scrolls a long text, and hands taps to a screen of boxes', async () => {
@@ -243,7 +256,7 @@ describe('the example app in the real Even Hub simulator', () => {
         format: 'esm',
         write: false,
         logLevel: 'silent',
-        define: { EARSHOT_RELAY: '""', EARSHOT_TRACE: 'true' },
+        define: { EARSHOT_RELAY: '""', EARSHOT_TRACE: 'true', EARSHOT_CLOUD: '""', EARSHOT_CLOUD_APP: '""' },
         plugins: [closesFail(3)],
       })
       const page = readFileSync('example/index.html', 'utf8')
@@ -388,7 +401,12 @@ describe('the example app while its relay cannot reach the speech service', () =
       format: 'esm',
       write: false,
       logLevel: 'silent',
-      define: { EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`), EARSHOT_TRACE: 'true' },
+      define: {
+        EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
+        EARSHOT_TRACE: 'true',
+        EARSHOT_CLOUD: '""',
+        EARSHOT_CLOUD_APP: '""',
+      },
     })
     const page = readFileSync('example/index.html', 'utf8').replace('id="secret"', `id="secret" value="${PHRASE}"`)
     const server = createServer((request, response) => {

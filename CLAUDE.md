@@ -12,8 +12,8 @@ module must do is no rule: it is written in `docs/design.md` and held by its tes
 
 - **E1** Only `src/glasses` imports the Even SDK. The rest runs anywhere.
 - **E2** The framework connects only to hosts the app lists: it holds no address of its own, and only
-  `src/openrouter` and `src/flux` open a connection. Speech-to-text, live speech, the navigator's model and compaction
-  are transports an app can replace.
+  `src/openrouter`, `src/flux` and `src/cloud` open a connection. Speech-to-text, live speech, the navigator's model,
+  compaction and alerts are transports an app can replace.
 - **E3** Every action is reachable by touch. Voice is never the only way.
 - **E4** The navigator's model sits behind one interface with an offline stand-in. Tests and demos call no outside
   service.
