@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { relayAddress } from '../example/address.mjs'
+import { cloud, relayAddress } from '../example/address.mjs'
 
 describe("the relay's address, as the example's build takes it", () => {
   it.each([
@@ -24,4 +24,28 @@ describe("the relay's address, as the example's build takes it", () => {
     expect(() => relayAddress(given)).toThrow('EARSHOT_RELAY is the address of your relay alone')
     expect(() => relayAddress(given)).not.toThrow(/build-marker/)
   })
+})
+
+describe("the alerts service's address and the app's id there, as the example's build takes them", () => {
+  it('takes an https address and an app id, and no alerts at all when no address is given', () => {
+    expect(cloud('https://alerts.example/', 'app_Trader-1')).toEqual({ host: 'https://alerts.example', app: 'app_Trader-1' })
+    expect(cloud(undefined, undefined)).toEqual({ host: '', app: '' })
+    expect(cloud('', 'app_unused')).toEqual({ host: '', app: '' })
+  })
+
+  it.each(['https://alerts.example/?token=build-marker', 'http://alerts.example', 'build-marker'])(
+    'refuses the address %s, and does not say it back',
+    given => {
+      expect(() => cloud(given, 'app_x')).toThrow('EARSHOT_CLOUD is the address of your alerts service alone')
+      expect(() => cloud(given, 'app_x')).not.toThrow(/build-marker/)
+    },
+  )
+
+  it.each([undefined, '', 'build-marker', 'app_build marker'])(
+    'refuses an address with the app id %j, since no pairing could be asked for',
+    app => {
+      expect(() => cloud('https://alerts.example', app)).toThrow('EARSHOT_CLOUD_APP is')
+      expect(() => cloud('https://alerts.example', app)).not.toThrow(/build-marker/)
+    },
+  )
 })
