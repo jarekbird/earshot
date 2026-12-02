@@ -12,6 +12,7 @@ const DRAWS_MS = 10 * 60_000
 const BURST_GAP_MS = 50
 const BURST_MIN = 3
 const PENDING_MAX = 10
+const HANDLED_MS = 100
 const FRAMES_KEPT = 20
 
 type Acted = Exclude<Input['kind'], 'foreground' | 'background' | 'exit'>
@@ -108,7 +109,11 @@ export class GlassesLog {
     this.log.add('glasses.input', input.kind === 'menu' ? { kind: 'menu', item: input.item } : { kind: input.kind })
     if (input.kind === 'hold' || input.kind === 'release') return
     if (this.#inputs.length >= PENDING_MAX) this.#inputs.shift()
-    this.#inputs.push({ kind: input.kind, at: now })
+    const pending: Pending = { kind: input.kind, at: now }
+    this.#inputs.push(pending)
+    this.life.timeout(() => {
+      if (!pending.asked) this.#inputs = this.#inputs.filter(input => input !== pending)
+    }, HANDLED_MS)
     this.#burst(now)
   }
 
@@ -199,7 +204,7 @@ export class GlassesLog {
     const built = op === 'create' || op === 'rebuild'
     const changed = built && page ? { changed: changes(this.#built, page) } : {}
     if (built && ok && page) this.#built = page
-    this.log.capped(ok ? 'draw' : 'draw:failed', { max: 10, windowMs: 10_000 }, 'glasses.draw', {
+    this.log.capped(ok && ms <= SLOW_DRAW_MS ? 'draw' : 'draw:slow', { max: 10, windowMs: 10_000 }, 'glasses.draw', {
       op,
       boxes,
       ms,

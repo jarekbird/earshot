@@ -15,7 +15,7 @@ export interface CountStorage {
   deleteAll(): Promise<void>
 }
 
-export interface Usage {
+interface Usage {
   batches: number
   bytes: number
 }

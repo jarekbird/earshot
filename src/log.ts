@@ -18,12 +18,13 @@ type Value<L> = L extends 'number'
     : L extends 'text'
       ? Scrubbed
       : L extends readonly (infer W extends string)[]
-        ? W
+        ? Words<W>
         : L extends { readonly each: infer E }
           ? readonly Value<E>[]
           : L extends Schema
             ? FieldsFrom<L>
             : never
+type Words<W extends string> = string extends W ? never : {} extends Record<W, 1> ? never : W
 type Flat<T> = { [K in keyof T]: T[K] } & {}
 type Named<K> = K extends `${infer N}?` ? N : never
 type FieldsFrom<S> = Flat<
@@ -72,7 +73,7 @@ export function kind<const S extends Schema>(spec: {
   fields: S
 }): Kind<S> {
   checkSchema(spec.fields, 0)
-  return Object.freeze({ ...spec, fields: JSON.parse(JSON.stringify(spec.fields)) }) as unknown as Kind<S>
+  return Object.freeze({ ...spec, fields: frozen(JSON.parse(JSON.stringify(spec.fields))) }) as unknown as Kind<S>
 }
 
 type Kinds = Record<string, { readonly fields: Schema; readonly [declared]: true }>
@@ -208,7 +209,7 @@ const EARSHOT = {
   }),
   'voice.hold': kind({
     level: d => (d.outcome === 'noMic' ? 'warn' : 'info'),
-    fields: { outcome: ['recorded', 'short', 'silent', 'noMic', 'noVoice', 'left'], 'seconds?': 'number' },
+    fields: { outcome: ['recorded', 'short', 'silent', 'noMic', 'noVoice', 'left', 'calledOff'], 'seconds?': 'number' },
   }),
   'voice.stt': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
@@ -254,7 +255,7 @@ export interface Cap {
   windowMs: number
 }
 
-export interface Page {
+interface Page {
   window: EventTarget
   document: EventTarget & { visibilityState: string }
   navigator: { onLine: boolean; connection?: EventTarget & { type?: string; effectiveType?: string } }
@@ -268,9 +269,6 @@ export interface LogOptions<K extends Kinds> {
   groups?: Partial<Record<string, Detail>>
   maxEvents?: number
   maxDays?: number
-  page?: Page | null
-  console?: (line: string) => void
-  shareEveryMs?: number
 }
 
 type Fields<K, N extends Name<K>> = FieldsOf<All<K>[N]>
@@ -283,7 +281,7 @@ export interface Log<K extends Kinds = {}> {
   capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: Fields<K, N>): void
   changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void
   entries(): readonly LogEvent[]
-  bundle(): string
+  bundle(): Promise<string>
   share(transport: LogTransport): Share
   end(): void
 }
@@ -294,6 +292,7 @@ const MAX_NAME = 64
 export const LOG_TAG = '[earshot log]'
 export const SEGMENT_CHARS = 64_000
 const MAX_EVENT_CHARS = 4_000
+const QUIET_CHECK_MS = 100
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -321,7 +320,8 @@ const isEvent = (value: unknown): value is LogEvent => {
     typeof e.k === 'string' &&
     (e.l === 'info' || e.l === 'warn' || e.l === 'error') &&
     typeof e.d === 'object' &&
-    e.d !== null
+    e.d !== null &&
+    !Array.isArray(e.d)
   )
 }
 
@@ -348,6 +348,14 @@ function defaultPage(): Page | null {
 
 function session(): string {
   return [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+interface Prepared {
+  k: string
+  spec: AnyKind
+  own: Record<string, unknown>
+  group: Detail
+  kept: boolean
 }
 
 interface Window {
@@ -398,7 +406,6 @@ class EventLog<K extends Kinds> implements Log<K> {
   #away = false
   #wasAway = false
   #online: EventTarget | null = null
-  readonly #shareEveryMs: number
   #share: LogShare | null = null
   readonly #forgetting: { now: Promise<void> | null; owed: string | null } = { now: null, owed: null }
 
@@ -408,8 +415,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#store = createStore([options.storage ? evenPlace(options.storage) : memoryPlace()])
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
-    this.#console = options.console ?? (line => console.info(line))
-    this.#shareEveryMs = options.shareEveryMs ?? SHARE_EVERY_MS
+    this.#console = line => console.info(line)
     this.#segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
     const own = options.kinds ?? {}
     const taken = Object.keys(own).filter(k => (EARSHOT_GROUPS as readonly string[]).includes(groupOf(k)))
@@ -422,7 +428,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#groups = options.groups ?? {}
     this.#add('app.boot', { v: this.#version, preset: this.preset })
     this.loaded = this.preset === 'test' ? this.#boot([], null) : this.#load()
-    this.#watch(options.page === undefined ? defaultPage() : options.page)
+    this.#watch(defaultPage())
     this.#life.interval(() => this.#tick(), TICK_MS)
     this.#life.interval(() => this.#counts(), COUNTS_MS)
   }
@@ -432,7 +438,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: Fields<K, N>): void {
-    if (this.preset !== 'production' || !this.#keeps(k, d as Record<string, unknown>)) return this.#add(k, d as Record<string, unknown>)
+    const ready = this.#prepare(k, d as Record<string, unknown>)
+    if (this.preset !== 'production' || !ready.kept) return this.#commit(ready)
     const now = Date.now()
     const window = `${k}\u0000${key}`
     let w = this.#windows.get(window)
@@ -441,16 +448,16 @@ class EventLog<K extends Kinds> implements Log<K> {
       w = undefined
     }
     if (!w) this.#windows.set(window, (w = { start: now, n: 0, dropped: 0, cap, of: scrub(k, MAX_NAME) }))
-    if (w.n++ < cap.max) this.#add(k, d as Record<string, unknown>)
+    if (w.n++ < cap.max) this.#commit(ready)
     else w.dropped++
   }
 
   changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void {
-    const spec = this.#kinds[k]
-    const value = JSON.stringify(spec ? project(d, spec.fields) : d)
+    const ready = this.#prepare(k, d as Record<string, unknown>)
+    const value = JSON.stringify(ready.own)
     if (this.#last.get(`${k}|${key}`) === value) return
     this.#last.set(`${k}|${key}`, value)
-    this.#add(k, d as Record<string, unknown>)
+    this.#commit(ready)
   }
 
   entries(): readonly LogEvent[] {
@@ -458,7 +465,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#events
   }
 
-  bundle(): string {
+  async bundle(): Promise<string> {
+    await this.loaded
     const head = { k: 'log.report', t: Date.now(), v: this.#version, preset: this.preset }
     return [head, ...this.entries()].map(e => JSON.stringify(e)).join('\n')
   }
@@ -470,9 +478,9 @@ class EventLog<K extends Kinds> implements Log<K> {
     const share = new LogShare(
       transport,
       this.#store,
-      { entries: () => this.entries(), said, loaded: this.loaded },
+      { entries: () => this.entries(), said, loaded: this.loaded, quiet: () => this.#whenQuiet() },
       this.#online,
-      this.#shareEveryMs,
+      SHARE_EVERY_MS,
       this.preset === 'test',
       this.#forgetting,
     )
@@ -481,15 +489,15 @@ class EventLog<K extends Kinds> implements Log<K> {
     return share
   }
 
-  setQuiet(quiet: () => boolean): void {
-    this.#quiet = quiet
+  #whenQuiet(): Promise<void> {
+    return new Promise(done => {
+      const check = () => (this.#quiet() || this.#life.ended ? done() : void setTimeout(check, QUIET_CHECK_MS))
+      check()
+    })
   }
 
-  #keeps(k: string, d: Record<string, unknown>): boolean {
-    const spec = this.#kinds[k]
-    const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
-    const detail = spec && (typeof spec.detail === 'function' ? spec.detail(d) : spec.detail)
-    return group !== 'off' && !(detail && group !== 'detail')
+  setQuiet(quiet: () => boolean): void {
+    this.#quiet = quiet
   }
 
   end(): void {
@@ -498,16 +506,24 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#tick()
   }
 
-  #add(k: string, d: Record<string, unknown>, at = Date.now()): void {
+  #prepare(k: string, d: Record<string, unknown>): Prepared {
     const spec = this.#kinds[k]
     if (!spec) throw new Error(`The log has no kind ${k}.`)
+    const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
+    const own = frozen(project(d, spec.fields) as Record<string, unknown>)
+    const detail = typeof spec.detail === 'function' ? spec.detail(own) : spec.detail
+    return { k, spec, own, group, kept: group !== 'off' && !(detail && group !== 'detail') }
+  }
+
+  #add(k: string, d: Record<string, unknown>, at = Date.now()): void {
+    this.#commit(this.#prepare(k, d), at)
+  }
+
+  #commit({ k, spec, own, group, kept }: Prepared, at = Date.now()): void {
     if (k === 'app.foreground') this.#away = false
     if (k === 'app.background') this.#away = this.#wasAway = true
-    const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
     if (group === 'off') return
-    const own = project(d, spec.fields) as Record<string, unknown>
-    const detail = typeof spec.detail === 'function' ? spec.detail(own) : spec.detail
-    if (detail && group !== 'detail') {
+    if (!kept) {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
       return
     }
@@ -548,7 +564,13 @@ class EventLog<K extends Kinds> implements Log<K> {
     const cutoff = Date.now() - this.#maxMs
     const texts = read.map((text, i) => {
       if (!text) return text
-      const lines = text.split('\n').filter(line => parseLines(line).some(e => e.t >= cutoff))
+      const lines = parseLines(text).flatMap(e => {
+        const spec = this.#kinds[e.k]
+        if (!spec || e.t < cutoff) return []
+        const d = project(e.d, spec.fields) as Record<string, unknown>
+        const l = typeof spec.level === 'function' ? spec.level(frozen(d)) : spec.level
+        return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d })]
+      })
       const kept = lines.join('\n')
       if (kept !== text) this.#dirty.set(i, kept)
       return kept
@@ -642,13 +664,13 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #trim(): void {
     const cutoff = Date.now() - this.#maxMs
-    if (this.#events[0] && this.#events[0].t < cutoff) this.#events = this.#events.filter(e => e.t >= cutoff)
+    if (this.#events.some(e => e.t < cutoff)) this.#events = this.#events.filter(e => e.t >= cutoff)
   }
 
   #tick(): void {
     if (this.#closing) {
-      if ((this.preset !== 'test' && !this.#ready) || !this.#quiet() || this.#life.ended) return
-      this.#flush(true)
+      if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#life.ended) return
+      if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0)) return this.#flush(true)
       return this.#life.end()
     }
     const now = Date.now()

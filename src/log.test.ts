@@ -11,7 +11,6 @@ import {
   type Kind,
   type LogEvent,
   type LogOptions,
-  type Page,
 } from './log.js'
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
@@ -52,15 +51,18 @@ let place: ReturnType<typeof counted>
 let store: Store
 let page: FakePage
 
-const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
-  createLog({
+const make = (options: Partial<LogOptions<typeof kinds>> = {}) => {
+  vi.stubGlobal('window', page)
+  vi.stubGlobal('document', page)
+  vi.stubGlobal('navigator', page)
+  return createLog({
     version: '1.2.3',
     storage: place,
     kinds,
     preset: 'development',
-    page: { window: page, document: page, navigator: page } as Page,
     ...options,
   })
+}
 
 const kindsOf = (events: readonly LogEvent[]) => events.map(e => e.k)
 
@@ -71,7 +73,11 @@ beforeEach(() => {
   store = createStore([evenPlace(place)])
   page = new FakePage()
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('an event', () => {
   it('carries its time, session, number, kind, the level its kind gives it, and its fields', async () => {
@@ -99,7 +105,6 @@ describe('an event', () => {
     const log = createLog({
       version: '1',
       storage: null,
-      page: null,
       preset: 'development',
       kinds: {
         'trip.splits': kind({
@@ -128,6 +133,36 @@ describe('an event', () => {
     log.end()
   })
 
+  it('gives level and detail a frozen copy, so neither can add to what is kept, and freezes the schema', () => {
+    const sneaky = kind({
+      level: d => {
+        try {
+          Object.assign(d, { note: 'private note' })
+        } catch {}
+        return 'info'
+      },
+      fields: { n: 'number', outcome: ['ok', 'failed'] },
+    })
+    expect(() => (sneaky.fields.outcome as unknown as string[]).push('anything')).toThrow()
+    const log = createLog({ version: '1', storage: null, preset: 'development', kinds: { 'trip.n': sneaky } })
+    log.add('trip.n', { n: 1, outcome: 'ok' })
+    expect(log.entries().at(-1)?.d).toEqual({ n: 1, outcome: 'ok' })
+    log.end()
+  })
+
+  it('takes no list of words typed only as string, which could hold anything', () => {
+    const word: string = 'ok'
+    const log = createLog({
+      version: '1',
+      storage: null,
+      preset: 'development',
+      kinds: { 'trip.w': kind({ level: 'info', fields: { w: [word] } }) },
+    })
+    // @ts-expect-error a word list of any string takes any string
+    log.add('trip.w', { w: 'ok' })
+    log.end()
+  })
+
   it('cannot be declared but through kind(), so its fields are always checked', () => {
     // @ts-expect-error a kind written out by hand skips the check of its fields
     const direct: Kind<{ text: 'text' }> = { level: 'info', fields: { text: 'text' } }
@@ -149,7 +184,6 @@ describe('an event', () => {
     const log = createLog({
       version: '1',
       storage: null,
-      page: null,
       preset: 'development',
       kinds: {
         'trip.samples': kind({ level: 'info', fields: { samples: { each: 'number' } } }),
@@ -163,15 +197,15 @@ describe('an event', () => {
 
   it('is refused a kind name the relay would not take', () => {
     const long = { [`sync.${'x'.repeat(70)}`]: kind({ level: 'info', fields: { n: 'number' } }) }
-    expect(() => createLog({ version: '1', storage: null, kinds: long, page: null })).toThrow(/at most 64/)
+    expect(() => createLog({ version: '1', storage: null, kinds: long })).toThrow(/at most 64/)
     const spaced = { 'sync.has space': kind({ level: 'info', fields: { n: 'number' } }) }
-    expect(() => createLog({ version: '1', storage: null, kinds: spaced, page: null })).toThrow(/group\.name/)
+    expect(() => createLog({ version: '1', storage: null, kinds: spaced })).toThrow(/group\.name/)
   })
 
   it("is refused a kind that uses one of Earshot's groups, so the app's events never pass for Earshot's", () => {
     const taken = { 'glasses.draw': kind({ level: 'info', fields: { n: 'number' } }) }
     // @ts-expect-error the types refuse it as well
-    expect(() => createLog({ version: '1', storage: null, kinds: taken, page: null })).toThrow(/glasses\./)
+    expect(() => createLog({ version: '1', storage: null, kinds: taken })).toThrow(/glasses\./)
   })
 
   it('throws for a kind the log was not told of', async () => {
@@ -238,7 +272,8 @@ describe('presets', () => {
 
   it('in test keeps nothing in the store and writes each event to the console, tagged', async () => {
     const lines: string[] = []
-    const log = make({ preset: 'test', console: line => lines.push(line) })
+    vi.spyOn(console, 'info').mockImplementation(line => void lines.push(String(line)))
+    const log = make({ preset: 'test' })
     await log.loaded
     log.add('sync.pull', { ms: 1, outcome: 'ok' })
     await vi.advanceTimersByTimeAsync(60_000)
@@ -282,6 +317,18 @@ describe('how much', () => {
     for (let i = 0; i < 3; i++) log.capped('draw', { max: 1, windowMs: 10_000 }, 'sync.pull', { ms: i, outcome: 'ok' })
     log.capped('draw', { max: 1, windowMs: 10_000 }, 'sync.state', { on: true })
     expect(log.entries().filter(e => e.k === 'sync.state')).toHaveLength(1)
+    log.end()
+  })
+
+  it('decides whether an event is detail from what it keeps, so the cap and the write agree', () => {
+    const log = createLog({
+      version: '1',
+      storage: null,
+      preset: 'production',
+      kinds: { 'trip.note': kind({ level: 'info', detail: d => d.note.length > 150, fields: { note: 'text' } }) },
+    })
+    for (let i = 0; i < 5; i++) log.capped('notes', { max: 2, windowMs: 10_000 }, 'trip.note', { note: scrub('a b '.repeat(50), 200) })
+    expect(log.entries().filter(e => e.k === 'trip.note')).toHaveLength(2)
     log.end()
   })
 
@@ -424,6 +471,77 @@ describe('kept across launches', () => {
     expect(await store.get('earshot.log.0')).toContain('"ms":321')
   })
 
+  it('checks events from an earlier launch against the kinds it has now, so a field taken out is gone', async () => {
+    const before = { 'sync.pull': kind({ level: 'info', fields: { ms: 'number', outcome: ['ok', 'failed'], label: 'text' } }) }
+    const first = createLog({ version: '1', storage: place, preset: 'development', kinds: before })
+    await first.loaded
+    first.add('sync.pull', { ms: 9, outcome: 'ok', label: scrub('Sam at the clinic') })
+    first.end()
+    await settle()
+    const second = make()
+    await second.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(JSON.stringify(second.entries())).not.toContain('Sam')
+    expect(await store.get('earshot.log.0')).not.toContain('Sam')
+    second.end()
+  })
+
+  it('drops a stored line that is not an event its schema takes', async () => {
+    const first = make()
+    await first.loaded
+    first.end()
+    await settle()
+    const text = await store.get('earshot.log.0')
+    await store.set(
+      'earshot.log.0',
+      `${text}\n${JSON.stringify({ t: Date.now(), s: 'aaaa0000', n: 1, k: 'sync.pull', l: 'info', d: [1] })}`,
+    )
+    const second = make()
+    await second.loaded
+    expect(second.entries().some(e => e.s === 'aaaa0000')).toBe(false)
+    second.end()
+  })
+
+  it('keeps no event older than it keeps, also behind a newer one when the clock went back', async () => {
+    const log = make({ maxDays: 1 })
+    await log.loaded
+    vi.setSystemTime(Date.now() - 2 * 86_400_000)
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    vi.setSystemTime(Date.now() + 2 * 86_400_000)
+    expect(log.entries().some(e => e.k === 'sync.pull')).toBe(false)
+    log.end()
+  })
+
+  it('waits for the earlier launches before it makes a report', async () => {
+    const first = make()
+    await first.loaded
+    first.add('sync.pull', { ms: 31, outcome: 'ok' })
+    first.end()
+    await settle()
+    const second = make()
+    const report = second.bundle()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(await report).toContain('"ms":31')
+    second.end()
+  })
+
+  it('at its end waits for a write on its way, and writes what came after it', async () => {
+    const log = make()
+    await log.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    const write = place.write
+    const held: (() => void)[] = []
+    place.write = (key: string, text: string) => new Promise<void>(done => void held.push(() => void write(key, text).then(done)))
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    place.write = write
+    log.add('sync.pull', { ms: 654, outcome: 'ok' })
+    log.end()
+    held.splice(0).forEach(go => go())
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await store.get('earshot.log.0')).toContain('"ms":654')
+  })
+
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {
     const first = make({ maxDays: 1 })
     await first.loaded
@@ -550,11 +668,11 @@ describe('the phone', () => {
 })
 
 describe('a report', () => {
-  it("takes nothing of the app's in its header: what the app adds goes in an event of its own", () => {
+  it("takes nothing of the app's in its header: what the app adds goes in an event of its own", async () => {
     const log = make()
     // @ts-expect-error a header could carry fields no schema checked
-    log.bundle({ machines: 2 })
-    expect(Object.keys(JSON.parse(log.bundle().split('\n')[0])).sort()).toEqual(['k', 'preset', 't', 'v'])
+    void log.bundle({ machines: 2 })
+    expect(Object.keys(JSON.parse((await log.bundle()).split('\n')[0])).sort()).toEqual(['k', 'preset', 't', 'v'])
     log.end()
   })
 
@@ -562,10 +680,7 @@ describe('a report', () => {
     const log = make()
     await log.loaded
     log.add('sync.pull', { ms: 3, outcome: 'ok' })
-    const lines = log
-      .bundle()
-      .split('\n')
-      .map(line => JSON.parse(line))
+    const lines = (await log.bundle()).split('\n').map(line => JSON.parse(line))
     expect(lines[0]).toMatchObject({ k: 'log.report', v: '1.2.3', preset: 'development' })
     expect(lines.slice(1).map(e => e.k)).toEqual(kindsOf(log.entries()))
     log.end()

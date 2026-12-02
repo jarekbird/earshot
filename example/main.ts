@@ -117,14 +117,15 @@ const sharing = document.getElementById('share') as HTMLInputElement
 const shared = document.getElementById('shared')!
 let share: Share | undefined
 const reporting = document.getElementById('report') as HTMLButtonElement
-reporting.addEventListener('click', () => {
+reporting.addEventListener('click', async () => {
   log.add('notes.report', { notes: notes.length })
-  const report = log.bundle()
+  const report = await log.bundle()
   const saved = document.getElementById('reported') as HTMLAnchorElement
   saved.href = URL.createObjectURL(new Blob([report], { type: 'application/x-ndjson' }))
   saved.download = 'earshot-example-report.jsonl'
   saved.textContent = 'Save the report'
-  if (EARSHOT_TRACE) console.info(`report: ${report.split('\n')[0]} ${report.split('\n').at(-1)}`)
+  if (EARSHOT_TRACE)
+    console.info(`report: ${report.split('\n')[0]} ${report.includes('"k":"notes.report"') ? 'with' : 'without'} notes.report`)
 })
 life.own(glasses.onMic(open => log.changed('mic', 'notes.mic', { open })))
 sharing.disabled = !EARSHOT_RELAY

@@ -13,7 +13,7 @@ const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k ==
 function setup(preset: Preset = 'development') {
   const life = new Lifetime()
   const fake = fakeBridge()
-  const log = createLog({ version: '1', storage: null, preset, page: null, console: () => {} })
+  const log = createLog({ version: '1', storage: null, preset })
   const glasses = new Glasses(life, fake.bridge, { log })
   return { life, fake, log, glasses }
 }
@@ -99,6 +99,34 @@ describe("the glasses' draws in the log", () => {
     const d = of(log, 'glasses.draw')[0].d
     expect(d).toMatchObject({ ok: false, got: 'threw' })
     expect(d).not.toHaveProperty('code')
+  })
+
+  it('in production keep a slow draw even after many quick new pages used up their cap', async () => {
+    const { log, fake, glasses } = setup('production')
+    for (let i = 0; i < 12; i++) {
+      glasses.draw(frame(box(`b${i % 2}`, 'x', { y: (i % 2) * 27 })))
+      await settle(REBUILD_GAP_MS)
+    }
+    const release = slowUpdates(fake)
+    glasses.draw(frame(box('b1', 'slow', { y: 27 })))
+    await settle(1_200)
+    release()
+    await settle()
+    expect(of(log, 'glasses.draw').some(e => (e.d.ms as number) >= 1_000)).toBe(true)
+  })
+
+  it('charge no input to a frame asked for well after it, which the input did not cause', async () => {
+    const { log, fake, glasses } = setup()
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    fake.tap()
+    await settle(2_000)
+    const release = slowUpdates(fake)
+    glasses.draw(frame(box('title', 'New data')))
+    await settle()
+    release()
+    await settle()
+    expect(of(log, 'glasses.slow')).toEqual([])
   })
 
   it('say only that a call threw, never the name of what it threw', async () => {
@@ -227,7 +255,6 @@ describe('what the glasses show stays out of the log', () => {
         setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
       },
       preset: 'development',
-      page: null,
     })
     new Glasses(life, fake.bridge, { log })
     await log.loaded
@@ -250,7 +277,6 @@ describe('what the glasses show stays out of the log', () => {
         setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
       },
       preset: 'development',
-      page: null,
     })
     const glasses = new Glasses(life, fake.bridge, { log })
     glasses.draw(frame(box('title', 'Threads')))

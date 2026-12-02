@@ -20,7 +20,7 @@ const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k ==
 function world(voice?: VoiceOptions, failing = false) {
   const life = new Lifetime()
   const fake = fakeBridge()
-  const log = createLog({ version: '1', storage: null, preset: 'development', page: null })
+  const log = createLog({ version: '1', storage: null, preset: 'development' })
   const glasses = new Glasses(life, fake.bridge, { log })
   const ran: string[] = []
   const open = action({
@@ -50,7 +50,7 @@ function world(voice?: VoiceOptions, failing = false) {
     home: { id: 'people', actions: () => (failing ? [open, fail, risky] : [open]), view: () => list({ title: 'People', action: open }) },
   })
   new Shell(life, glasses, router, voice ? { voice } : {})
-  return { fake, log, ran }
+  return { fake, log, ran, router }
 }
 
 const say = async (fake: ReturnType<typeof fakeBridge>, ms = 800, loudness = 8_000) => {
@@ -76,6 +76,22 @@ describe('a hold in the log', () => {
     expect(of(log, 'voice.nav')[0].d).toMatchObject({ outcome: 'answered' })
     expect(of(log, 'voice.verdict')[0].d).toEqual({ kind: 'sure', agent: 0 })
     expect(JSON.stringify(log.entries())).not.toMatch(/private|Ben|thread about/)
+  })
+
+  it('logs a hold the app left by changing the screen while it recorded', async () => {
+    const { fake, log, router } = world({ transcribe: async () => 'open ben' })
+    await settle()
+    fake.hold()
+    await settle(50)
+    fake.sound(tone(400))
+    router.open({
+      id: 'elsewhere',
+      view: () => list({ title: 'Else', action: action({ id: 'x', say: 'X', risk: 'safe', run: () => {} }) }),
+    })
+    await settle(50)
+    fake.release()
+    await settle(50)
+    expect(of(log, 'voice.hold').map(e => e.d.outcome)).toEqual(['left'])
   })
 
   it('logs a recording too short to send, which sends nothing', async () => {

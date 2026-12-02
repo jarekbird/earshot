@@ -200,7 +200,7 @@ describe('the example app in the real Even Hub simulator', () => {
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     const report = await sim.logged(/report: /, 10_000)
-    expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"development"\} \{[^\n]*"k":"notes\.report"/)
+    expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"development"\} with notes\.report/)
     expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
   })
 

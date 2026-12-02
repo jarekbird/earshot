@@ -13,7 +13,7 @@ import {
 import { batchOf, DAY_MS, dayOf, LOG_BYTES, logDaysOf, logKey, LOGS_PATH, type LogStore } from './logs.js'
 
 export { count } from './logs.js'
-export type { Admission, CountStorage, LogStore, Usage } from './logs.js'
+export type { Admission, CountStorage, LogStore } from './logs.js'
 
 export interface LiveOptions {
   upstream: string

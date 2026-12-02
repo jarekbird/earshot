@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createLog, kind, type LogEvent, type LogOptions, type Page } from './log.js'
+import { createLog, kind, type LogEvent, type LogOptions } from './log.js'
 import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
@@ -34,15 +34,12 @@ let store: Store
 let storage: EvenStorage & { delay: number }
 let page: FakePage
 const settle = () => vi.advanceTimersByTimeAsync(0)
-const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
-  createLog({
-    version: '1',
-    storage,
-    kinds,
-    preset: 'development',
-    page: { window: page, document: page, navigator: page } as Page,
-    ...options,
-  })
+const make = (options: Partial<LogOptions<typeof kinds>> = {}) => {
+  vi.stubGlobal('window', page)
+  vi.stubGlobal('document', page)
+  vi.stubGlobal('navigator', page)
+  return createLog({ version: '1', storage, kinds, preset: 'development', ...options })
+}
 
 beforeEach(() => {
   vi.useFakeTimers()
@@ -62,7 +59,11 @@ beforeEach(() => {
   store = createStore([evenPlace(storage)])
   page = new FakePage()
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
 
 describe('sharing the log with the developer', () => {
   it('sends nothing until it is turned on', async () => {
@@ -371,9 +372,97 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
+  it('forgotten while earlier launches still load, sends none of them under the new id, and what came after', async () => {
+    const { transport: one, pulls: firstPulls } = relay()
+    const before = make()
+    await before.loaded
+    before.add('sync.pull', { n: 1 })
+    before.end()
+    await settle()
+    expect(firstPulls()).toEqual([])
+    storage.delay = 1_000
+    const { transport, pulls } = relay()
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    const forgetting = share.forget()
+    await vi.advanceTimersByTimeAsync(2_000)
+    await forgetting
+    storage.delay = 0
+    log.add('sync.pull', { n: 2 })
+    log.share(transport).start()
+    await settle()
+    expect(pulls()).toEqual([2])
+    expect(one).toBeDefined()
+    log.end()
+  })
+
+  it('moves past an event only once every earlier one of its session went, so a retry sends what the relay asked again', async () => {
+    let status = 204
+    const { transport, pulls } = relay(() => status)
+    const first = make()
+    await first.loaded
+    first.add('sync.pull', { n: 0 })
+    vi.setSystemTime(Date.now() - 5 * 60_000)
+    for (let i = 1; i <= 500; i++) first.add('sync.pull', { n: i })
+    first.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const second = make()
+    await second.loaded
+    let calls = 0
+    const counted = {
+      send: (install: string, lines: readonly string[], signal: AbortSignal) =>
+        calls++ === 0 ? transport.send(install, lines, signal) : Promise.resolve(429),
+    }
+    second.share(counted).start()
+    await settle()
+    status = 204
+    second.share(transport).start()
+    await settle()
+    expect(new Set(pulls()).size).toBe(501)
+    second.end()
+  })
+
+  it('in a test build touches no storage, also when forgotten', async () => {
+    const { transport } = relay()
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const log = make({ preset: 'test' })
+    const touched: string[] = []
+    const get = storage.getLocalStorage
+    const set = storage.setLocalStorage
+    storage.getLocalStorage = async key => (touched.push(key), get(key))
+    storage.setLocalStorage = async (key, value) => (touched.push(key), set(key, value))
+    const share = log.share(transport)
+    share.start()
+    await share.forget()
+    expect(touched.filter(key => key === 'earshot.log.share')).toEqual([])
+    log.end()
+  })
+
+  it('says it is retrying when its own state cannot be read or saved, and goes on once it can', async () => {
+    const { transport, pulls } = relay()
+    const log = make()
+    await log.loaded
+    log.add('sync.pull', { n: 1 })
+    const get = storage.getLocalStorage
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share') throw new Error('busy')
+      return get(key)
+    }
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    expect(share.status.problem).toBe('retrying')
+    storage.getLocalStorage = get
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1])
+    log.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
-    const log = make({ preset: 'test', console: () => {} })
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const log = make({ preset: 'test' })
     log.share(transport).start()
     await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
     expect(sent).toEqual([])

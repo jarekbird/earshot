@@ -686,6 +686,7 @@ export class Shell {
     serve(() => deciding?.end(), TURN_END)
     const noted = moved ? this.#recording?.noted() : undefined
     const shows = this.#shows
+    if (this.#recording) this.#logged?.log.add('voice.hold', { outcome: moved ? 'left' : 'calledOff' })
     try {
       this.#recording?.end()
     } finally {
