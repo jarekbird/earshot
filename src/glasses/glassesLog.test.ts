@@ -1,0 +1,195 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Lifetime } from '../lifetime.js'
+import { createLog, type Log, type LogEvent, type Preset } from '../log.js'
+import { createStore, memoryPlace } from '../store.js'
+import { fakeBridge } from './fake.js'
+import type { Box, Frame } from './frame.js'
+import { Glasses, REBUILD_GAP_MS } from './glasses.js'
+
+const box = (id: string, text: string, more: Partial<Box> = {}): Box => ({ id, x: 0, y: 0, w: 576, h: 27, text, ...more })
+const frame = (...boxes: Box[]): Frame => ({ boxes })
+const settle = async (ms = 0) => void (await vi.advanceTimersByTimeAsync(ms))
+const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k === k)
+
+function setup(preset: Preset = 'development') {
+  const life = new Lifetime()
+  const fake = fakeBridge()
+  const log = createLog({ version: '1', store: createStore([memoryPlace()]), preset, page: null, console: () => {} })
+  const glasses = new Glasses(life, fake.bridge, { log })
+  return { life, fake, log, glasses }
+}
+
+function slowUpdates(fake: ReturnType<typeof fakeBridge>) {
+  const held: (() => void)[] = []
+  const update = fake.bridge.textContainerUpgrade
+  fake.bridge.textContainerUpgrade = upgrade => new Promise(done => held.push(() => void update(upgrade).then(done)))
+  return () => held.splice(0).forEach(go => go())
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
+})
+afterEach(() => vi.useRealTimers())
+
+describe("the glasses' draws in the log", () => {
+  it('log a new page with why it was built, and a text update only in detail', async () => {
+    const { log, glasses } = setup()
+    glasses.draw(frame(box('title', 'Threads'), box('body', 'One', { y: 27 })))
+    await settle(REBUILD_GAP_MS)
+    glasses.draw(frame(box('title', 'Threads'), box('body', 'Two', { y: 27 })))
+    await settle()
+    const draws = of(log, 'glasses.draw').map(e => e.d)
+    expect(draws[0]).toMatchObject({ op: 'create', ok: true, got: '0', why: ['first'] })
+    expect(draws[1]).toMatchObject({ op: 'update', ok: true })
+  })
+
+  it('in production keep a quick text update out, and count the draws every ten minutes', async () => {
+    const { log, glasses } = setup('production')
+    glasses.draw(frame(box('title', 'Threads'), box('body', 'One', { y: 27 })))
+    await settle(REBUILD_GAP_MS)
+    glasses.draw(frame(box('title', 'Threads'), box('body', 'Two', { y: 27 })))
+    await settle()
+    expect(of(log, 'glasses.draw').map(e => e.d.op)).toEqual(['create'])
+    await settle(10 * 60_000)
+    expect(of(log, 'glasses.draws').at(-1)?.d).toMatchObject({ n: 2, failed: 0 })
+  })
+
+  it('name the boxes that moved, came or went when a page is rebuilt', async () => {
+    const { log, glasses } = setup()
+    glasses.draw(frame(box('title', 'Threads'), box('body', 'One', { y: 27 })))
+    await settle(REBUILD_GAP_MS)
+    glasses.draw(frame(box('title', 'Threads'), box('body', 'One', { y: 54 }), box('foot', 'x', { y: 200 })))
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw').at(-1)?.d).toMatchObject({ op: 'rebuild', why: ['box:body', 'box:foot'] })
+  })
+
+  it('log a refused page with what the glasses answered, and the wait before the next try', async () => {
+    const { log, fake, glasses } = setup()
+    fake.refuse('create')
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle()
+    expect(of(log, 'glasses.draw')[0]).toMatchObject({ l: 'warn', d: { op: 'create', ok: false, got: '1' } })
+    expect(of(log, 'glasses.retry')[0].d).toEqual({ failures: 1, inMs: 500 })
+  })
+
+  it('log a call the glasses have not answered in five seconds', async () => {
+    const { log, fake, glasses } = setup()
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    slowUpdates(fake)
+    glasses.draw(frame(box('title', 'Threads!')))
+    await settle(5_000)
+    expect(of(log, 'glasses.hang')[0]).toMatchObject({ l: 'error', d: { op: 'update', ms: 5_000 } })
+  })
+
+  it('log an input that waited over a second and a half for its frame, and where the time went', async () => {
+    const { log, fake, glasses } = setup()
+    glasses.onInput(input => {
+      if (input.kind === 'tap') glasses.draw(frame(box('title', 'Tapped')))
+    })
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    const release = slowUpdates(fake)
+    fake.tap()
+    await settle(2_000)
+    release()
+    await settle()
+    expect(of(log, 'glasses.slow')[0].d).toMatchObject({ input: 'tap', askMs: 0, waitMs: 0 })
+    expect(of(log, 'glasses.slow')[0].d.drawMs).toBeGreaterThanOrEqual(2_000)
+  })
+
+  it('log a frame drawn a second or more after it was asked for, and how many it replaced', async () => {
+    const { log, fake, glasses } = setup()
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    const release = slowUpdates(fake)
+    glasses.draw(frame(box('title', 'One')))
+    await settle()
+    glasses.draw(frame(box('title', 'Two')))
+    glasses.draw(frame(box('title', 'Three')))
+    await settle(1_500)
+    release()
+    await settle()
+    release()
+    await settle()
+    expect(of(log, 'glasses.behind').at(-1)?.d).toMatchObject({ skipped: 1 })
+  })
+})
+
+describe("the glasses' input in the log", () => {
+  it('logs each input by kind, and the app coming to the front and leaving it', async () => {
+    const { log, fake } = setup()
+    fake.tap()
+    fake.menu(3)
+    fake.background()
+    fake.foreground()
+    expect(of(log, 'glasses.input').map(e => e.d)).toEqual([{ kind: 'tap' }, { kind: 'menu', item: 3 }])
+    expect(of(log, 'app.background')[0].d).toEqual({ via: 'glasses' })
+    expect(of(log, 'app.foreground')[0].d).toEqual({ via: 'glasses' })
+  })
+
+  it('tells an abnormal exit from a system one, and from the app leaving on its own', async () => {
+    const first = setup()
+    first.fake.emit({ sysEvent: { eventType: 6 } })
+    expect(of(first.log, 'app.exit')[0]).toMatchObject({ l: 'warn', d: { why: 'abnormal' } })
+    const second = setup()
+    second.fake.exit()
+    expect(of(second.log, 'app.exit')[0].d).toEqual({ why: 'system' })
+    const third = setup()
+    await third.glasses.leave()
+    expect(of(third.log, 'app.exit')[0].d).toEqual({ why: 'leave' })
+  })
+
+  it('logs three inputs within 50 ms, which no hand does', async () => {
+    const { log, fake } = setup()
+    fake.down()
+    fake.down()
+    fake.down()
+    await settle(200)
+    expect(of(log, 'glasses.burst')[0].d).toMatchObject({ n: 3, spanMs: 0 })
+  })
+
+  it('logs an event it could not read, which runs nothing', async () => {
+    const { log, fake } = setup()
+    fake.emit({ sysEvent: { eventType: 99 } })
+    expect(of(log, 'glasses.unread')[0].d).toEqual({ src: 'sys' })
+  })
+})
+
+describe('what the glasses show stays out of the log', () => {
+  it('holds no text of a box or a menu item', async () => {
+    const { log, fake, glasses } = setup()
+    glasses.draw({ boxes: [box('title', 'Meet Sam at the clinic')], menu: [{ id: 1, name: 'Call the bank' }] })
+    await settle(REBUILD_GAP_MS)
+    fake.pick('Call the bank')
+    const all = JSON.stringify(log.entries())
+    expect(all).not.toMatch(/Sam|clinic|bank/)
+  })
+
+  it('writes the log only while no call to the glasses waits', async () => {
+    const place = memoryPlace()
+    const writes: string[] = []
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      store: createStore([{ ...place, write: (key, text) => (writes.push(key), place.write(key, text)) }]),
+      preset: 'development',
+      page: null,
+    })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    await settle(6_000)
+    const release = slowUpdates(fake)
+    glasses.draw(frame(box('title', 'Slow')))
+    await settle()
+    writes.length = 0
+    await settle(20_000)
+    expect(writes).toEqual([])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+  })
+})

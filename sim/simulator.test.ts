@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as pause } from 'node:timers/promises'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { FRAME_TAG, INPUT_TAG } from '../src/glasses/glasses.js'
+import { LOG_TAG } from '../src/log.js'
 import { ending, findBinary, limited, Simulator } from './simulator.js'
 
 vi.mock('node:child_process', async original => {
@@ -38,6 +39,16 @@ say('home=' + process.env.HOME + ' pid=' + process.pid + ' display=' + (process.
 if (mode === 'later') setTimeout(() => say('ready later'), 300)
 if (mode.startsWith('frames')) say('[earshot frame] {"lines":["Threads","One"],"menu":["Refresh","About"]}')
 if (mode === 'dies') setTimeout(() => process.exit(0), 300)
+let logged = 0
+const log = (k, d, more = {}) => say('[earshot log] ' + JSON.stringify({ t: 1764658800000 + logged, s: 'k3f9', n: ++logged, k, l: 'info', d, ...more }))
+if (mode === 'events') {
+  log('app.boot', { v: '1.0.0' })
+  say('[earshot log] {"t":1,')
+  say('[earshot log] {"t":1,"s":"k3f9","n":9,"k":"app.boot","l":"debug","d":{}}')
+  say('[earshot log] [1,2]')
+  say('a word about [earshot log] with nothing after')
+  log('log.kept', { kept: 0, fresh: true }, { l: 'warn' })
+}
 if (mode === 'mic') {
   const { createReadStream, readFileSync } = await import('node:fs')
   const fifo = /infile "([^"]+)"/.exec(readFileSync(process.env.HOME + '/.asoundrc', 'utf8'))[1]
@@ -63,6 +74,7 @@ else
         const { action } = JSON.parse(body)
         if (mode === 'refuses') response.statusCode = 400
         else say('input ' + action)
+        if (mode === 'events') log('glasses.input', { kind: action })
         if (action === 'context_menu' && (mode === 'frames' || presses++ > 0)) say('[earshot input] {"kind":"foreground"}')
         if (action === 'click' && mode.startsWith('frames')) {
           say('[earshot input] {"kind":"menu","item":2}')
@@ -305,6 +317,38 @@ describe('what the glasses show', () => {
 
   it('uses the tag the renderer writes', () => {
     expect(readFileSync(new URL('./simulator.ts', import.meta.url), 'utf8')).toContain(`const FRAME_TAG = '${FRAME_TAG}'`)
+  })
+})
+
+describe('what the app logged', () => {
+  started('is each event the log wrote to the console, in order, and nothing else the console said', async () => {
+    const sim = await start('events')
+    expect(sim.events()).toEqual([])
+    await sim.read()
+    expect(sim.events()).toEqual([
+      { t: 1764658800000, s: 'k3f9', n: 1, k: 'app.boot', l: 'info', d: { v: '1.0.0' } },
+      { t: 1764658800001, s: 'k3f9', n: 2, k: 'log.kept', l: 'warn', d: { kept: 0, fresh: true } },
+    ])
+  })
+
+  started('gives the next event of a kind, or the next one a check takes, each time it is asked', async () => {
+    const sim = await start('events')
+    await sim.input('tap')
+    await sim.input('up')
+    await sim.input('tap')
+    expect((await sim.event('glasses.input')).d).toEqual({ kind: 'click' })
+    expect((await sim.event('glasses.input')).d).toEqual({ kind: 'up' })
+    expect((await sim.event(event => event.d.kind === 'click')).n).toBe(5)
+    await expect(sim.event('glasses.input', 300)).rejects.toThrow(/Timed out waiting for the log to say glasses\.input/)
+  })
+
+  started('takes a kind as the whole kind, never its start', async () => {
+    const sim = await start('events')
+    await expect(sim.event('glasses.', 300)).rejects.toThrow(/Timed out waiting for the log to say glasses\./)
+  })
+
+  it('uses the tag the log writes', () => {
+    expect(readFileSync(new URL('./simulator.ts', import.meta.url), 'utf8')).toContain(`const LOG_TAG = '${LOG_TAG}'`)
   })
 })
 

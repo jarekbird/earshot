@@ -209,12 +209,12 @@ it('C2: nothing is exported that nothing uses, and no file is left that nothing 
   ]
   const entries = built
     .map(path => path.replace(/^\.\/dist\//, '').replace(/\.js$/, '.ts'))
-    .map(path => (/^(check|sim|relay)\//.test(path) ? path : `src/${path}`))
+    .map(path => (/^(check|sim|relay|logs)\//.test(path) ? path : `src/${path}`))
   const code = tracked.filter(file => /\.(ts|mts|mjs)$/.test(file) && !file.endsWith('.d.mts'))
   const read = code.map(file => ({ file, ...exportsAndUses(file, readFileSync(join(root, file), 'utf8')) }))
   const uses = read.flatMap(one => one.used)
   const ours = read.filter(
-    ({ file }) => /^(src|check|sim|relay)\/.*\.ts$/.test(file) && !file.endsWith('.test.ts') && !entries.includes(file),
+    ({ file }) => /^(src|check|sim|relay|logs)\/.*\.ts$/.test(file) && !file.endsWith('.test.ts') && !entries.includes(file),
   )
   expect(entries.filter(file => !code.includes(file))).toEqual([])
   expect(ours.filter(({ file }) => !uses.some(use => use.file === file)).map(({ file }) => file)).toEqual([])

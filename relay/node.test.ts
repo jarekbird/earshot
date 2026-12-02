@@ -1,4 +1,7 @@
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { serve, settings } from './node.js'
 
@@ -73,5 +76,70 @@ describe('its settings', () => {
     expect(() => serve(settings({ EARSHOT_RELAY_UPSTREAM: 'https://upstream.example' }))).toThrow('need the key')
     expect(() => serve(settings({ EARSHOT_RELAY_KEY: 'k' }))).toThrow('needs the address')
     expect(() => serve(settings({}))).toThrow('needs an upstream')
+  })
+})
+
+const INSTALL = '0123456789abcdef0123456789abcdef'
+
+function folder(): string {
+  const made = mkdtempSync(join(tmpdir(), 'earshot-logs-'))
+  onTestFinished(() => rmSync(made, { recursive: true, force: true }))
+  return made
+}
+
+const files = (root: string) =>
+  readdirSync(root, { recursive: true, encoding: 'utf8' })
+    .map(file => file.replaceAll('\\', '/'))
+    .filter(file => file.endsWith('.jsonl'))
+    .sort()
+
+describe('its log store, a folder', () => {
+  it('is set by EARSHOT_RELAY_LOGS, alone if need be, with EARSHOT_RELAY_LOG_DAYS for how long it keeps them', () => {
+    const { logs, logDays } = settings({ EARSHOT_RELAY_LOGS: folder(), EARSHOT_RELAY_LOG_DAYS: '7' })
+    expect([typeof logs?.put, logDays]).toEqual(['function', 7])
+    expect(settings({}).logs).toBeUndefined()
+    expect(() => settings({ EARSHOT_RELAY_LOGS: folder(), EARSHOT_RELAY_LOG_DAYS: 'a week' })).toThrow('whole number of days')
+  })
+
+  it('takes a batch the server was sent, under its day and its install, in the folder and nowhere else', async () => {
+    const root = folder()
+    const server = await serve({ ...settings({ EARSHOT_RELAY_LOGS: root }), port: 0, hostname: '127.0.0.1' })
+    onTestFinished(() => void server.close())
+    const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const event = { t: Date.now(), s: 'k3f9', n: 1, k: 'app.boot', l: 'info', d: {} }
+    const answer = await fetch(`${at}/v1/logs/${INSTALL}`, { method: 'POST', body: JSON.stringify({ events: [event] }) })
+    expect(answer.status).toBe(204)
+    const written = files(root)
+    expect(written).toEqual([expect.stringMatching(new RegExp(`^d/\\d{4}-\\d{2}-\\d{2}/${INSTALL}/\\d{9}-[0-9a-f]{8}\\.jsonl$`))])
+    expect(readFileSync(join(root, written[0]), 'utf8')).toBe(`${JSON.stringify(event)}\n`)
+  })
+
+  it('deletes the days before the first it keeps, and nothing else in the folder', async () => {
+    const root = folder()
+    for (const day of ['2026-10-31', '2026-11-02', '2026-11-03', '2026-12-02']) {
+      mkdirSync(join(root, 'd', day, INSTALL), { recursive: true })
+      writeFileSync(join(root, 'd', day, INSTALL, '000000000-00000000.jsonl'), '{}\n')
+    }
+    mkdirSync(join(root, 'd', 'notes'))
+    writeFileSync(join(root, 'd', 'notes', 'kept.jsonl'), 'mine')
+    writeFileSync(join(root, 'readme.jsonl'), 'mine')
+    await settings({ EARSHOT_RELAY_LOGS: root }).logs!.prune('2026-11-03')
+    expect(files(root)).toEqual([
+      'd/2026-11-03/0123456789abcdef0123456789abcdef/000000000-00000000.jsonl',
+      'd/2026-12-02/0123456789abcdef0123456789abcdef/000000000-00000000.jsonl',
+      'd/notes/kept.jsonl',
+      'readme.jsonl',
+    ])
+  })
+
+  it('deletes nothing in a folder that holds no batches yet', async () => {
+    await expect(settings({ EARSHOT_RELAY_LOGS: folder() }).logs!.prune('2026-11-03')).resolves.toBeUndefined()
+  })
+
+  it('counts the day in memory, and admits no batch past a cap even when many come at once', async () => {
+    const { logs } = settings({ EARSHOT_RELAY_LOGS: folder() })
+    const all = await Promise.all(Array.from({ length: 601 }, () => logs!.admit(INSTALL, 10, '2026-12-02')))
+    expect(all.filter(one => one.admitted)).toHaveLength(600)
+    expect(all.filter(one => one.newDay)).toHaveLength(1)
   })
 })

@@ -3,11 +3,14 @@ import {
   action,
   alertsScreen,
   boxes,
+  createLog,
   createStore,
   earshotCloud,
+  errorFields,
   evenPlace,
   fluxLive,
   Glasses,
+  kind,
   Lifetime,
   LINE_HEIGHT,
   list,
@@ -15,6 +18,7 @@ import {
   matchWords,
   oneLine,
   openRouter,
+  relayLogs,
   Rolling,
   Router,
   SAMPLE_RATE,
@@ -22,6 +26,7 @@ import {
   scriptedLive,
   scriptedSpeech,
   SCREEN_WIDTH,
+  scrub,
   Shell,
   SURE_AT,
   text,
@@ -30,9 +35,12 @@ import {
   type Agent,
   type Alerts,
   type Audio,
+  type Failure,
   type LiveState,
   type NavigatorModel,
   type PairingState,
+  type Scrubbed,
+  type Share,
   type Speaker,
 } from 'earshot'
 
@@ -84,10 +92,34 @@ const paired = (id: string | null) => {
   if (EARSHOT_TRACE) console.info(`paired: ${id}`)
 }
 
+const kinds = {
+  'notes.open': kind<{ note: Scrubbed }>({ level: 'info', detail: true }),
+  'notes.add': kind<{ notes: number }>({ level: 'info' }),
+  'notes.remove': kind<{ notes: number }>({ level: 'info' }),
+  'notes.compact': kind<{ outcome: 'done' | 'failed' } & Partial<Failure>>({
+    level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+  }),
+}
+
 const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
-const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE })
+const log = createLog({ version: 'example', store, kinds, preset: EARSHOT_TRACE ? 'test' : 'production' })
+life.own(() => log.end())
+const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })
+const sharing = document.getElementById('share') as HTMLInputElement
+const shared = document.getElementById('shared')!
+let share: Share | undefined
+sharing.disabled = !EARSHOT_RELAY
+sharing.addEventListener('change', () => {
+  if (!sharing.checked) return void share?.forget()
+  share = log.share(relayLogs({ host: EARSHOT_RELAY, ...(secret.value ? { secret: secret.value } : {}) }))
+  share.onChange(() => {
+    const { sentAt, problem } = share?.status ?? { sentAt: null, problem: null }
+    shared.textContent = problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''
+  })
+  share.start()
+})
 const calls = (host: string, said: string) => ({ said, service: openRouter({ host, ...(said ? { secret: said } : {}) }) })
 const relayed = EARSHOT_RELAY ? { host: EARSHOT_RELAY, made: calls(EARSHOT_RELAY, secret.value) } : undefined
 const service = (from: NonNullable<typeof relayed>) => {
@@ -101,7 +133,10 @@ const open = action({
   risk: 'safe',
   hint: 'Shows one note to read',
   targets,
-  run: note => router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) }),
+  run: note => {
+    log.add('notes.open', { note: scrub(note.id, 20) })
+    router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) })
+  },
 })
 
 const remove = action({
@@ -109,7 +144,10 @@ const remove = action({
   say: 'Delete note',
   risk: 'confirm',
   targets,
-  run: note => void notes.splice(notes.indexOf(note), 1),
+  run: note => {
+    notes.splice(notes.indexOf(note), 1)
+    log.add('notes.remove', { notes: notes.length })
+  },
 })
 
 const send = action({ id: 'send', say: 'Send', risk: 'safe', blocked: () => 'Nothing to send', run: () => {} })
@@ -235,13 +273,24 @@ life.own(
   }),
 )
 
-const rolling = new Rolling(life, relayed ? { compact: (words, limit) => service(relayed).compact(words, limit) } : {})
+const compacted = async (words: string, limit: number, from: NonNullable<typeof relayed>) => {
+  try {
+    const short = await service(from).compact(words, limit)
+    log.add('notes.compact', { outcome: 'done' })
+    return short
+  } catch (error) {
+    log.add('notes.compact', { outcome: 'failed', ...errorFields(error) })
+    throw error
+  }
+}
+const rolling = new Rolling(life, relayed ? { compact: (words, limit) => compacted(words, limit, relayed) } : {})
 for (const note of notes) rolling.add(open, note.id, note.body)
 const takeNote: Agent = heard => {
   const [, body] = /^remember (.+)/i.exec(heard.words) ?? []
   if (!body) return { kind: 'notMine' }
   const note = { id: `said${notes.length}`, title: wrapText(oneLine(body), LIST_ROW_WIDTH)[0].trimEnd() || body, body }
   notes.push(note)
+  log.add('notes.add', { notes: notes.length })
   rolling.add(open, note.id, note.body)
   return { kind: 'handled', say: 'Saved' }
 }

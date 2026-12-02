@@ -19,6 +19,8 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
+import type { Log } from '../log.js'
+import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
 
 export { MIC_SILENT_MS }
@@ -65,6 +67,7 @@ export interface GlassesOptions {
   now?: () => number
   trace?: boolean | ((line: string) => void)
   watch?: (drawing: Drawing) => void
+  log?: Log
 }
 
 export const FRAME_TAG = '[earshot frame]'
@@ -230,6 +233,10 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
+const LOGS = new WeakMap<Glasses, GlassesLog>()
+
+export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
+
 export class Glasses {
   readonly #life: Lifetime
   readonly #bridge: GlassesBridge
@@ -271,6 +278,7 @@ export class Glasses {
   #intact = true
   #calling = 0
   #over: string | null | undefined = null
+  readonly #logged: GlassesLog | undefined
 
   constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
     this.#life = parent.child()
@@ -278,7 +286,16 @@ export class Glasses {
     this.#bridge = bridge
     this.#now = options.now ?? Date.now
     this.#trace = options.trace === true ? line => console.info(line) : options.trace || undefined
-    this.#watch = options.watch ?? (() => {})
+    const logged = (this.#logged = options.log && new GlassesLog(this.#life, options.log, this.#now))
+    if (logged) LOGS.set(this, logged)
+    const watch = options.watch
+    this.#watch = logged
+      ? drawing => {
+          watch?.(drawing)
+          logged.drawing(drawing)
+        }
+      : (watch ?? (() => {}))
+    options.log?.quietWhen(() => this.#life.ended || (!this.#drawing && this.#holds === 0))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0
@@ -455,6 +472,7 @@ export class Glasses {
   }
 
   async leave(): Promise<void> {
+    this.#logged?.left()
     await this.#bridge.shutDownPageContainer(ASK_THE_USER)
   }
 
@@ -465,7 +483,11 @@ export class Glasses {
       this.#mic.heard({ pcm, speaker: SPEAKERS.get(audio.speakerRole) ?? 'unknown' })
     }
     const input = decode(event)
-    if (!input) return
+    if (!input) {
+      if (event.sysEvent || event.textEvent || event.listEvent || event.menuItemClickEvent) this.#logged?.unread(event)
+      return
+    }
+    this.#logged?.input(input, event)
     const inPlace = [...this.#listeners]
     serve(() => this.#trace?.(`${INPUT_TAG} ${JSON.stringify(input)}`), 'touchpad')
     for (const placed of inPlace) if (this.#listeners.has(placed)) serve(() => placed.hear(input), 'touchpad')

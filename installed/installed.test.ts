@@ -119,10 +119,10 @@ describe('Earshot as an app installs it', { timeout: 60_000 }, () => {
     expect(compile({ 'entries.ts': everyEntry }, ['node'])).toEqual([])
   })
 
-  it("needs Node's types only where it needs Node: in check, sim and the relay's Node server", () => {
+  it("needs Node's types only where it needs Node: in check, sim, logs and the relay's Node server", () => {
     const needing = compile({ 'entries.ts': everyEntry }, []).map(problem => problem.split(':')[0])
     expect(
-      needing.filter(file => !/^node_modules\/earshot\/dist\/(check\/|sim\/|relay\/(node|cli)\.)/.test(file.replaceAll('\\', '/'))),
+      needing.filter(file => !/^node_modules\/earshot\/dist\/(check\/|sim\/|logs\/|relay\/(node|cli)\.)/.test(file.replaceAll('\\', '/'))),
     ).toEqual([])
   })
 

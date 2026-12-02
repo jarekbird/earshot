@@ -19,6 +19,9 @@ export const NAMES: Record<string, string> = {
   installation: 'declare const installation: string',
   csrfToken: 'declare const csrfToken: string',
   secret: 'declare const secret: string',
+  store: `declare const store: ${E}.Store`,
+  log: `declare const log: ${E}.Log`,
+  error: 'declare const error: unknown',
   pcm: 'declare const pcm: Uint8Array',
   meter: `declare const meter: { add(pcm: Uint8Array, speaker: ${E}.Speaker): void }`,
   listScreen: `declare const listScreen: ${E}.Screen`,
@@ -40,5 +43,6 @@ export const NAMES: Record<string, string> = {
   showTurn: `declare const showTurn: Parameters<${E}.LiveSpeech['start']>[1]`,
   showWhetherWordsCome: 'declare function showWhetherWordsCome(state: string): void',
   sockets: "declare const sockets: import('earshot/relay').Sockets",
-  Env: 'interface Env { OPENROUTER_KEY?: string; UPSTREAM?: string; MODELS?: string; LIVE_UPSTREAM?: string; LIVE_KEY?: string; LIVE_MODELS?: string; SECRET?: string; CALLS?: string }',
+  bucketLogs: "declare function bucketLogs(bucket: unknown, counts: unknown): import('earshot/relay').LogStore | undefined",
+  Env: 'interface Env { OPENROUTER_KEY?: string; UPSTREAM?: string; MODELS?: string; LIVE_UPSTREAM?: string; LIVE_KEY?: string; LIVE_MODELS?: string; SECRET?: string; CALLS?: string; LOGS?: unknown; LOG_COUNTS?: unknown; LOG_DAYS?: string }',
 }

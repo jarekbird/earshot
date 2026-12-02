@@ -146,6 +146,17 @@ describe('the example app in the real Even Hub simulator', () => {
     expect(await sim.shows('> Voice')).toEqual(['Earshot example', 'Welcome', '> Voice', 'A long note'])
   })
 
+  it('logs what Earshot and the app did, and nothing of what the glasses show', async () => {
+    const sim = await start()
+    await sim.input('tap')
+    await sim.shows('Earshot draws this list')
+    expect((await sim.event('notes.open')).d).toEqual({ note: 'welcome' })
+    expect(sim.events().some(e => e.k === 'glasses.input' && e.d.kind === 'tap')).toBe(true)
+    const kinds = sim.events().map(e => e.k)
+    expect(kinds).toEqual(expect.arrayContaining(['app.boot', 'glasses.draw']))
+    expect(JSON.stringify(sim.events())).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+  })
+
   it("runs actions from Even's menu: says why one cannot run, and asks before one that needs it", async () => {
     const sim = await start()
     await sim.pick('Send')

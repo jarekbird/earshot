@@ -1,0 +1,567 @@
+import { Lifetime } from './lifetime.js'
+import { LogShare, SHARE_EVERY_MS, type LogTransport, type Share, type ShareState } from './logShare.js'
+import type { Store } from './store.js'
+
+declare const scrubbed: unique symbol
+export type Scrubbed = string & { readonly [scrubbed]: true }
+
+type Less = [never, 0, 1, 2, 3]
+type Checked<T, D extends number = 4> = [D] extends [never]
+  ? never
+  : T extends Scrubbed
+    ? T
+    : T extends string
+      ? string extends T
+        ? never
+        : T
+      : T extends number | boolean | null | undefined
+        ? T
+        : T extends readonly (infer U)[]
+          ? readonly Checked<U, Less[D]>[]
+          : T extends object
+            ? { [K in keyof T]: Checked<T[K], Less[D]> }
+            : never
+
+export type Level = 'info' | 'warn' | 'error'
+export type Preset = 'test' | 'development' | 'production'
+export type Detail = 'detail' | 'summary' | 'off'
+
+export interface Kind<F> {
+  readonly level: Level | ((d: F) => Level)
+  readonly detail?: boolean | ((d: F) => boolean)
+}
+
+type Plain<F> = [F] extends [Checked<F>] ? unknown : { readonly 'a field holds no free text: pass it through scrub': never }
+
+export const kind = <F>(spec: Kind<F> & Plain<F>): Kind<F> => spec
+
+type Kinds = Record<string, Kind<never>>
+type FieldsOf<K> = K extends Kind<infer F> ? F : never
+
+export interface Failure {
+  err: Scrubbed
+  msg?: Scrubbed
+}
+
+const LONG_RUN = /[A-Za-z0-9_\-+/=]{16,}/g
+
+export function scrub(text: string, max = 60): Scrubbed {
+  return text
+    .replace(LONG_RUN, '…')
+    .replace(/[^\w .,:;()'/…-]/g, '')
+    .replace(/…(\s*…)+/g, '…')
+    .slice(0, max) as Scrubbed
+}
+
+export function errorFields(error: unknown): Failure {
+  if (!(error instanceof Error)) return { err: 'unknown' as Scrubbed }
+  const msg = scrub(
+    error.message
+      .replace(/\b[a-z][\w+.-]*:\/\/\S*/gi, '…')
+      .replace(/(["'`])[\s\S]*\1/g, '…')
+      .replace(/["'`][\s\S]*/, '…'),
+    120,
+  ).trim() as Scrubbed
+  const err = scrub(error.name, 30)
+  return msg ? { err, msg } : { err }
+}
+
+type DrawOp = 'create' | 'rebuild' | 'update' | 'picture'
+type Acted = 'tap' | 'double' | 'up' | 'down' | 'hold' | 'release' | 'menu'
+const SLOW_MS = 1_000
+
+type Lifecycle = 'app.boot' | 'app.foreground' | 'app.background' | 'app.exit'
+
+const EARSHOT = {
+  'app.boot': kind<{ v: Scrubbed; preset: Preset }>({ level: 'info' }),
+  'app.foreground': kind<{ via: 'glasses' | 'page' }>({ level: 'info' }),
+  'app.background': kind<{ via: 'glasses' | 'page' }>({ level: 'info' }),
+  'app.exit': kind<{ why: 'unload' | 'leave' | 'abnormal' | 'system' | 'glasses' }>({
+    level: d => (d.why === 'abnormal' ? 'warn' : 'info'),
+  }),
+  'app.stall': kind<{ ms: number }>({ level: 'warn' }),
+  'app.unclean': kind<{ last: Scrubbed; lastAt: number; aliveAt?: number }>({ level: 'warn' }),
+  'net.online': kind<{ type?: Scrubbed; eff?: Scrubbed; start?: boolean }>({ level: 'info' }),
+  'net.offline': kind<{ start?: boolean }>({ level: 'warn' }),
+  'net.change': kind<{ type?: Scrubbed; eff?: Scrubbed }>({ level: 'info' }),
+  'glasses.input': kind<{ kind: Acted; item?: number }>({ level: 'info', detail: true }),
+  'glasses.unread': kind<{ src: 'menu' | 'sys' | 'text' | 'list' | 'other' }>({ level: 'warn' }),
+  'glasses.burst': kind<{ n: number; spanMs: number; quietMs?: number }>({ level: 'warn' }),
+  'glasses.draw': kind<{
+    op: DrawOp
+    boxes: number
+    ms: number
+    ok: boolean
+    got: Scrubbed
+    why?: Scrubbed[]
+    screen?: Scrubbed
+  }>({
+    level: d => (!d.ok || d.ms > SLOW_MS ? 'warn' : 'info'),
+    detail: d => d.ok && d.ms <= SLOW_MS && (d.op === 'update' || d.op === 'picture'),
+  }),
+  'glasses.retry': kind<{ failures: number; inMs: number }>({ level: 'warn' }),
+  'glasses.hang': kind<{ op: DrawOp; ms: number; screen?: Scrubbed }>({ level: 'error' }),
+  'glasses.behind': kind<{ skipped: number; ms: number; screen?: Scrubbed }>({ level: 'warn' }),
+  'glasses.slow': kind<{ input: Acted; ms: number; askMs: number; waitMs: number; drawMs: number; screen?: Scrubbed }>({
+    level: 'warn',
+  }),
+  'glasses.draws': kind<{ n: number; failed: number; avgMs: number; slowestMs: number; windowMs: number }>({ level: 'info' }),
+  'voice.hold': kind<{ outcome: 'recorded' | 'short' | 'silent' | 'noMic' | 'noVoice' | 'left'; seconds?: number }>({
+    level: d => (d.outcome === 'noMic' ? 'warn' : 'info'),
+  }),
+  'voice.stt': kind<{ outcome: 'heard' | 'empty' | 'failed'; seconds: number; ms: number; status?: number } & Partial<Failure>>({
+    level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+  }),
+  'voice.nav': kind<{ outcome: 'answered' | 'failed'; options: number; ms: number; status?: number } & Partial<Failure>>({
+    level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+  }),
+  'voice.verdict': kind<{ kind: 'sure' | 'unsure' | 'handled' | 'none' | 'notMine'; agent: number }>({ level: 'info' }),
+  'voice.slow': kind<{ ms: number }>({ level: 'warn' }),
+  'voice.failed': kind<{ status?: number } & Partial<Failure>>({ level: 'warn' }),
+  'log.kept': kind<{ kept: number; fresh: boolean }>({ level: 'info' }),
+  'log.dropped': kind<{ key: Scrubbed; n: number; windowMs: number }>({ level: 'info' }),
+  'log.counts': kind<{ windowMs: number; kinds: Record<string, number> }>({ level: 'info' }),
+  'log.unkept': kind<{ kept: boolean }>({ level: d => (d.kept ? 'info' : 'warn') }),
+  'log.slow': kind<{ ms: number; kb: number }>({ level: 'warn' }),
+  'log.share': kind<{ state: ShareState; status?: number } & Partial<Failure>>({
+    level: d => (d.state === 'failing' || d.state === 'refused' ? 'warn' : 'info'),
+  }),
+}
+
+type EarshotKinds = typeof EARSHOT
+const EARSHOT_GROUPS = ['app', 'net', 'glasses', 'voice', 'log'] as const
+type Reserved = `${(typeof EARSHOT_GROUPS)[number]}.${string}`
+type Own<K> = { [N in keyof K]: N extends Reserved ? never : K[N] }
+type All<K> = EarshotKinds & K
+type Name<K> = keyof All<K> & string
+
+export interface LogEvent {
+  t: number
+  s: string
+  n: number
+  k: string
+  l: Level
+  d: Record<string, unknown>
+}
+
+export interface Cap {
+  max: number
+  windowMs: number
+}
+
+export interface Page {
+  window: EventTarget
+  document: EventTarget & { visibilityState: string }
+  navigator: { onLine: boolean; connection?: EventTarget & { type?: string; effectiveType?: string } }
+}
+
+export interface LogOptions<K extends Kinds> {
+  version: string
+  store: Store
+  preset?: Preset
+  kinds?: K & Own<K>
+  groups?: Partial<Record<string, Detail>>
+  maxEvents?: number
+  maxDays?: number
+  page?: Page | null
+  console?: (line: string) => void
+  shareEveryMs?: number
+}
+
+export interface Log<K extends Kinds = {}> {
+  readonly session: string
+  readonly preset: Preset
+  readonly loaded: Promise<void>
+  readonly segments: number
+  add<N extends Name<K>>(k: N, d: FieldsOf<All<K>[N]>): void
+  capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: FieldsOf<All<K>[N]>): void
+  changed<N extends Name<K>>(key: string, k: N, d: FieldsOf<All<K>[N]>): void
+  entries(): readonly LogEvent[]
+  tap(listen: (event: LogEvent) => void): () => void
+  bundle(header?: Record<string, number | boolean | Scrubbed>): string
+  quietWhen(quiet: () => boolean): void
+  share(transport: LogTransport): Share
+  end(): void
+}
+
+export const LOG_TAG = '[earshot log]'
+export const SEGMENT_CHARS = 64_000
+const CHARS_PER_EVENT = 240
+const MAX_EVENTS = 8_000
+const MAX_DAYS = 3
+const DAY_MS = 86_400_000
+const TICK_MS = 1_000
+const WRITE_MS = 5_000
+const ALIVE_MS = 30_000
+const STALL_MS = 2_000
+const COUNTS_MS = 10 * 60_000
+const SLOW_WRITE_MS = 1_000
+const SEGMENT_KEY = 'earshot.log.'
+const ALIVE_KEY = 'earshot.log.alive'
+const LIFECYCLE: readonly string[] = ['app.boot', 'app.foreground', 'app.background', 'app.exit'] satisfies Lifecycle[]
+const CLEAN_ENDS: readonly string[] = ['app.background', 'app.exit']
+
+const isEvent = (value: unknown): value is LogEvent => {
+  const e = value as Partial<LogEvent> | null
+  return (
+    typeof e === 'object' &&
+    e !== null &&
+    Number.isFinite(e.t) &&
+    typeof e.s === 'string' &&
+    Number.isInteger(e.n) &&
+    typeof e.k === 'string' &&
+    (e.l === 'info' || e.l === 'warn' || e.l === 'error') &&
+    typeof e.d === 'object' &&
+    e.d !== null
+  )
+}
+
+function parseLines(text: string | null): LogEvent[] {
+  if (!text) return []
+  return text.split('\n').flatMap(line => {
+    try {
+      const value: unknown = JSON.parse(line)
+      return isEvent(value) ? [value] : []
+    } catch {
+      return []
+    }
+  })
+}
+
+const idOf = (e: LogEvent) => `${e.s}:${e.n}`
+const byTime = (a: LogEvent, b: LogEvent) => a.t - b.t || a.s.localeCompare(b.s) || a.n - b.n
+const groupOf = (k: string) => k.slice(0, k.indexOf('.'))
+
+function defaultPage(): Page | null {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || typeof navigator === 'undefined') return null
+  return { window, document, navigator: navigator as Page['navigator'] }
+}
+
+function session(): string {
+  return [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('')
+}
+
+interface Window {
+  start: number
+  n: number
+  dropped: number
+  cap: Cap
+}
+
+class EventLog<K extends Kinds> implements Log<K> {
+  readonly session = session()
+  readonly preset: Preset
+  readonly loaded: Promise<void>
+  readonly segments: number
+  readonly #life = new Lifetime()
+  readonly #version: Scrubbed
+  readonly #store: Store
+  readonly #kinds: Record<string, Kind<Record<string, unknown>>>
+  readonly #groups: Partial<Record<string, Detail>>
+  readonly #maxEvents: number
+  readonly #maxMs: number
+  readonly #console: (line: string) => void
+  readonly #taps = new Set<(event: LogEvent) => void>()
+  readonly #windows = new Map<string, Window>()
+  readonly #last = new Map<string, string>()
+  readonly #held = new Map<string, number>()
+  #events: LogEvent[] = []
+  #seq = 0
+  #quiet: () => boolean = () => true
+  #ready = false
+  #open = 0
+  #lines: string[] = []
+  #chars = 0
+  readonly #dirty = new Map<number, string>()
+  #openDirty = false
+  #urgent = false
+  #writing = false
+  #wroteAt = 0
+  #aliveAt = 0
+  #unkept = false
+  #away = false
+  #wasAway = false
+  #online: EventTarget | null = null
+  readonly #shareEveryMs: number
+  readonly #shares = new Set<LogShare>()
+
+  constructor(options: LogOptions<K>) {
+    this.preset = options.preset ?? 'production'
+    this.#version = scrub(options.version, 40)
+    this.#store = options.store
+    this.#maxEvents = options.maxEvents ?? MAX_EVENTS
+    this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
+    this.#console = options.console ?? (line => console.info(line))
+    this.#shareEveryMs = options.shareEveryMs ?? SHARE_EVERY_MS
+    this.segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
+    const own = options.kinds ?? {}
+    const taken = Object.keys(own).filter(k => (EARSHOT_GROUPS as readonly string[]).includes(groupOf(k)))
+    if (taken.length) throw new Error(`An app's kinds cannot use Earshot's groups: ${taken.join(', ')}.`)
+    const unnamed = Object.keys(own).filter(k => !groupOf(k))
+    if (unnamed.length) throw new Error(`A kind is named group.name: ${unnamed.join(', ')}.`)
+    this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, Kind<Record<string, unknown>>>
+    if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
+    this.#groups = options.groups ?? {}
+    this.#add('app.boot', { v: this.#version, preset: this.preset })
+    this.loaded = this.preset === 'test' ? this.#boot([], null) : this.#load()
+    this.#watch(options.page === undefined ? defaultPage() : options.page)
+    this.#life.interval(() => this.#tick(), TICK_MS)
+    this.#life.interval(() => this.#counts(), COUNTS_MS)
+  }
+
+  add<N extends Name<K>>(k: N, d: FieldsOf<All<K>[N]>): void {
+    this.#add(k, d as Record<string, unknown>)
+  }
+
+  capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: FieldsOf<All<K>[N]>): void {
+    if (this.preset !== 'production') return this.add(k, d)
+    const now = Date.now()
+    let w = this.#windows.get(key)
+    if (w && now - w.start >= w.cap.windowMs) {
+      this.#closeWindow(key, w)
+      w = undefined
+    }
+    if (!w) this.#windows.set(key, (w = { start: now, n: 0, dropped: 0, cap }))
+    if (w.n++ < cap.max) this.add(k, d)
+    else w.dropped++
+  }
+
+  changed<N extends Name<K>>(key: string, k: N, d: FieldsOf<All<K>[N]>): void {
+    const value = JSON.stringify(d)
+    if (this.#last.get(`${k}|${key}`) === value) return
+    this.#last.set(`${k}|${key}`, value)
+    this.add(k, d)
+  }
+
+  entries(): readonly LogEvent[] {
+    this.#trim()
+    return this.#events
+  }
+
+  tap(listen: (event: LogEvent) => void): () => void {
+    this.#taps.add(listen)
+    return () => void this.#taps.delete(listen)
+  }
+
+  bundle(header: Record<string, number | boolean | Scrubbed> = {}): string {
+    const head = { ...header, k: 'log.report', t: Date.now(), v: this.#version, preset: this.preset }
+    return [head, ...this.entries()].map(e => JSON.stringify(e)).join('\n')
+  }
+
+  quietWhen(quiet: () => boolean): void {
+    this.#quiet = quiet
+  }
+
+  share(transport: LogTransport): Share {
+    const said = (state: ShareState, status?: number, error?: unknown) =>
+      this.#add('log.share', { state, ...(status === undefined ? {} : { status }), ...(error === undefined ? {} : errorFields(error)) })
+    const share = new LogShare(
+      transport,
+      this.#store,
+      { entries: () => this.entries(), said },
+      this.#online,
+      this.#shareEveryMs,
+      this.preset === 'test',
+    )
+    this.#shares.add(share)
+    return share
+  }
+
+  end(): void {
+    for (const share of this.#shares) share.stop()
+    this.#flush(true)
+    this.#life.end()
+  }
+
+  #add(k: string, d: Record<string, unknown>, at = Date.now()): void {
+    const spec = this.#kinds[k]
+    if (!spec) throw new Error(`The log has no kind ${k}.`)
+    if (k === 'app.background') this.#away = this.#wasAway = true
+    if (k === 'app.foreground') this.#away = false
+    const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
+    if (group === 'off') return
+    const detail = typeof spec.detail === 'function' ? spec.detail(d) : spec.detail
+    if (detail && group !== 'detail') {
+      this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
+      return
+    }
+    const l = typeof spec.level === 'function' ? spec.level(d) : spec.level
+    const event: LogEvent = { t: at, s: this.session, n: ++this.#seq, k, l, d }
+    this.#events.push(event)
+    if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
+    const line = JSON.stringify(event)
+    if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
+    else if (this.#ready) this.#append(line)
+    for (const listen of this.#taps) listen(event)
+  }
+
+  #append(line: string): void {
+    if (this.#lines.length && this.#chars + line.length + 1 > SEGMENT_CHARS) {
+      this.#dirty.set(this.#open, this.#lines.join('\n'))
+      this.#open = (this.#open + 1) % this.segments
+      this.#lines = []
+      this.#chars = 0
+    }
+    this.#lines.push(line)
+    this.#chars += line.length + 1
+    this.#openDirty = true
+  }
+
+  async #load(): Promise<void> {
+    const keys = Array.from({ length: this.segments }, (_, i) => `${SEGMENT_KEY}${i}`)
+    const [texts, alive] = await Promise.all([
+      Promise.all(keys.map(key => this.#store.get(key).catch(() => null))),
+      this.#store.get(ALIVE_KEY).catch(() => null),
+    ])
+    const segments = texts.map(parseLines)
+    let open = -1
+    let newest = -Infinity
+    segments.forEach((events, i) => {
+      const last = events.reduce((t, e) => Math.max(t, e.t), -Infinity)
+      if (last > newest) [newest, open] = [last, i]
+    })
+    await this.#boot(segments.flat(), alive)
+    if (open >= 0) {
+      const text = texts[open] ?? ''
+      this.#open = text.length < SEGMENT_CHARS ? open : (open + 1) % this.segments
+      this.#lines = this.#open === open ? text.split('\n').filter(Boolean) : []
+      this.#chars = this.#lines.reduce((n, line) => n + line.length + 1, 0)
+    }
+    this.#ready = true
+    for (const event of this.#events.filter(e => e.s === this.session)) this.#append(JSON.stringify(event))
+  }
+
+  async #boot(kept: LogEvent[], alive: string | null): Promise<void> {
+    const cutoff = Date.now() - this.#maxMs
+    const seen = new Set<string>()
+    const earlier = kept
+      .filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e)))
+      .sort(byTime)
+      .slice(-this.#maxEvents)
+    this.#events = [...earlier, ...this.#events]
+    this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
+    const last = earlier.at(-1)
+    const state = last && earlier.findLast(e => e.s === last.s && LIFECYCLE.includes(e.k))
+    if (last && !(state && CLEAN_ENDS.includes(state.k))) {
+      const [s, at] = (alive ?? '').split(':')
+      const aliveAt = s === last.s ? Number(at) : NaN
+      this.#add('app.unclean', { last: scrub(last.k, 40), lastAt: last.t, ...(aliveAt > 0 ? { aliveAt } : {}) })
+    }
+  }
+
+  #watch(page: Page | null): void {
+    if (!page) return
+    const life = this.#life
+    const { window, document, navigator } = page
+    this.#online = window
+    const conn = navigator.connection
+    const link = () => ({
+      ...(conn?.type ? { type: scrub(conn.type, 20) } : {}),
+      ...(conn?.effectiveType ? { eff: scrub(conn.effectiveType, 20) } : {}),
+    })
+    if (navigator.onLine) this.#add('net.online', { ...link(), start: true })
+    else this.#add('net.offline', { start: true })
+    let beat = Date.now()
+    life.interval(() => {
+      const now = Date.now()
+      const late = now - beat - TICK_MS
+      if (late >= STALL_MS && !this.#wasAway && document.visibilityState === 'visible') this.#add('app.stall', { ms: late })
+      beat = now
+      this.#wasAway = this.#away
+    }, TICK_MS)
+    life.listen(window, 'pagehide', () => {
+      this.#add('app.exit', { why: 'unload' })
+      this.#flush(true)
+    })
+    life.listen(document, 'visibilitychange', () => {
+      const hidden = document.visibilityState === 'hidden'
+      if (hidden) this.#wasAway = true
+      this.#add(hidden ? 'app.background' : 'app.foreground', { via: 'page' })
+      if (hidden) this.#soon()
+    })
+    life.listen(window, 'online', () => this.#add('net.online', link()))
+    life.listen(window, 'offline', () => {
+      this.#add('net.offline', {})
+      this.#soon()
+    })
+    if (conn) life.listen(conn, 'change', () => this.#add('net.change', link()))
+  }
+
+  #closeWindow(key: string, w: Window): void {
+    this.#windows.delete(key)
+    if (w.dropped) this.#add('log.dropped', { key: scrub(key, 40), n: w.dropped, windowMs: w.cap.windowMs })
+  }
+
+  #counts(): void {
+    if (!this.#held.size) return
+    const kinds = Object.fromEntries(this.#held)
+    this.#held.clear()
+    this.#add('log.counts', { windowMs: COUNTS_MS, kinds })
+  }
+
+  #trim(): void {
+    const cutoff = Date.now() - this.#maxMs
+    if (this.#events[0] && this.#events[0].t < cutoff) this.#events = this.#events.filter(e => e.t >= cutoff)
+  }
+
+  #tick(): void {
+    const now = Date.now()
+    for (const [key, w] of this.#windows) if (now - w.start >= w.cap.windowMs) this.#closeWindow(key, w)
+    if (this.#urgent || now - this.#wroteAt >= WRITE_MS || now - this.#aliveAt >= ALIVE_MS) this.#flush(false)
+  }
+
+  #soon(): void {
+    this.#urgent = true
+    this.#flush(false)
+  }
+
+  #flush(force: boolean): void {
+    if (this.preset === 'test' || !this.#ready) return
+    if (this.#writing) {
+      if (force) this.#urgent = true
+      return
+    }
+    if (!force && !this.#quiet()) return
+    const now = Date.now()
+    const changed = this.#openDirty || this.#dirty.size > 0
+    const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS
+    if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
+    const writes = new Map(changed && due ? this.#dirty : [])
+    if (changed && due && this.#openDirty) writes.set(this.#open, this.#lines.join('\n'))
+    this.#dirty.clear()
+    this.#openDirty = false
+    this.#urgent = false
+    this.#writing = true
+    this.#aliveAt = now
+    if (writes.size) this.#wroteAt = now
+    const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)
+    const all = [...writes].map(([i, text]) => this.#store.set(`${SEGMENT_KEY}${i}`, text))
+    all.push(this.#store.set(ALIVE_KEY, `${this.session}:${now}`))
+    void Promise.all(all).then(
+      () => {
+        this.#writing = false
+        if (this.#urgent) this.#flush(false)
+        const ms = Date.now() - now
+        if (writes.size && ms > SLOW_WRITE_MS) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })
+        if (this.#unkept) {
+          this.#unkept = false
+          this.#add('log.unkept', { kept: true })
+        }
+      },
+      () => {
+        this.#writing = false
+        for (const [i, text] of writes) if (i !== this.#open && !this.#dirty.has(i)) this.#dirty.set(i, text)
+        if (writes.has(this.#open)) this.#openDirty = true
+        if (!this.#unkept) {
+          this.#unkept = true
+          this.#add('log.unkept', { kept: false })
+        }
+        if (this.#urgent) this.#flush(false)
+      },
+    )
+  }
+}
+
+export function createLog<K extends Kinds = {}>(options: LogOptions<K>): Log<K> {
+  return new EventLog(options)
+}

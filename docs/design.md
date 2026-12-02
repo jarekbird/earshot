@@ -411,8 +411,9 @@ use it, compaction. Earshot ships all three for OpenRouter, paid by the develope
   error, and the request holds what the user said. So that text never passes the relay: it would land wherever an
   app shows or records an error. The app's transports read only the status.
 - **The developer can name the calls.** `calls` lists which of speech, decide and compact the relay forwards; the
-  others are refused as a path it does not know, before the request is read. Unset, it forwards all three. A name
-  it does not know makes no relay (E14), and the error does not repeat what was typed.
+  others are refused as a path it does not know, before the request is read. Unset, it forwards all three. It may
+  also name `logs`, the relay's own call (Log, below). A name it does not know makes no relay (E14), and the error
+  does not repeat what was typed.
 - **Settings that make no relay stop a host, each in its own way.** The Node server does not start, and prints
   why. A Worker has no start to refuse: it is asked for a relay on every request. So the example's Worker catches
   what `relay` throws, writes it to its log, and answers with `notSetUp`: 501 to any page, and the first check a
@@ -909,28 +910,33 @@ One line of JSON for each event:
 - `t` the phone's time, `s` the session (random, new at each launch), `n` its number in the session, `k` the kind,
   `l` its level, `d` its fields. `s:n` names an event: copies of a log are merged by it.
 - **A field holds no content, by its type.** A field is a number, a boolean, `null`, a word from a fixed list (a
-  literal union), `Scrubbed`, or a list or an object of those, three deep at most. A plain `string` does not compile.
+  literal union), `Scrubbed`, or a list or an object of those, four deep at most. A plain `string` does not compile.
   `Scrubbed` is what `scrub(text, max)` and `errorFields(error)` return: `scrub` cuts any run of sixteen or more
   letters, digits and symbols, as a token or an id is, and every character outside a short plain set; `errorFields`
   gives an error's name and its message without addresses, quoted text or what follows a quote. What the types allow
   is a list of what may go in, not a list of what to keep out: nothing new slips past it.
-- **A kind is declared once, with its level and group.**
+- **A kind is declared once, with its level.** Its group is the word before its first dot.
 
   ```ts
   const kinds = {
     'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed' } & Partial<Failure>>({
-      group: 'net',
       level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
     }),
+    'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true }),
   }
   const log = createLog({ version, store, preset: TEST_BUILD ? 'test' : 'production', kinds })
+  const glasses = new Glasses(life, bridge, { log })
   log.add('sync.pull', { ms: 240, outcome: 'ok' })
   ```
 
   The level is `info`, `warn` or `error`, fixed by the kind or worked out from its fields; a call never picks its own,
   so whether an event is a problem is decided in one place. A level is for reading (`earshot-logs --level warn`),
-  never for deciding what is kept. An app's kinds cannot start with Earshot's groups (`app.`, `net.`, `glasses.`,
-  `voice.`, `store.`, `alerts.`, `log.`), by the types and when the log is made.
+  never for deciding what is kept. A kind marked `detail`, by itself or by its fields, is kept only where its group is
+  at `detail`; elsewhere it is counted, and `log.counts` gives the counts every ten minutes. An app's kinds cannot
+  start with Earshot's groups (`app.`, `net.`, `glasses.`, `voice.`, `log.`), by the types and when the log is made.
+
+- The app hands the log to its `Glasses`, and the shell over them finds it there: Earshot's events and the app's
+  go into one log.
 
 - Earshot's own events carry counts, positions, outcomes, statuses and times. Never a target's id, `say` or `value`,
   a label, words heard, or text on the glasses (E6).
@@ -958,15 +964,13 @@ another (E8).
 
 ### What Earshot logs
 
-| Group      | Events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `app.`     | `boot` (version, preset, events kept), `foreground` and `background` (by the glasses or the page), `exit`, `stall` (the phone's JavaScript held up two seconds or more, in front), `unclean` (the last session ended with no exit or background, and when it was last alive)                                                                                                                                                                                                                                                                                                                                                         |
-| `net.`     | `online`, `offline`, `change`: the phone's network and its type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| `glasses.` | `link` (the glasses' connection), `input` (source and kind, menu item number, lag when the event carries a time; capped), `burst` (three or more inputs within 50 ms), `stale` (a pick from a menu no longer on show), `draw` (a new page, and a draw over a second or refused: op, boxes, ms, the parts that changed, what the bridge answered by kind), `retry`, `hang` (a call with no answer in five seconds), `behind` (a frame drawn a second or more after it was asked for, and how many were skipped), `slow` (an input over 1.5 seconds from its frame: time to ask, to wait, to draw), `draws` (a count each ten minutes) |
-| `voice.`   | `hold` (recorded, too short, silent, the microphone refused; seconds), `stt` (heard, empty, failed; seconds, ms, status), `nav` (sure, unsure, not mine, none, unknown; the top chance, how many options, ms, status), `live` (on, down, refused), `off` (the relay said voice is off, and for how long)                                                                                                                                                                                                                                                                                                                             |
-| `store.`   | `save`: a key that starts failing and saves again, with `set` or `remove`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| `alerts.`  | `state`: each change of the alerts screen's state                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| `log.`     | `dropped` (past a cap, how many), `slow` (a write of the log over a second), `unkept` (a write no place took), `share` (on, off, failing, refused)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Group      | Events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `app.`     | `boot` (version, preset), `foreground` and `background` (by the glasses or the page), `exit`, `stall` (the phone's JavaScript held up two seconds or more, in front), `unclean` (the last session ended with no exit or background, with when it was last alive)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `net.`     | `online`, `offline`, `change`: the phone's network and its type                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `glasses.` | `input` (its kind and a menu item's number; detail), `unread` (an event Earshot could not read, which ran nothing, E14), `burst` (three or more inputs within 50 ms), `draw` (each call: op, boxes, ms, whether the glasses took it and what they answered by kind, and for a new page the boxes that came, went or moved; a quick text update is detail), `retry` (the wait before the next try), `hang` (a call with no answer in five seconds), `behind` (a frame drawn a second or more after the first draw it replaced was asked for, and how many it replaced), `slow` (an input over 1.5 seconds from its frame: to ask for it, waiting behind another, drawing), `draws` (how many, failed, the mean and slowest time, every ten minutes) |
+| `voice.`   | `hold` (recorded, short, silent, left, no microphone, no voice set up; seconds), `stt` (heard, empty, failed; seconds, ms, status), `nav` (answered or failed; how many options, ms, status), `verdict` (what the agent that took the words made of them: sure, unsure, handled, none, not mine, and which agent), `slow` (given up on after its time), `failed` (a command that failed otherwise)                                                                                                                                                                                                                                                                                                                                                 |
+| `log.`     | `kept` (the events found from earlier launches), `counts`, `dropped` (past a cap, how many), `slow` (a write of the log over a second), `unkept` (a write no place took, and when one takes it again), `share` (on, off, failing, refused)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
 A screen is named in `glasses.` events by its id, scrubbed. An app's screen ids are names in its code, never a
 user's data; the README says so.
@@ -987,14 +991,16 @@ user's data; the README says so.
 The log is kept in the app's store (Storage, above), so in the Even app's storage first. Never the web view's alone,
 which may be empty at each launch.
 
-- **In segments.** The events go into a ring of keys, `earshot.log.0` to `earshot.log.N`, each up to a size; only the
-  open one is written again, and the oldest is written over when the ring is full. A boot reads them all and merges
-  them by `s:n`. A segment that cannot be read is left out, with `log.unkept` (E14).
+- **In segments.** The events go into a ring of keys, `earshot.log.0` to `earshot.log.N`, each up to 64,000
+  characters (a first guess); only the open one is written again, and the oldest is written over when the ring is
+  full. A boot reads them all and merges them by `s:n`, dropping any line that is not an event. A segment that cannot
+  be read is left out.
 - **Never in a draw's way.** The Even app answers one call at a time, and a write of the log goes through it as a
   draw does. So the open segment is written only while no call to the glasses is waiting: when it has changed, at
   most every five seconds, and at once when the app goes to the background or exits, after the draw on its way.
-- **Alive.** Each write stamps the session and the time, so a boot after a crash or a kill logs `app.unclean` with
-  when the last session was last alive.
+- **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
+  thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
+  session was last alive.
 - A crash loses what was logged since the last write: five seconds at most while the glasses were idle.
 
 ### A report
@@ -1025,20 +1031,36 @@ address.
 `src/openrouter`, beside theirs (E2). An app sends to its own relay, which the developer runs and the app already
 lists: no new host.
 
-- `POST /v1/logs/<install>` with JSON lines. The relay reads it whole or not at all (E14): at most 64 KiB and 1,000
-  events, each with the fields above of the right types, `t` within four days back and a day ahead, nothing deeper
-  than four. Anything else is refused whole.
-- A relay with a secret asks for it here too.
-- It answers with a status alone: 204, 400, 404 (no logs on this relay), 413 or 429. It has no way to read logs back.
+- `POST /v1/logs/<install>`, the install 32 lowercase hex digits, with a JSON object as the other calls have:
+  `{ secret?, events }`. The relay reads it whole or not at all (E14): at most 64 KiB and 1 to 1,000 events, each an
+  object of the six fields above and no other, of the right types (`s` and `k` 1 to 64 characters with no control
+  character), `t` within four days back and a day ahead, nothing in `d` deeper than four. A field of the body other
+  than `secret` and `events` is refused too. Anything else is refused whole. A batch is kept as the relay writes it:
+  each event written again, its six fields in their order, one line each, and nothing else.
+- A relay with a secret asks for it here too, before it looks at the batch.
+- It answers with a status alone: 204, 400, 401, 404 (no logs on this relay), 405, 413 or 429, and 500 when its store
+  failed. It has no way to read logs back.
 - **Caps.** Per install, 600 batches and 8 MiB a day; all installs, 5,000 batches and 50 MiB; past them, 429 until
   the next day in UTC. A wearer's phone keeps three days, so it sends later. The caps bound what a stranger who
-  finds the relay can store and cost.
-- **Where it writes is the host's.** A host gives the relay a log store: `put(key, body)` and the day's counts. The
-  Node server's is a folder; the example's Worker's is an R2 bucket and a Durable Object for the counts. The two
-  hosts are one server (above), so both take the same settings. Each batch goes to `d/<UTC day>/<install>/<time>-<nonce>.jsonl`.
-- `calls` may name `logs`; a relay with no log store answers 404 to it.
-- **Kept 30 days** unless `EARSHOT_RELAY_LOG_DAYS` says otherwise. The Node server deletes older batches from its
-  folder; for the Worker, see Not decided.
+  finds the relay can store and cost. They are counted before the batch is written, so a refused one costs nothing.
+- **Where it writes is the host's.** A host gives the relay a log store, `LogStore`: `put(key, body)`,
+  `admit(install, bytes, day)` for the day's counts and `prune(keepFrom)`. Both hosts count with the relay's own
+  `count`, over a storage of their own: so the caps are one piece of code, and the store only keeps a day's counts
+  whole. The Node server's store is a folder, with the counts in memory (a restart starts the day's counts again);
+  the example's Worker's is an R2 bucket, `LOGS`, and a Durable Object, `LOG_COUNTS`, for the counts, which takes
+  one request at a time while it reads and writes them. A Worker with one of the two and not the other makes no
+  relay. The two hosts are one server (above), so both take the same settings. Each batch goes to
+  `d/<UTC day>/<install>/<HHMMSSmmm>-<nonce>.jsonl`, the nonce eight hex digits.
+- `calls` may name `logs`; a relay with no log store, or whose calls leave it out, answers 404 to it. A relay with a
+  log store and no upstream is made: its one call is `logs`.
+- **Kept 30 days** unless `EARSHOT_RELAY_LOG_DAYS` (`LOG_DAYS` on a Worker) says otherwise: a whole number, at
+  least one, or no relay is made. The counts say when a batch is the first of a new UTC day; the relay then has the
+  store delete every day before the first it keeps, today counted as one, on both hosts. The Worker lists the
+  days under `d/` in its bucket and deletes their batches, so the relay keeps its days itself and R2's lifecycle
+  rule is not needed. Because the counts say it, a Worker, which makes a relay on every request, still deletes once
+  a day. If the deleting fails the batch is kept all the same; the next day's deletes every day before it.
+- A day's counts that are told of a day before their own count it toward their own, so a request made just before
+  midnight and counted just after it does not start the day again.
 
 ### Reading
 
@@ -1055,19 +1077,18 @@ In `test` the log writes each event to the console as `[earshot log] {…}`, and
 
 ### What an app does
 
-- To have a log: `createLog({ version, store, preset })` and pass it to the shell.
+- To have a log: `createLog({ version, store, preset })` and pass it to its `Glasses`.
 - To log its own work: declare its kinds; text goes through `scrub` or `errorFields`, or it does not compile; use
   `capped` or `changed` for whatever repeats.
 - To share: run its relay with a log store, give the wearer the switch, and say in its privacy text what leaves the
-  phone. Earshot ships the words for its own events.
+  phone. The README says what Earshot's own events hold, in words an app's privacy text can take.
 - To read: `earshot-logs` with access to the relay's folder or bucket.
 
 ### Not decided
 
-- Whether the shell makes a log of its own when the app passes none: every app would have one with no code, at the
+- Whether Earshot makes a log of its own when the app passes none: every app would have one with no code, at the
   cost of about 1.7 MB of the Even app's storage under Earshot's keys that the app did not ask for.
 - Whether `earshot-check` warns when a build shares its log but the app's privacy text does not name the relay.
-- How the Worker keeps logs only 30 days: R2's lifecycle rule is the bucket's, not the relay's.
 - Whether a report also reaches the developer as an alert (Alerts, above).
 
 ### Not tried yet

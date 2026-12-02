@@ -15,5 +15,5 @@
     "noFallthroughCasesInSwitch": true,
     "paths": { "earshot": ["./src/index.ts"], "earshot/relay": ["./relay/relay.ts"] }
   },
-  "include": ["src", "check", "sim", "relay", "example", "workerd", "installed"]
+  "include": ["src", "check", "sim", "relay", "logs", "example", "workerd", "installed"]
 }

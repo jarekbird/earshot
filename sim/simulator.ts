@@ -10,6 +10,8 @@ const LOOPBACK = '127.0.0.1'
 const POLL_MS = 100
 const FRAME_TAG = '[earshot frame]'
 const INPUT_TAG = '[earshot input]'
+const LOG_TAG = '[earshot log]'
+const LEVELS: readonly unknown[] = ['info', 'warn', 'error']
 const MENU_OPENS_MS = 1_500
 const PING_MS = 1_000
 const STARTS = 2
@@ -30,6 +32,30 @@ export interface ConsoleEntry {
   level: string
   message: string
   ts: number
+}
+
+export interface LogEvent {
+  t: number
+  s: string
+  n: number
+  k: string
+  l: 'info' | 'warn' | 'error'
+  d: Record<string, unknown>
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
+function eventIn(message: string): LogEvent | undefined {
+  const tagged = message.indexOf(LOG_TAG)
+  if (tagged < 0) return undefined
+  try {
+    const e: unknown = JSON.parse(message.slice(tagged + LOG_TAG.length))
+    if (!isRecord(e) || !Number.isFinite(e.t) || typeof e.s !== 'string' || !Number.isInteger(e.n) || typeof e.k !== 'string')
+      return undefined
+    return LEVELS.includes(e.l) && isRecord(e.d) ? (e as unknown as LogEvent) : undefined
+  } catch {
+    return undefined
+  }
 }
 
 export interface SimulatorOptions {
@@ -187,8 +213,11 @@ async function startDisplay(home: string, log: number, seconds: number): Promise
 
 export class Simulator {
   readonly entries: ConsoleEntry[] = []
+  readonly #events: LogEvent[] = []
   #seen = -1
   #matched = -1
+  #parsed = 0
+  #eventMatched = -1
   #stopping: Promise<void> | undefined
 
   private constructor(
@@ -286,6 +315,29 @@ export class Simulator {
         if (at < 0) return undefined
         this.#matched = at
         return this.entries[at]
+      },
+      ms,
+    )
+  }
+
+  events(): LogEvent[] {
+    for (; this.#parsed < this.entries.length; this.#parsed++) {
+      const event = eventIn(this.entries[this.#parsed].message)
+      if (event) this.#events.push(event)
+    }
+    return [...this.#events]
+  }
+
+  event(match: string | ((event: LogEvent) => boolean), ms = 20_000): Promise<LogEvent> {
+    const matches = typeof match === 'string' ? (event: LogEvent) => event.k === match : match
+    return this.until(
+      `the log to say ${typeof match === 'string' ? match : 'what the check takes'}`,
+      () => {
+        const events = this.events()
+        const at = events.findIndex((event, index) => index > this.#eventMatched && matches(event))
+        if (at < 0) return undefined
+        this.#eventMatched = at
+        return events[at]
       },
       ms,
     )

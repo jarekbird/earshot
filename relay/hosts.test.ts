@@ -1,7 +1,8 @@
-import { readFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
 import { Miniflare } from '../workerd/runtime.js'
@@ -193,6 +194,12 @@ const CALLS: {
   },
   { name: 'refuse a call the developer did not name', calls: 'decide', path: SPEECH, init: post({ model: WHISPER }), status: 404 },
   {
+    name: 'refuse the logs call when they were given no log store',
+    path: '/v1/logs/0123456789abcdef0123456789abcdef',
+    init: post({ events: [{ t: Date.now(), s: 'a', n: 1, k: 'app.boot', l: 'info', d: {} }] }),
+    status: 404,
+  },
+  {
     name: "refuse Earshot's own model once the developer lists others",
     models: 'a/one',
     path: SPEECH,
@@ -344,5 +351,183 @@ describe('the caller Earshot ships, where a Worker makes the calls', () => {
     const answers = [await (await fetch(`${at}/direct`)).json(), await (await fetch(`${at}/moved`)).json()]
     expect(answers).toEqual([{ text: 'short' }, { failed: 'No connection' }])
     expect([said, heard]).toEqual([[PHRASE], []])
+  })
+})
+
+describe('the Node server and the Worker keep logs alike', () => {
+  const DAY_MS = 86_400_000
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+  const install = () => [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  const event = (n = 1) => ({ t: Date.now(), s: 'k3f9', n, k: 'glasses.slow', l: 'warn', d: { ms: 1840 } })
+  const KEY = /^d\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{32}\/\d{9}-[0-9a-f]{8}\.jsonl$/
+
+  interface Keeper {
+    post(install: string, body: unknown): Promise<Response>
+    kept(): Promise<Record<string, string>>
+    keys(): Promise<string[]>
+    plant(key: string, body: string): Promise<void>
+  }
+
+  async function keepers(secret?: string): Promise<Keeper[]> {
+    const root = mkdtempSync(join(tmpdir(), 'earshot-logs-'))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    const server = await serve({
+      ...settings({ EARSHOT_RELAY_LOGS: root, ...(secret ? { EARSHOT_RELAY_SECRET: secret } : {}) }),
+      port: 0,
+      hostname: '127.0.0.1',
+    })
+    onTestFinished(() => void server.close())
+    const node = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const runtime = new Miniflare({
+      modules: true,
+      script: worker,
+      compatibilityDate: '2026-07-01',
+      bindings: secret ? { SECRET: secret } : {},
+      r2Buckets: ['LOGS'],
+      durableObjects: { LOG_COUNTS: { className: 'LogCounts', useSQLite: true } },
+    })
+    onTestFinished(() => runtime.dispose())
+    const edge = (await runtime.ready).href.replace(/\/$/, '')
+    const bucket = (await runtime.getR2Bucket('LOGS')) as unknown as {
+      put(key: string, body: string): Promise<unknown>
+      get(key: string): Promise<{ text(): Promise<string> } | null>
+      list(options: { prefix: string; cursor?: string }): Promise<{ objects: { key: string }[]; truncated: boolean; cursor?: string }>
+    }
+    const sent = (at: string) => (to: string, body: unknown) => fetch(`${at}/v1/logs/${to}`, post(body))
+    return [
+      {
+        post: sent(node),
+        async kept() {
+          return Object.fromEntries((await this.keys()).map(key => [key, readFileSync(join(root, key), 'utf8')]))
+        },
+        async keys() {
+          return readdirSync(root, { recursive: true, encoding: 'utf8' })
+            .filter(file => file.endsWith('.jsonl'))
+            .map(file => file.replaceAll('\\', '/'))
+        },
+        async plant(key, body) {
+          mkdirSync(dirname(join(root, key)), { recursive: true })
+          writeFileSync(join(root, key), body)
+        },
+      },
+      {
+        post: sent(edge),
+        async kept() {
+          const keys = await this.keys()
+          return Object.fromEntries(await Promise.all(keys.map(async key => [key, (await (await bucket.get(key))?.text()) ?? ''])))
+        },
+        async keys() {
+          const keys: string[] = []
+          let cursor: string | undefined
+          do {
+            const page = await bucket.list({ prefix: 'd/', ...(cursor ? { cursor } : {}) })
+            keys.push(...page.objects.map(({ key }) => key))
+            cursor = page.truncated ? page.cursor : undefined
+          } while (cursor)
+          return keys
+        },
+        async plant(key, body) {
+          await bucket.put(key, body)
+        },
+      },
+    ]
+  }
+
+  it('both keep a batch under its day and its install, as the same lines, and answer 204 with nothing else', async () => {
+    const to = install()
+    const events = [event(1), event(2)]
+    const answers = await Promise.all(
+      (await keepers()).map(async host => ({ ...(await seen(await host.post(to, { events }))), kept: await host.kept() })),
+    )
+    for (const { status, body, headers, kept } of answers) {
+      expect([status, body, headers['access-control-allow-origin']]).toEqual([204, '', '*'])
+      expect(Object.keys(kept)).toEqual([expect.stringMatching(KEY)])
+      expect(Object.keys(kept)[0]).toContain(`/${to}/`)
+      expect(Object.values(kept)).toEqual([`${events.map(one => JSON.stringify(one)).join('\n')}\n`])
+    }
+  })
+
+  it('both refuse a batch with one wrong event whole, and keep nothing of it', async () => {
+    const events = [event(1), { ...event(2), k: 'forged\nline' }]
+    const hosts = await keepers()
+    const answers = await Promise.all(
+      hosts.map(async host => ({ status: (await host.post(install(), { events })).status, kept: await host.kept() })),
+    )
+    expect(answers).toEqual([
+      { status: 400, kept: {} },
+      { status: 400, kept: {} },
+    ])
+  })
+
+  it('both ask for the secret they were given, and keep none of it', async () => {
+    const hosts = await keepers(PHRASE)
+    const to = install()
+    const answers = await Promise.all(
+      hosts.map(async host => [
+        (await host.post(to, { events: [event()] })).status,
+        (await host.post(to, { secret: 'not the phrase of the developer', events: [event()] })).status,
+        (await host.post(to, { secret: PHRASE, events: [event()] })).status,
+        Object.values(await host.kept()),
+      ]),
+    )
+    for (const [first, wrong, right, kept] of answers as [number, number, number, string[]][]) {
+      expect([first, wrong, right, kept.length]).toEqual([401, 401, 204, 1])
+      expect(kept[0]).not.toContain(PHRASE)
+    }
+  })
+
+  it('both refuse an install its 601st batch of the day, and keep nothing more of it, while another install still sends', async () => {
+    const hosts = await keepers()
+    const answers = await Promise.all(
+      hosts.map(async host => {
+        const to = install()
+        const statuses: number[] = []
+        for (let sent = 0; sent < 600; sent += 50)
+          statuses.push(
+            ...(await Promise.all(
+              Array.from({ length: 50 }, (_, n) => host.post(to, { events: [event(sent + n)] }).then(answer => answer.status)),
+            )),
+          )
+        const past = (await host.post(to, { events: [event(600)] })).status
+        const other = (await host.post(install(), { events: [event()] })).status
+        return { stored: statuses.filter(status => status === 204).length, past, other, kept: (await host.keys()).length }
+      }),
+    )
+    expect(answers).toEqual(Array(2).fill({ stored: 600, past: 429, other: 204, kept: 601 }))
+  }, 60_000)
+
+  it('both delete the batches of days older than they keep at the first batch of a day, and only those', async () => {
+    const hosts = await keepers()
+    const old = `d/${day(Date.now() - 40 * DAY_MS)}/${install()}/000000000-00000000.jsonl`
+    const recent = `d/${day(Date.now() - 2 * DAY_MS)}/${install()}/000000000-00000000.jsonl`
+    const answers = await Promise.all(
+      hosts.map(async host => {
+        await host.plant(old, '{}\n')
+        await host.plant(recent, '{}\n')
+        const status = (await host.post(install(), { events: [event()] })).status
+        const kept = await host.keys()
+        return { status, old: kept.includes(old), recent: kept.includes(recent), count: kept.length }
+      }),
+    )
+    expect(answers).toEqual(Array(2).fill({ status: 204, old: false, recent: true, count: 2 }))
+  })
+
+  it('make no relay from a number of days that is not one, and the Worker none from a bucket without its counts', async () => {
+    expect(() => settings({ EARSHOT_RELAY_LOGS: tmpdir(), EARSHOT_RELAY_LOG_DAYS: 'thirty' })).toThrow('whole number of days')
+    const counts = { LOG_COUNTS: { className: 'LogCounts', useSQLite: true } }
+    const made: [Record<string, unknown>, number][] = [
+      [{ bindings: { LOG_DAYS: 'thirty' }, r2Buckets: ['LOGS'], durableObjects: counts }, 501],
+      [{ bindings: {}, r2Buckets: ['LOGS'] }, 501],
+      [{ bindings: {}, durableObjects: counts }, 501],
+      [{ bindings: { LOG_DAYS: '7' }, r2Buckets: ['LOGS'], durableObjects: counts }, 204],
+    ]
+    const statuses = []
+    for (const [more] of made) {
+      const runtime = new Miniflare({ modules: true, script: worker, compatibilityDate: '2026-07-01', ...more })
+      onTestFinished(() => runtime.dispose())
+      const at = (await runtime.ready).href.replace(/\/$/, '')
+      statuses.push((await fetch(`${at}/v1/logs/${install()}`, post({ events: [event()] }))).status)
+    }
+    expect(statuses).toEqual(made.map(([, status]) => status))
   })
 })

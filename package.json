@@ -6,7 +6,8 @@
   "type": "module",
   "sideEffects": [
     "./dist/check/cli.js",
-    "./dist/relay/cli.js"
+    "./dist/relay/cli.js",
+    "./dist/logs/cli.js"
   ],
   "repository": {
     "type": "git",
@@ -36,12 +37,17 @@
     "./relay/node": {
       "types": "./dist/relay/node.d.ts",
       "default": "./dist/relay/node.js"
+    },
+    "./logs": {
+      "types": "./dist/logs/index.d.ts",
+      "default": "./dist/logs/index.js"
     }
   },
   "types": "./dist/index.d.ts",
   "bin": {
     "earshot-check": "./dist/check/cli.js",
-    "earshot-relay": "./dist/relay/cli.js"
+    "earshot-relay": "./dist/relay/cli.js",
+    "earshot-logs": "./dist/logs/cli.js"
   },
   "files": [
     "dist"
@@ -50,7 +56,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.check.json && tsc -p tsconfig.sim.json && tsc -p tsconfig.relay.json",
+    "build": "tsc -p tsconfig.build.json && tsc -p tsconfig.check.json && tsc -p tsconfig.sim.json && tsc -p tsconfig.relay.json && tsc -p tsconfig.logs.json",
     "prepare": "npm run build",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",

@@ -1,0 +1,208 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createLog, kind, type LogEvent, type LogOptions, type Page } from './log.js'
+import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
+import { createStore, memoryPlace, type Store } from './store.js'
+
+const kinds = { 'sync.pull': kind<{ n: number }>({ level: 'info' }) }
+
+interface Sent {
+  install: string
+  events: LogEvent[]
+}
+
+function relay(answer: (sent: Sent) => number | Promise<number> = () => 204) {
+  const sent: Sent[] = []
+  const transport: LogTransport = {
+    send: async (install, lines) => {
+      const one = { install, events: lines.map(line => JSON.parse(line) as LogEvent) }
+      sent.push(one)
+      return answer(one)
+    },
+  }
+  const pulls = () => sent.flatMap(s => s.events.filter(e => e.k === 'sync.pull').map(e => e.d.n))
+  return { transport, sent, pulls }
+}
+
+class FakePage extends EventTarget {
+  visibilityState = 'visible'
+  onLine = true
+}
+
+let store: Store
+let page: FakePage
+const settle = () => vi.advanceTimersByTimeAsync(0)
+const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
+  createLog({
+    version: '1',
+    store,
+    kinds,
+    preset: 'development',
+    page: { window: page, document: page, navigator: page } as Page,
+    ...options,
+  })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
+  store = createStore([memoryPlace()])
+  page = new FakePage()
+})
+afterEach(() => vi.useRealTimers())
+
+describe('sharing the log with the developer', () => {
+  it('sends nothing until it is turned on', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    log.share(transport)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 3)
+    expect(sent).toEqual([])
+    log.end()
+  })
+
+  it('sends the whole log under one random install id, and then only what is new', async () => {
+    const { transport, sent, pulls } = relay()
+    const log = make()
+    await log.loaded
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    log.add('sync.pull', { n: 2 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1, 2])
+    expect(new Set(sent.map(s => s.install)).size).toBe(1)
+    expect(sent[0].install).toMatch(/^[0-9a-f]{32}$/)
+    expect(sent[0].events[0].k).toBe('app.boot')
+    expect(share.status.sentAt).toBe(Date.now())
+    log.end()
+  })
+
+  it('keeps a batch the relay could not take, and sends it again later', async () => {
+    let status = 429
+    const { transport, pulls } = relay(() => status)
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    expect(share.status.problem).toBe('retrying')
+    status = 503
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    status = 204
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1, 1, 1])
+    expect(share.status.problem).toBeNull()
+    expect(log.entries().filter(e => e.k === 'log.share' && e.d.state === 'failing')).toHaveLength(1)
+    log.end()
+  })
+
+  it('takes no answer in time for one it could not take', async () => {
+    const { transport } = relay(() => new Promise<number>(() => {}))
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    await vi.advanceTimersByTimeAsync(SEND_MS)
+    expect(share.status.problem).toBe('retrying')
+    log.end()
+  })
+
+  it('passes a batch the relay turned down for good, and says so', async () => {
+    let status = 400
+    const { transport, pulls } = relay(() => status)
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    expect(share.status.problem).toBe('refused')
+    status = 204
+    log.add('sync.pull', { n: 2 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1, 2])
+    expect(log.entries().find(e => e.k === 'log.share' && e.d.state === 'refused')?.d).toMatchObject({ status: 400 })
+    log.end()
+  })
+
+  it('sends when the phone is back online', async () => {
+    const { transport, pulls } = relay()
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    log.add('sync.pull', { n: 1 })
+    page.dispatchEvent(new Event('online'))
+    await settle()
+    expect(pulls()).toEqual([1])
+    log.end()
+  })
+
+  it('stops at once when turned off, and forgetting drops the install id so turning on again starts a new one', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    const first = sent[0].install
+    share.stop()
+    log.add('sync.pull', { n: 1 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(sent).toHaveLength(1)
+    await share.forget()
+    share.start()
+    await settle()
+    expect(sent.at(-1)!.install).not.toBe(first)
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'log.share')
+        .map(e => e.d.state),
+    ).toEqual(['on', 'off', 'on'])
+    log.end()
+  })
+
+  it('does not bring the install id back when forgotten while a batch is on its way', async () => {
+    let release = (_: number) => {}
+    const { transport, sent } = relay(() => new Promise<number>(go => (release = go)))
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    const forgetting = share.forget()
+    release(204)
+    await forgetting
+    expect(await store.get('earshot.log.share')).toBeNull()
+    share.start()
+    await settle()
+    expect(sent.at(-1)!.install).not.toBe(sent[0].install)
+    log.end()
+  })
+
+  it('never sends from a test build', async () => {
+    const { transport, sent } = relay()
+    const log = make({ preset: 'test', console: () => {} })
+    log.share(transport).start()
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(sent).toEqual([])
+    log.end()
+  })
+})
+
+describe('batches', () => {
+  const event = (n: number, t = n): LogEvent => ({ t, s: 'a', n, k: 'sync.pull', l: 'info', d: { n } })
+
+  it('stay under the size limit and leave out an event too large to send', () => {
+    const many = Array.from({ length: 2_000 }, (_, i) => event(i))
+    const huge = { ...event(5_000), d: { x: 'y'.repeat(BATCH_BYTES) } }
+    const out = batches([...many, huge])
+    for (const batch of out) expect(new TextEncoder().encode(batch.join('\n')).byteLength).toBeLessThanOrEqual(BATCH_BYTES)
+    expect(out.flat()).toHaveLength(2_000)
+  })
+
+  it('pick up after the last event sent, or after its time once it has aged out', () => {
+    const events = [event(1), event(2), event(3)]
+    expect(unsent(events, { t: 2, s: 'a', n: 2 }).map(e => e.n)).toEqual([3])
+    expect(unsent(events.slice(1), { t: 1, s: 'a', n: 1 }).map(e => e.n)).toEqual([2, 3])
+    expect(unsent(events, null)).toHaveLength(3)
+  })
+})

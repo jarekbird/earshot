@@ -1,0 +1,230 @@
+import type { Lifetime, Timer } from '../lifetime.js'
+import { scrub, type Log, type Scrubbed } from '../log.js'
+import type { Frame } from './frame.js'
+import type { DrawOp, Drawing } from './glasses.js'
+import { OsEventTypeList } from '@evenrealities/even_hub_sdk'
+import type { GlassesEvent, Input } from './input.js'
+
+const HANG_MS = 5_000
+const SLOW_DRAW_MS = 1_000
+const SLOW_INPUT_MS = 1_500
+const DRAWS_MS = 10 * 60_000
+const BURST_GAP_MS = 50
+const BURST_MIN = 3
+const PENDING_MAX = 10
+const FRAMES_KEPT = 20
+
+type Acted = Exclude<Input['kind'], 'foreground' | 'background' | 'exit'>
+
+interface Pending {
+  kind: Acted
+  at: number
+  asked?: { frame: number; at: number }
+  began?: number
+}
+
+function exitOf(event: GlassesEvent): 'abnormal' | 'system' | 'glasses' {
+  const types = [event.sysEvent, event.textEvent, event.listEvent].map(part =>
+    OsEventTypeList.fromJson((part as { eventType?: unknown } | undefined)?.eventType),
+  )
+  if (types.includes(OsEventTypeList.ABNORMAL_EXIT_EVENT)) return 'abnormal'
+  if (types.includes(OsEventTypeList.SYSTEM_EXIT_EVENT)) return 'system'
+  return 'glasses'
+}
+
+function gotOf(got: unknown): Scrubbed {
+  if (got instanceof Error) return scrub(`threw ${got.name}`, 40)
+  if (got === null || typeof got === 'boolean' || typeof got === 'number' || got === undefined) return scrub(String(got), 20)
+  return scrub(typeof got, 20)
+}
+
+function changes(before: Frame | undefined, after: Frame): Scrubbed[] {
+  if (!before) return [scrub('first')]
+  const was = new Map(before.boxes.map(box => [box.id, box]))
+  const now = new Map(after.boxes.map(box => [box.id, box]))
+  const why = new Set<string>()
+  for (const [id, box] of now) {
+    const old = was.get(id)
+    if (!old || old.x !== box.x || old.y !== box.y || old.w !== box.w || old.h !== box.h) why.add(`box:${id}`)
+  }
+  for (const id of was.keys()) if (!now.has(id)) why.add(`box:${id}`)
+  const ids = (frame: Frame, part: 'menu' | 'pictures') => (frame[part] ?? []).map(item => item.id).join(',')
+  if (ids(before, 'menu') !== ids(after, 'menu')) why.add('menu')
+  if (ids(before, 'pictures') !== ids(after, 'pictures')) why.add('pictures')
+  if (!why.size) why.add('overlay')
+  return [...why].map(reason => scrub(reason, 40))
+}
+
+export class GlassesLog {
+  screen: Scrubbed | undefined
+  readonly #frames = new Map<number, Frame>()
+  readonly #calls = new Map<string, Timer>()
+  #built: Frame | undefined
+  #inputs: Pending[] = []
+  #run: { n: number; first: number; last: number; quietMs?: number } | null = null
+  #runEnd: Timer | undefined
+  #lastInput = 0
+  #waiting: { since: number; skipped: number } | null = null
+  #current: { frame: number; since: number; skipped: number } | null = null
+  #draws = { n: 0, failed: 0, totalMs: 0, slowestMs: 0, start: 0 }
+
+  constructor(
+    private readonly life: Lifetime,
+    readonly log: Log,
+    private readonly now: () => number,
+  ) {
+    life.interval(() => this.#summary(), DRAWS_MS)
+  }
+
+  #where(): { screen?: Scrubbed } {
+    return this.screen === undefined ? {} : { screen: this.screen }
+  }
+
+  input(input: Input, event: GlassesEvent): void {
+    if (input.kind === 'foreground' || input.kind === 'background') return this.log.add(`app.${input.kind}`, { via: 'glasses' })
+    if (input.kind === 'exit') return this.log.add('app.exit', { why: exitOf(event) })
+    const now = this.now()
+    this.log.add('glasses.input', input.kind === 'menu' ? { kind: 'menu', item: input.item } : { kind: input.kind })
+    if (input.kind === 'hold' || input.kind === 'release') return
+    if (this.#inputs.length >= PENDING_MAX) this.#inputs.shift()
+    this.#inputs.push({ kind: input.kind, at: now })
+    this.#burst(now)
+  }
+
+  left(): void {
+    this.log.add('app.exit', { why: 'leave' })
+  }
+
+  unread(event: GlassesEvent): void {
+    const src = event.menuItemClickEvent ? 'menu' : event.sysEvent ? 'sys' : event.textEvent ? 'text' : event.listEvent ? 'list' : 'other'
+    this.log.capped(`unread:${src}`, { max: 5, windowMs: 60_000 }, 'glasses.unread', { src })
+  }
+
+  #burst(now: number): void {
+    if (this.#run && now - this.#run.last <= BURST_GAP_MS) {
+      this.#run.n++
+      this.#run.last = now
+    } else {
+      this.#closeRun()
+      this.#run = { n: 1, first: now, last: now, ...(this.#lastInput ? { quietMs: now - this.#lastInput } : {}) }
+    }
+    this.#lastInput = now
+    this.#runEnd?.cancel()
+    this.#runEnd = this.life.timeout(() => this.#closeRun(), BURST_GAP_MS * 2)
+  }
+
+  #closeRun(): void {
+    const run = this.#run
+    this.#run = null
+    if (run && run.n >= BURST_MIN)
+      this.log.add('glasses.burst', {
+        n: run.n,
+        spanMs: run.last - run.first,
+        ...(run.quietMs === undefined ? {} : { quietMs: run.quietMs }),
+      })
+  }
+
+  drawing(d: Drawing): void {
+    const now = this.now()
+    switch (d.at) {
+      case 'ask': {
+        this.#frames.set(d.frame, d.page)
+        for (const old of this.#frames.keys()) if (this.#frames.size > FRAMES_KEPT) this.#frames.delete(old)
+        for (const input of this.#inputs) input.asked ??= { frame: d.frame, at: now }
+        if (this.#waiting) this.#waiting.skipped++
+        else this.#waiting = { since: now, skipped: 0 }
+        return
+      }
+      case 'begin': {
+        const waited = this.#waiting ?? { since: now, skipped: 0 }
+        this.#waiting = null
+        this.#current = { frame: d.frame, ...waited }
+        for (const input of this.#inputs) if (input.asked && input.asked.frame <= d.frame) input.began ??= now
+        return
+      }
+      case 'call': {
+        const key = `${d.frame}:${d.op}:${d.box ?? ''}`
+        this.#calls.get(key)?.cancel()
+        this.#calls.set(
+          key,
+          this.life.timeout(() => this.log.add('glasses.hang', { op: d.op, ms: HANG_MS, ...this.#where() }), HANG_MS),
+        )
+        return
+      }
+      case 'answer': {
+        const key = `${d.frame}:${d.op}:${d.box ?? ''}`
+        this.#calls.get(key)?.cancel()
+        this.#calls.delete(key)
+        this.#answered(d.frame, d.op, d.boxes, d.ms, d.ok, d.got)
+        return
+      }
+      case 'retry':
+        return this.log.add('glasses.retry', { failures: d.failures, inMs: d.inMs })
+      case 'end':
+        return this.#ended(d.frame, d.drawn, now)
+      case 'wait':
+        return
+    }
+  }
+
+  #answered(frame: number, op: DrawOp, boxes: number, ms: number, ok: boolean, got: unknown): void {
+    const w = this.#draws
+    if (!w.n) w.start = this.now()
+    w.n++
+    w.totalMs += ms
+    w.slowestMs = Math.max(w.slowestMs, ms)
+    if (!ok) w.failed++
+    const page = this.#frames.get(frame)
+    const built = op === 'create' || op === 'rebuild'
+    const why = built && page ? { why: changes(this.#built, page) } : {}
+    if (built && ok && page) this.#built = page
+    this.log.capped(ok ? 'draw' : 'draw:failed', { max: 10, windowMs: 10_000 }, 'glasses.draw', {
+      op,
+      boxes,
+      ms,
+      ok,
+      got: gotOf(got),
+      ...why,
+      ...this.#where(),
+    })
+  }
+
+  #ended(frame: number, drawn: boolean, now: number): void {
+    const current = this.#current?.frame === frame ? this.#current : null
+    if (current) this.#current = null
+    if (!drawn) {
+      if (current) this.#waiting ??= { since: current.since, skipped: current.skipped }
+      return
+    }
+    if (current && now - current.since >= SLOW_DRAW_MS)
+      this.log.add('glasses.behind', { skipped: current.skipped, ms: now - current.since, ...this.#where() })
+    this.#inputs = this.#inputs.filter(input => {
+      if (!input.asked || input.asked.frame > frame) return true
+      if (input.began === undefined) return true
+      const ms = now - input.at
+      if (ms > SLOW_INPUT_MS)
+        this.log.add('glasses.slow', {
+          input: input.kind,
+          ms,
+          askMs: input.asked.at - input.at,
+          waitMs: input.began - input.asked.at,
+          drawMs: now - input.began,
+          ...this.#where(),
+        })
+      return false
+    })
+  }
+
+  #summary(): void {
+    const w = this.#draws
+    if (!w.n) return
+    this.log.add('glasses.draws', {
+      n: w.n,
+      failed: w.failed,
+      avgMs: Math.round(w.totalMs / w.n),
+      slowestMs: w.slowestMs,
+      windowMs: this.now() - w.start,
+    })
+    this.#draws = { n: 0, failed: 0, totalMs: 0, slowestMs: 0, start: 0 }
+  }
+}

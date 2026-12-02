@@ -1,8 +1,10 @@
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer, STATUS_CODES, type IncomingMessage, type Server } from 'node:http'
+import { dirname, join, resolve } from 'node:path'
 import { Readable, type Duplex } from 'node:stream'
 import { WebSocket as Upstream, WebSocketServer, type ServerOptions } from 'ws'
 import { GOODBYE_MS, LIVE_PATH, MAX_FRAME } from './limits.js'
-import { relay, relayOptions, type Line, type RelayOptions, type Sockets } from './relay.js'
+import { count, relay, relayOptions, type CountStorage, type Line, type LogStore, type RelayOptions, type Sockets } from './relay.js'
 
 export interface ServeOptions extends RelayOptions {
   port?: number
@@ -23,6 +25,38 @@ function requestOf(incoming: IncomingMessage): Request {
 }
 
 const UNHEARD = () => {}
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+const KEY = /^d\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{32}\/\d{9}-[0-9a-f]{8}\.jsonl$/
+
+function folderLogs(folder: string): LogStore {
+  const root = resolve(folder)
+  const counts = new Map<string, unknown>()
+  const storage: CountStorage = {
+    get: async key => counts.get(key),
+    put: async entries => void Object.entries(entries).forEach(([key, value]) => counts.set(key, value)),
+    deleteAll: async () => counts.clear(),
+  }
+  let counting: Promise<unknown> = Promise.resolve()
+  return {
+    async put(key, body) {
+      if (!KEY.test(key)) throw new Error('Not a key the relay makes.')
+      const file = join(root, key)
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(file, body, { flag: 'wx' })
+    },
+    admit(install, bytes, day) {
+      const admission = counting.then(() => count(storage, install, bytes, day))
+      counting = admission.catch(() => {})
+      return admission
+    },
+    async prune(keepFrom) {
+      const days = await readdir(join(root, 'd')).catch(() => [])
+      await Promise.all(
+        days.filter(day => DAY.test(day) && day < keepFrom).map(day => rm(join(root, 'd', day), { recursive: true, force: true })),
+      )
+    },
+  }
+}
 
 // Fact: Node's own WebSocket cannot drop a connection it is still making, so the upstream is opened with ws, which can.
 const dial: Sockets['dial'] = (url, headers, stop, opened) =>
@@ -129,6 +163,8 @@ export function settings(env: Record<string, string | undefined>): ServeOptions 
       liveModels: env.EARSHOT_RELAY_LIVE_MODELS,
       secret: env.EARSHOT_RELAY_SECRET,
       calls: env.EARSHOT_RELAY_CALLS,
+      logs: env.EARSHOT_RELAY_LOGS ? folderLogs(env.EARSHOT_RELAY_LOGS) : undefined,
+      logDays: env.EARSHOT_RELAY_LOG_DAYS,
     }),
     port: Number(env.PORT) || PORT,
     ...(env.HOST ? { hostname: env.HOST } : {}),

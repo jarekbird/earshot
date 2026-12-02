@@ -1,0 +1,366 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createLog, errorFields, kind, LOG_TAG, scrub, SEGMENT_CHARS, type LogEvent, type LogOptions, type Page } from './log.js'
+import { createStore, memoryPlace, type Place, type Store } from './store.js'
+
+const kinds = {
+  'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed'; err?: ReturnType<typeof scrub> }>({
+    level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+  }),
+  'sync.tick': kind<{ n: number }>({ level: 'info', detail: true }),
+  'sync.state': kind<{ on: boolean }>({ level: 'info' }),
+}
+
+function counted(): Place & { lasts: 'tests'; writes: string[]; busy: boolean } {
+  const inner = memoryPlace()
+  const place = {
+    lasts: 'tests' as const,
+    writes: [] as string[],
+    busy: false,
+    read: (key: string) => inner.read(key),
+    write: async (key: string, text: string) => {
+      place.writes.push(key)
+      await inner.write(key, text)
+    },
+  }
+  return place
+}
+
+class FakePage extends EventTarget {
+  visibilityState = 'visible'
+  onLine = true
+}
+
+const settle = () => vi.advanceTimersByTimeAsync(0)
+
+let place: ReturnType<typeof counted>
+let store: Store
+let page: FakePage
+
+const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
+  createLog({
+    version: '1.2.3',
+    store,
+    kinds,
+    preset: 'development',
+    page: { window: page, document: page, navigator: page } as Page,
+    ...options,
+  })
+
+const kindsOf = (events: readonly LogEvent[]) => events.map(e => e.k)
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
+  place = counted()
+  store = createStore([place])
+  page = new FakePage()
+})
+afterEach(() => vi.useRealTimers())
+
+describe('an event', () => {
+  it('carries its time, session, number, kind, the level its kind gives it, and its fields', async () => {
+    const log = make()
+    await log.loaded
+    log.add('sync.pull', { ms: 40, outcome: 'failed' })
+    const event = log.entries().at(-1)!
+    expect(event).toMatchObject({ t: Date.now(), k: 'sync.pull', l: 'warn', d: { ms: 40, outcome: 'failed' } })
+    expect(event.s).toMatch(/^[0-9a-f]{8}$/)
+    expect(event.n).toBe(log.entries().filter(e => e.s === event.s).length)
+    log.add('sync.pull', { ms: 40, outcome: 'ok' })
+    expect(log.entries().at(-1)!.l).toBe('info')
+    log.end()
+  })
+
+  it('cannot hold free text: a plain string does not compile, a scrubbed one does', () => {
+    // @ts-expect-error a field of type string could carry what the user said
+    kind<{ said: string }>({ level: 'info' })
+    // @ts-expect-error nested free text too
+    kind<{ where: { title: string } }>({ level: 'info' })
+    kind<{ err: ReturnType<typeof scrub>; outcome: 'a' | 'b'; n: number; on: boolean; list: number[] }>({ level: 'info' })
+  })
+
+  it("is refused a kind that uses one of Earshot's groups, so the app's events never pass for Earshot's", () => {
+    const taken = { 'glasses.draw': kind<{ n: number }>({ level: 'info' }) }
+    // @ts-expect-error the types refuse it as well
+    expect(() => createLog({ version: '1', store, kinds: taken, page: null })).toThrow(/glasses\./)
+  })
+
+  it('throws for a kind the log was not told of', async () => {
+    const log = make()
+    // @ts-expect-error not a kind
+    expect(() => log.add('sync.nope', {})).toThrow(/sync\.nope/)
+    log.end()
+  })
+})
+
+describe('scrub and errorFields', () => {
+  it('cut tokens, ids and addresses out of text before it is logged', () => {
+    expect(scrub('bad ticket abcdefghijklmnop0123 here')).toBe('bad ticket … here')
+    expect(scrub('a'.repeat(100), 10)).toBe('…')
+    expect(scrub('he said "hi" <b>', 40)).toBe('he said hi b')
+    const fields = errorFields(new TypeError('Failed to fetch "deploy the private branch" https://relay.example/x?token=1'))
+    expect(fields).toEqual({ err: 'TypeError', msg: 'Failed to fetch …' })
+    expect(errorFields('a string')).toEqual({ err: 'unknown' })
+  })
+})
+
+describe('presets', () => {
+  it('in production keeps a detail event out, and counts it every ten minutes', async () => {
+    const log = make({ preset: 'production' })
+    await log.loaded
+    log.add('sync.tick', { n: 1 })
+    log.add('sync.tick', { n: 2 })
+    expect(kindsOf(log.entries())).not.toContain('sync.tick')
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    const counts = log.entries().find(e => e.k === 'log.counts')
+    expect(counts?.d).toEqual({ windowMs: 600_000, kinds: { 'sync.tick': 2 } })
+    log.end()
+  })
+
+  it('in development keeps every detail event', async () => {
+    const log = make()
+    log.add('sync.tick', { n: 1 })
+    expect(kindsOf(log.entries())).toContain('sync.tick')
+    log.end()
+  })
+
+  it('lets the app set a group to detail in production, or to off', async () => {
+    const detailed = make({ preset: 'production', groups: { sync: 'detail' } })
+    detailed.add('sync.tick', { n: 1 })
+    expect(kindsOf(detailed.entries())).toContain('sync.tick')
+    detailed.end()
+    const off = make({ groups: { sync: 'off' } })
+    off.add('sync.pull', { ms: 1, outcome: 'ok' })
+    expect(kindsOf(off.entries())).not.toContain('sync.pull')
+    off.end()
+  })
+
+  it("never lets the log's own group be off: its events say what the log left out", () => {
+    expect(() => make({ groups: { log: 'off' } })).toThrow(/log/)
+  })
+
+  it('in test keeps nothing in the store and writes each event to the console, tagged', async () => {
+    const lines: string[] = []
+    const log = make({ preset: 'test', console: line => lines.push(line) })
+    await log.loaded
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(place.writes).toEqual([])
+    const line = lines.find(l => l.includes('sync.pull'))!
+    expect(line.startsWith(`${LOG_TAG} `)).toBe(true)
+    expect(JSON.parse(line.slice(LOG_TAG.length + 1)).k).toBe('sync.pull')
+    log.end()
+  })
+})
+
+describe('how much', () => {
+  it('in production caps a key in its window and then says how many it left out', async () => {
+    const log = make({ preset: 'production' })
+    for (let i = 0; i < 5; i++) log.capped('pulls', { max: 2, windowMs: 10_000 }, 'sync.pull', { ms: i, outcome: 'ok' })
+    expect(log.entries().filter(e => e.k === 'sync.pull')).toHaveLength(2)
+    await vi.advanceTimersByTimeAsync(10_000)
+    log.capped('pulls', { max: 2, windowMs: 10_000 }, 'sync.pull', { ms: 9, outcome: 'ok' })
+    expect(log.entries().find(e => e.k === 'log.dropped')?.d).toEqual({ key: 'pulls', n: 3, windowMs: 10_000 })
+    log.end()
+  })
+
+  it('in development leaves caps off, so a test sees every event', () => {
+    const log = make()
+    for (let i = 0; i < 5; i++) log.capped('pulls', { max: 2, windowMs: 10_000 }, 'sync.pull', { ms: i, outcome: 'ok' })
+    expect(log.entries().filter(e => e.k === 'sync.pull')).toHaveLength(5)
+    log.end()
+  })
+
+  it('logs a changing value once at first, at each change, and never while it holds', () => {
+    const log = make()
+    for (const on of [true, true, false, false, true]) log.changed('link', 'sync.state', { on })
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'sync.state')
+        .map(e => e.d),
+    ).toEqual([{ on: true }, { on: false }, { on: true }])
+    log.end()
+  })
+
+  it('keeps no more events and no older ones than it was told', async () => {
+    const log = make({ maxEvents: 10, maxDays: 1 })
+    await log.loaded
+    for (let i = 0; i < 20; i++) log.add('sync.pull', { ms: i, outcome: 'ok' })
+    expect(log.entries()).toHaveLength(10)
+    await vi.advanceTimersByTimeAsync(25 * 3_600_000)
+    log.add('sync.pull', { ms: 99, outcome: 'ok' })
+    expect(log.entries().every(e => e.t >= Date.now() - 86_400_000)).toBe(true)
+    log.end()
+  })
+})
+
+describe('kept across launches', () => {
+  it("restores the last launch's events from the store and says how many it found", async () => {
+    const first = make()
+    await first.loaded
+    first.add('sync.pull', { ms: 7, outcome: 'ok' })
+    first.end()
+    await settle()
+    const second = make()
+    await second.loaded
+    expect(second.entries().some(e => e.k === 'sync.pull' && e.d.ms === 7)).toBe(true)
+    expect(second.entries().findLast(e => e.k === 'app.boot')?.d).toEqual({ v: '1.2.3', preset: 'development' })
+    expect(second.entries().findLast(e => e.k === 'log.kept')?.d).toMatchObject({ fresh: false })
+    second.end()
+  })
+
+  it('says the last launch ended uncleanly when it never went to the background or exited, and when it was last alive', async () => {
+    const first = make()
+    await first.loaded
+    await vi.advanceTimersByTimeAsync(40_000)
+    first.add('sync.pull', { ms: 7, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    const alive = Date.now()
+    await vi.advanceTimersByTimeAsync(20_000)
+    const second = make()
+    await second.loaded
+    const unclean = second.entries().find(e => e.k === 'app.unclean')
+    expect(unclean?.d).toMatchObject({ last: 'sync.pull' })
+    expect((unclean?.d as { aliveAt: number }).aliveAt).toBeGreaterThanOrEqual(alive - 30_000)
+    first.end()
+    second.end()
+  })
+
+  it('does not call an exit unclean', async () => {
+    const first = make()
+    await first.loaded
+    page.dispatchEvent(new Event('pagehide'))
+    first.end()
+    await settle()
+    const second = make()
+    await second.loaded
+    expect(kindsOf(second.entries())).not.toContain('app.unclean')
+    second.end()
+  })
+
+  it('rewrites only the open segment, and writes over the oldest when the ring is full', async () => {
+    const log = make({ maxEvents: 1_000 })
+    await log.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    place.writes.length = 0
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(place.writes.filter(k => k.startsWith('earshot.log.') && /\d$/.test(k))).toEqual(['earshot.log.0'])
+    const big = Math.ceil(SEGMENT_CHARS / 60)
+    for (let i = 0; i < big * 40; i++) log.add('sync.pull', { ms: i, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    const segments = new Set(place.writes.filter(k => /^earshot\.log\.\d+$/.test(k)))
+    expect(segments.size).toBeLessThanOrEqual(log.segments)
+    expect(await store.get('earshot.log.0')).not.toContain('"ms":1,')
+    log.end()
+  })
+
+  it('writes nothing while a call to the glasses waits, and writes once they are quiet', async () => {
+    let busy = true
+    const log = make()
+    log.quietWhen(() => !busy)
+    await log.loaded
+    place.writes.length = 0
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(place.writes).toEqual([])
+    busy = false
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(place.writes.length).toBeGreaterThan(0)
+    log.end()
+  })
+
+  it('writes at once when the page goes to the background', async () => {
+    const log = make()
+    await log.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    place.writes.length = 0
+    page.visibilityState = 'hidden'
+    page.dispatchEvent(new Event('visibilitychange'))
+    await settle()
+    expect(place.writes.length).toBeGreaterThan(0)
+    expect(log.entries().at(-1)).toMatchObject({ k: 'app.background', d: { via: 'page' } })
+    log.end()
+  })
+
+  it('writes an exit that came while another write was on its way, once that write is done', async () => {
+    const log = make()
+    await log.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    const write = place.write
+    const held: (() => void)[] = []
+    place.write = (key, text) => new Promise<void>(done => void held.push(() => void write(key, text).then(done)))
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    place.write = write
+    page.dispatchEvent(new Event('pagehide'))
+    held.splice(0).forEach(go => go())
+    await settle()
+    await settle()
+    expect(await store.get('earshot.log.0')).toContain('app.exit')
+    log.end()
+  })
+
+  it('says once when the store does not take it, and again when it does', async () => {
+    const log = make()
+    await log.loaded
+    const write = place.write
+    place.write = async () => {
+      throw new Error('full')
+    }
+    for (let i = 0; i < 3; i++) {
+      log.add('sync.pull', { ms: i, outcome: 'ok' })
+      await vi.advanceTimersByTimeAsync(6_000)
+    }
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'log.unkept')
+        .map(e => e.d),
+    ).toEqual([{ kept: false }])
+    place.write = write
+    log.add('sync.pull', { ms: 9, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'log.unkept')
+        .map(e => e.d),
+    ).toEqual([{ kept: false }, { kept: true }])
+    log.end()
+  })
+})
+
+describe('the phone', () => {
+  it('logs the network going and coming back', async () => {
+    const log = make()
+    page.dispatchEvent(new Event('offline'))
+    page.dispatchEvent(new Event('online'))
+    expect(kindsOf(log.entries())).toEqual(expect.arrayContaining(['net.offline', 'net.online']))
+    log.end()
+  })
+
+  it("logs a stall when the phone's JavaScript was held up two seconds or more, in front", async () => {
+    const log = make()
+    vi.setSystemTime(Date.now() + 3_500)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(log.entries().find(e => e.k === 'app.stall')?.d).toEqual({ ms: expect.any(Number) })
+    log.end()
+  })
+})
+
+describe('a report', () => {
+  it('is a header line and then every event, as JSON lines', async () => {
+    const log = make()
+    await log.loaded
+    log.add('sync.pull', { ms: 3, outcome: 'ok' })
+    const lines = log
+      .bundle({ machines: 2 })
+      .split('\n')
+      .map(line => JSON.parse(line))
+    expect(lines[0]).toMatchObject({ k: 'log.report', v: '1.2.3', preset: 'development', machines: 2 })
+    expect(lines.slice(1).map(e => e.k)).toEqual(kindsOf(log.entries()))
+    log.end()
+  })
+})

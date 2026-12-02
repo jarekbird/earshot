@@ -1,0 +1,106 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { action } from '../action.js'
+import { Lifetime } from '../lifetime.js'
+import { createLog, type Log, type LogEvent } from '../log.js'
+import { Router } from '../router.js'
+import { RelayError } from '../say.js'
+import { createStore, memoryPlace } from '../store.js'
+import { list } from '../view.js'
+import { fakeBridge } from './fake.js'
+import { Glasses } from './glasses.js'
+import { Shell, type VoiceOptions } from './shell.js'
+
+const settle = async (ms = 400) => void (await vi.advanceTimersByTimeAsync(ms))
+const tone = (ms: number, loudness = 8_000) => {
+  const samples = new Int16Array((16_000 * ms) / 1000)
+  for (let at = 0; at < samples.length; at++) samples[at] = Math.round(loudness * Math.sin(at / 5))
+  return new Uint8Array(samples.buffer)
+}
+const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k === k)
+
+function world(voice?: VoiceOptions) {
+  const life = new Lifetime()
+  const fake = fakeBridge()
+  const log = createLog({ version: '1', store: createStore([memoryPlace()]), preset: 'development', page: null })
+  const glasses = new Glasses(life, fake.bridge, { log })
+  const ran: string[] = []
+  const open = action({
+    id: 'open',
+    say: 'Open',
+    risk: 'safe',
+    targets: () => ['Ana', 'Ben'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
+    run: name => void ran.push(name),
+  })
+  const router = new Router({ home: { id: 'people', actions: () => [open], view: () => list({ title: 'People', action: open }) } })
+  new Shell(life, glasses, router, voice ? { voice } : {})
+  return { fake, log, ran }
+}
+
+const say = async (fake: ReturnType<typeof fakeBridge>, ms = 800, loudness = 8_000) => {
+  fake.hold()
+  await settle(50)
+  fake.sound(tone(ms / 2, loudness))
+  fake.sound(tone(ms / 2, loudness))
+  fake.release()
+  await settle(50)
+}
+
+beforeEach(() => void vi.useFakeTimers())
+afterEach(() => vi.useRealTimers())
+
+describe('a hold in the log', () => {
+  it('logs the recording, the transcription and what the navigator made of it, never the words', async () => {
+    const { fake, log, ran } = world({ transcribe: async () => 'open the private thread about Ben' })
+    await settle()
+    await say(fake)
+    expect(ran).toEqual(['Ben'])
+    expect(of(log, 'voice.hold')[0].d).toEqual({ outcome: 'recorded', seconds: 0.8 })
+    expect(of(log, 'voice.stt')[0].d).toMatchObject({ outcome: 'heard', seconds: 0.8 })
+    expect(of(log, 'voice.nav')[0].d).toMatchObject({ outcome: 'answered' })
+    expect(of(log, 'voice.verdict')[0].d).toEqual({ kind: 'sure', agent: 0 })
+    expect(JSON.stringify(log.entries())).not.toMatch(/private|Ben|thread about/)
+  })
+
+  it('logs a recording too short to send, which sends nothing', async () => {
+    const { fake, log } = world({ transcribe: async () => 'open ben' })
+    await settle()
+    await say(fake, 100)
+    expect(of(log, 'voice.hold')[0].d).toEqual({ outcome: 'short', seconds: 0.1 })
+    expect(of(log, 'voice.stt')).toEqual([])
+  })
+
+  it('logs a hold with no voice set up', async () => {
+    const { fake, log } = world()
+    await settle()
+    fake.hold()
+    await settle(50)
+    expect(of(log, 'voice.hold')[0].d).toEqual({ outcome: 'noVoice' })
+  })
+
+  it("logs a failed transcription with the relay's status and no text of the error", async () => {
+    const { fake, log } = world({
+      transcribe: async () => {
+        throw new RelayError('The upstream said: "open the private thread"', 429)
+      },
+    })
+    await settle()
+    await say(fake)
+    const stt = of(log, 'voice.stt')[0]
+    expect(stt).toMatchObject({ l: 'warn', d: { outcome: 'failed', status: 429, err: 'RelayError' } })
+    expect(JSON.stringify(log.entries())).not.toContain('private')
+  })
+
+  it('logs a command given up on after its time', async () => {
+    const { fake, log } = world({ transcribe: () => new Promise(() => {}), timeoutMs: 2_000 })
+    await settle()
+    await say(fake)
+    await settle(2_000)
+    expect(of(log, 'voice.slow')[0].d).toEqual({ ms: 2_000 })
+  })
+
+  it("names the screen on show in the glasses' events", async () => {
+    const { log } = world()
+    await settle()
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ screen: 'people' })
+  })
+})

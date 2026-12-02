@@ -22,7 +22,9 @@ import { serve } from '../serve.js'
 import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
-import { OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
+import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
+import { errorFields, scrub } from '../log.js'
+import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
 import { MAX_MENU_ITEMS } from './limits.js'
@@ -94,6 +96,11 @@ const WORDS: ShellWords = {
   swipe: 'Swipe',
 }
 const NOTICE_MS = 3_000
+const TOLD = new WeakSet<object>()
+const statusOf = (error: unknown): { status?: number } => {
+  const status = (error as { status?: unknown } | null)?.status
+  return typeof status === 'number' && Number.isInteger(status) ? { status } : {}
+}
 const HEARD_MS = 1_500
 const VOICE_TIMEOUT_MS = 45_000
 const MAX_HOLD_MS = 60_000
@@ -239,6 +246,7 @@ export class Shell {
   #ofTurn = false
   #over: string | null = null
   #slow: Timer | undefined
+  readonly #logged: GlassesLog | undefined
   #fading: Timer | undefined
   #recording: Recording | null = null
   readonly #down = new Map<HoldSource, Timer>()
@@ -262,6 +270,7 @@ export class Shell {
   constructor(parent: Lifetime, glasses: Glasses, router: Router, options: ShellOptions = {}) {
     this.#life = parent.child()
     this.#glasses = glasses
+    this.#logged = logOf(glasses)
     const sent = progressOf(glasses)
     this.#frames = new Frames({
       get shown() {
@@ -403,6 +412,7 @@ export class Shell {
     if (stale()) return
     this.#places.set(showing, Object.assign(place, reached))
     if (drew) this.#frames.drawing(showing, drew.view, last)
+    if (this.#logged) this.#logged.screen = scrub(screen.id, 40)
     const frame = this.#glasses.draw({ boxes, pictures, menu })
     this.#pending = [...this.#pending.filter(asked => asked === progressOf(this.#glasses).sending || asked > frame), frame]
     if (this.#life.ended || !showings.onPath(showing)) return progressOf(this.#glasses).drop([frame])
@@ -734,6 +744,7 @@ export class Shell {
     const refused = () => {
       if (!this.#recording) return
       this.#recording.end()
+      this.#logged?.log.add('voice.hold', { outcome: 'noMic' })
       this.notice(this.#words.noMic)
     }
     this.#held ??= this.#glasses[HOLD](sound => this.#recording?.hear(sound), refused)
@@ -742,6 +753,7 @@ export class Shell {
     if (!showings.onPath(showing)) return
     if (!voice) {
       if (!this.#recording) this.#callOff()
+      this.#logged?.log.add('voice.hold', { outcome: 'noVoice' })
       return this.notice(this.#words.noVoice)
     }
     if (this.#recording) return
@@ -806,9 +818,16 @@ export class Shell {
     if (!recording || !voice) return
     recording.end()
     const pcm = joinPcm(recording.chunks)
-    if (showingsOf(this.#router).current !== recording.showing || !showingsOf(this.#router).onPath(recording.showing)) return this.#clear()
-    if (problemWith(pcm)) return this.notice(this.#words.missed)
-    void this.#decide(voice, { pcm, seconds: secondsOf(pcm) })
+    const seconds = secondsOf(pcm)
+    const log = this.#logged?.log
+    if (showingsOf(this.#router).current !== recording.showing || !showingsOf(this.#router).onPath(recording.showing)) {
+      log?.add('voice.hold', { outcome: 'left', seconds })
+      return this.#clear()
+    }
+    const problem = problemWith(pcm)
+    log?.add('voice.hold', { outcome: problem ?? 'recorded', seconds })
+    if (problem) return this.notice(this.#words.missed)
+    void this.#decide(voice, { pcm, seconds })
   }
 
   async #decide(voice: VoiceOptions, audio: Audio, passed?: string): Promise<void> {
@@ -838,6 +857,7 @@ export class Shell {
     if (patience === undefined) return finish(() => this.notice(this.#words.voiceFailed))
     slow = this.#slow = this.#life.timeout(() => {
       if (!mine()) return
+      this.#logged?.log.add('voice.slow', { ms: patience ?? 0 })
       const over = (say: () => void) => () => {
         this.#turn++
         say()
@@ -852,7 +872,9 @@ export class Shell {
     try {
       const transcribe = passed === undefined ? voice.transcribe : undefined
       if (!mine() || moved()) return finish(() => {})
-      const transcript = transcribe ? await Reflect.apply(transcribe, voice, [audio, life]) : (passed ?? null)
+      const transcript = transcribe
+        ? await this.#transcribe(() => Reflect.apply(transcribe, voice, [audio, life]), audio.seconds)
+        : (passed ?? null)
       const words = transcript?.trim() ?? ''
       if (!mine() || moved()) return finish(() => {})
       if (transcript !== null && !words) return finish(() => this.notice(this.#words.missed))
@@ -891,9 +913,26 @@ export class Shell {
     } catch (error) {
       finish(() => {
         if (error instanceof LifetimeEnded) return this.#clear()
+        if (!TOLD.has(error as object)) this.#logged?.log.add('voice.failed', { ...statusOf(error), ...errorFields(error) })
         if (!(error instanceof SayError)) console.error(error)
         this.notice(error instanceof SayError ? error.say : this.#words.voiceFailed)
       })
+    }
+  }
+
+  async #transcribe(run: () => Promise<string | null>, seconds: number): Promise<string | null> {
+    const log = this.#logged?.log
+    const started = Date.now()
+    try {
+      const transcript = await run()
+      log?.add('voice.stt', { outcome: transcript?.trim() ? 'heard' : 'empty', seconds, ms: Date.now() - started })
+      return transcript
+    } catch (error) {
+      if (!(error instanceof LifetimeEnded)) {
+        log?.add('voice.stt', { outcome: 'failed', seconds, ms: Date.now() - started, ...statusOf(error), ...errorFields(error) })
+        if (error && typeof error === 'object') TOLD.add(error)
+      }
+      throw error
     }
   }
 
@@ -927,10 +966,21 @@ export class Shell {
   ): Promise<{ answer: Answer; more: boolean }> {
     const gone = () => said.life.ended || moved()
     const asking = (model: NavigatorModel): NavigatorModel => ({
-      choose: (question, life) => {
+      choose: async (question, life) => {
         const choose = model.choose
         if (gone()) throw new LifetimeEnded()
-        return Reflect.apply(choose, model, [question, life])
+        const log = this.#logged?.log
+        const started = Date.now()
+        const options = question.options.length
+        try {
+          const chances = await Reflect.apply(choose, model, [question, life])
+          log?.add('voice.nav', { outcome: 'answered', options, ms: Date.now() - started })
+          return chances
+        } catch (error) {
+          if (!(error instanceof LifetimeEnded))
+            log?.add('voice.nav', { outcome: 'failed', options, ms: Date.now() - started, ...statusOf(error), ...errorFields(error) })
+          throw error
+        }
       },
     })
     const noted: Array<{ stood: Meant; of: Named; action?: string; target?: string }> = []
@@ -964,8 +1014,12 @@ export class Shell {
         const note = noted.find(told => told.of === of)
         return note && of.action === note.action && of.target === note.target ? note.stood : undefined
       })
-      if (answer.kind !== 'notMine') return { answer, more: navigate && index === 0 && agents.length > 1 }
+      if (answer.kind !== 'notMine') {
+        this.#logged?.log.add('voice.verdict', { kind: answer.kind, agent: index })
+        return { answer, more: navigate && index === 0 && agents.length > 1 }
+      }
     }
+    this.#logged?.log.add('voice.verdict', { kind: 'notMine', agent: agents.length })
     return { answer: NONE, more: false }
   }
 
