@@ -5,6 +5,7 @@ import { createStore, memoryPlace, type Store } from './store.js'
 
 const kept = (saved: string | null) => (saved === null ? null : (JSON.parse(saved) as Pairing))
 const unpairOf = (router: Router) => router.actions().find(made => made.id.startsWith('unpair'))!
+const testOf = (router: Router) => router.actions().find(made => made.id.startsWith('test-alert'))!
 
 beforeEach(() => void vi.useFakeTimers())
 afterEach(() => void vi.useRealTimers())
@@ -105,7 +106,7 @@ function start(given?: ReturnType<typeof service>, store: Store = createStore([m
     const view = router.current.view?.()
     return view?.kind === 'text' ? view.body : ''
   }
-  const run = (id: string) => router.run(id === 'unpair' ? unpairOf(router).id : id)
+  const run = (id: string) => router.run(id === 'unpair' ? unpairOf(router).id : id === 'test-alert' ? testOf(router).id : id)
   const settle = () => vi.advanceTimersByTimeAsync(0)
   const check = () => vi.advanceTimersByTimeAsync(CHECK_MS)
   const keep = (pairing: Pairing) => store.set(JSON.stringify(['earshot.alerts', alerts.service]), JSON.stringify(pairing))
@@ -461,7 +462,7 @@ it('says its labels, hints, reasons and context in the words the app gives, keep
     ['unpair', 'Desvincular', 'confirm'],
   ])
   expect(made[1].hint).toBe('Envía una prueba')
-  expect(await router.run('test-alert')).toEqual({ done: false, why: 'blocked', say: 'Aún no' })
+  expect(await router.run(testOf(router).id)).toEqual({ done: false, why: 'blocked', say: 'Aún no' })
   expect(router.current.context?.()).toBe('Avisos')
 })
 
@@ -482,7 +483,7 @@ it('keeps apart two keys and services that would read the same when run together
   expect(second.codes).toBe(1)
 })
 
-it('lets a late answer from a screen that was left touch nothing of a pairing made since', async () => {
+it('lets a late answer from a screen that was left touch nothing of a pairing made since, and unpair nothing', async () => {
   const shared = service()
   const store = createStore([memoryPlace()])
   const first = start(shared, store)
@@ -502,7 +503,7 @@ it('lets a late answer from a screen that was left touch nothing of a pairing ma
   await second.settle()
   expect(await second.saved()).toEqual({ id: 'pair_2', secret: 'secret 2' })
   expect(first.told.concat(second.told).at(-1)).toBe('pair_2')
-  expect(shared.world.unpaired).toEqual(['pair_1'])
+  expect(shared.world.unpaired).toEqual([])
 })
 
 it('lets a late unpair of an old pairing remove nothing of the one that replaced it', async () => {
@@ -610,7 +611,7 @@ it('shows a pairing found late by a screen that was left, and drops the newer co
   expect(first.told.concat(second.told)).toEqual(['pair_1'])
 })
 
-it('keeps the newer pairing and unpairs the one found late when the wearer typed the newer code first', async () => {
+it('keeps the newer pairing, and leaves to the phone the one found late, when the wearer typed the newer code first', async () => {
   const shared = service()
   const store = createStore([memoryPlace()])
   const first = start(shared, store)
@@ -629,7 +630,7 @@ it('keeps the newer pairing and unpairs the one found late when the wearer typed
   late.give()
   await second.settle()
   expect(await second.saved()).toEqual({ id: 'pair_2', secret: 'secret 2' })
-  expect(shared.world.unpaired).toEqual(['pair_1'])
+  expect(shared.world.unpaired).toEqual([])
   expect(first.told.concat(second.told).at(-1)).toBe('pair_2')
 })
 
@@ -654,7 +655,7 @@ it('never brings back a pairing found late after the wearer paired again and unp
   late.give()
   await second.settle()
   expect(await second.saved()).toBeNull()
-  expect(shared.world.unpaired).toEqual(['pair_2', 'pair_1'])
+  expect(shared.world.unpaired).toEqual(['pair_2'])
 })
 
 it('tells the app nothing of a pairing that was unpaired while a screen opened again was asking after it', async () => {
@@ -711,7 +712,7 @@ it('keeps working under itself when the same screen is opened over it and left',
   await vi.advanceTimersByTimeAsync(CHECK_MS)
   const view = router.current.view?.()
   expect(view?.kind === 'text' && view.body).toBe('Alerts from this app reach your phone, whatever is in front.')
-  expect(await router.run('test-alert')).toEqual({ done: true })
+  expect(await router.run(testOf(router).id)).toEqual({ done: true })
 })
 
 it('tells the app a pairing is gone when the service removed it, even if the store could not forget it', async () => {
@@ -837,7 +838,7 @@ it('tells the app no id again after an unpair, when opened again with the store 
   expect(first.told.concat(second.told)).toEqual(['pair_1', null])
 })
 
-it('unpairs a pairing found by a screen that was left, when it cannot be saved', async () => {
+it('leaves to the phone a pairing found by a screen that was left, when it cannot be saved', async () => {
   const memory = createStore([memoryPlace()])
   const store: Store = { ...memory, set: async () => Promise.reject(new Error('the store failed')) }
   const { world, open, settle, router, told } = start(undefined, store)
@@ -846,7 +847,7 @@ it('unpairs a pairing found by a screen that was left, when it cannot be saved',
   world.states.set('pair_1', 'paired')
   router.back()
   await settle()
-  expect(world.unpaired).toEqual(['pair_1'])
+  expect(world.unpaired).toEqual([])
   expect(told).toEqual([])
 })
 
@@ -1048,7 +1049,7 @@ it('removes nothing for a late unpair when the store cannot be read, since what 
   expect(told).toEqual(['pair_1'])
 })
 
-it('keeps a pairing found late when the phone typed it after a newer one, which the service then replaced', async () => {
+it('leaves a pairing found late to the phone when a newer one was saved meanwhile, and asks again once the newer one is gone', async () => {
   const shared = service()
   const store = createStore([memoryPlace()])
   const first = start(shared, store)
@@ -1067,9 +1068,13 @@ it('keeps a pairing found late when the phone typed it after a newer one, which 
   shared.world.states.delete('pair_2')
   late.give()
   await second.settle()
-  expect(await second.saved()).toEqual({ id: 'pair_1', secret: 'secret 1' })
-  expect(first.told.concat(second.told).at(-1)).toBe('pair_1')
-  expect(shared.world.unpaired).not.toContain('pair_1')
+  expect(await second.saved()).toEqual({ id: 'pair_2', secret: 'secret 2' })
+  expect(shared.world.unpaired).toEqual([])
+  second.router.back()
+  const third = start(shared, store)
+  third.open()
+  await third.settle()
+  expect(third.shown()).toBe('Open Earshot on your phone and type\n1234 5673')
 })
 
 it('asks for no code when the screen is left while it says it is getting one', async () => {
@@ -1087,4 +1092,101 @@ it('asks for no code when the screen is left while it says it is getting one', a
   )
   await vi.advanceTimersByTimeAsync(0)
   expect(world.codes).toBe(0)
+})
+
+it('unpairs nothing on its own: a late answer after the wearer unpaired and paired again leaves the newest pairing saved and live', async () => {
+  const shared = service()
+  const store = createStore([memoryPlace()])
+  const first = start(shared, store)
+  first.open()
+  await first.settle()
+  shared.world.states.set('pair_1', 'paired')
+  const late = deferred<void>()
+  shared.world.held.drop = late
+  first.router.back()
+  await first.settle()
+  const second = start(shared, store)
+  second.open()
+  await second.settle()
+  shared.world.states.set('pair_2', 'paired')
+  await second.check()
+  await second.run('unpair')
+  await second.settle()
+  shared.world.states.set('pair_3', 'paired')
+  await second.check()
+  late.give()
+  await second.settle()
+  expect(await second.saved()).toEqual({ id: 'pair_3', secret: 'secret 3' })
+  expect(first.told.concat(second.told).at(-1)).toBe('pair_3')
+  expect(shared.world.unpaired).toEqual(['pair_2'])
+})
+
+it('tells no screen that has left while a screen without a callback stays open', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const heard: Array<string | null> = []
+  const router = new Router({ home: { id: 'home' } })
+  router.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.open(alertsScreen({ alerts, store, redraw: () => {}, changed: id => void heard.push(id) }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.back()
+  world.states.set('pair_1', 'paired')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  expect(heard).toEqual([])
+})
+
+it('offers the test under a name of each pairing, so a choice made for one sends nothing to the next (E5)', async () => {
+  const { world, keep, open, settle, check, router } = start()
+  world.states.set('pair_9', 'paired')
+  await keep({ id: 'pair_9', secret: 'secret 9' })
+  const asking = deferred<void>()
+  world.held.state = asking
+  world.stateAfterHold = true
+  open()
+  await settle()
+  const chosen = testOf(router).id
+  world.states.delete('pair_9')
+  asking.give()
+  await settle()
+  world.states.set('pair_1', 'paired')
+  await check()
+  expect(await router.run(chosen)).toEqual({ done: false, why: 'unknown' })
+  expect(world.tests).toEqual([])
+})
+
+it('asks after no kept pairing when the screen is left as it shows it', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  await store.set(JSON.stringify(['earshot.alerts', 'cloud A']), JSON.stringify({ id: 'pair_9', secret: 'secret 9' }))
+  const router = new Router({ home: { id: 'home' } })
+  router.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {
+        const view = router.current.view?.()
+        if (view?.kind === 'text' && view.body.startsWith('Alerts from this app')) router.back()
+      },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  expect(world.checks).toBe(0)
+})
+
+it('takes a pairing that comes back under the same id with a new secret as another pairing, with actions of its own', async () => {
+  const { world, keep, open, settle, router } = start()
+  world.states.set('pair_9', 'paired')
+  await keep({ id: 'pair_9', secret: 'old' })
+  open()
+  await settle()
+  const old = unpairOf(router)
+  router.back()
+  await settle()
+  await keep({ id: 'pair_9', secret: 'new' })
+  open()
+  await settle()
+  expect(unpairOf(router).id).not.toBe(old.id)
+  expect(await old.run()).toEqual({ done: false, why: 'blocked', say: 'Not paired yet' })
+  expect(world.unpaired).toEqual([])
 })

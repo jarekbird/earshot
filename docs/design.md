@@ -705,10 +705,11 @@ first notification) and allowed it.
   again ends it. The glasses do not keep a list of such pairings to settle later; that was built and taken out
   (review of the slice, round 5), because each way of settling them raced with the screen. A service an app brings in place of the
   hosted one must give the wearer the same: a list to see and end pairings, and one pairing of an app for each
-  phone. A pairing found late whose request is older than a saved one is kept only when the saved one is gone at
-  the service, as when the phone typed the older code last and the service replaced the newer pairing with it.
+  phone. So the glasses unpair nothing on their own: only the wearer's Unpair removes a pairing. Every rule that had
+  the glasses unpair a pairing they judged stale could be raced into unpairing the live one (rounds 6 and 7).
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
-  with the name of its service, the name of the phone app its codes are typed into (which the screen names), and
+  with the name of its service (a namespace: the screen hands a pairing kept under it to any transport of that name,
+  so two transports share one only when each may use the other's pairings), the name of the phone app its codes are typed into (which the screen names), and
   how often a code may be checked (`checkMs`, three seconds unless it says). A code may come with the form to show it
   in (`display`). `drop` removes a pairing only while no phone has typed its code, in one step at the service, so a
   code left behind can never take a pairing the phone just made with it. `earshotCloud` (`src/cloud`, the third
@@ -744,17 +745,17 @@ first notification) and allowed it.
 
 - **One state for each store and key.** Every alerts screen on the same store, key and service, a screen opened
   over itself or a new one made at each opening, shows one state, with one code and one set of checks. Its work
-  starts with the first showing and ends with the last (E7), and the app is told through the topmost screen that has a
-  `changed`, chosen when it is told. So a
-  showing under another shows what happened over it when it comes back. Asking for a code, waiting for it and
-  checking a kept pairing each end when the next begins. Writes to the store take turns, and each asking is
-  numbered: a pairing found late (a code left behind or run out, which the phone typed in time) is saved and shown
-  at once, unless one from a later asking was saved already, in which case it is unpaired; a newer code nobody typed
-  is then dropped. A pairing that replaces another in the store unpairs the other, and a removal removes only the
-  pairing it was for. The app is told one change at a time, in order, and the screen waits for what `changed`
+  starts with the first showing and ends with the last (E7). The app is told through the topmost open screen that
+  has a `changed`, chosen when it is told; with screens open and none of them with a `changed`, nobody is told, and
+  with none open, the last that closed with one. So a showing under another shows what happened over it when it
+  comes back. Asking for a code, waiting for it and checking a kept pairing each end when the next begins. Writes
+  to the store take turns. A pairing found late (a code left behind or run out, which the phone typed in time) is
+  saved and shown at once, and a newer code nobody typed is dropped, but only when nothing was saved or removed
+  since its code was asked for; otherwise it is left to the phone. A removal removes only the pairing it was for. The app is told one change at a time, in order, and the screen waits for what `changed`
   returns before the next; what it throws or rejects with is the app's, and changes nothing of the pairing.
-- **Unpair is for the pairing on show.** It is offered under a name of that pairing alone, so a choice made for one,
-  by touch or by voice, runs on no other (E5). A second Unpair waits for the first, and an unpair that finishes after
+- **Unpair and the test are for the pairing on show.** Each is offered under a name of that pairing alone, its id and
+  secret together, numbered across every screen, so a choice made for one, by touch or by voice, runs on no other
+  (E5). A second Unpair waits for the first, and an unpair that finishes after
   the screen was left and opened again still brings it to a new code. One the service refused says only the screen's
   own words, and nothing once the screen is gone.
 - **What the screen starts ends with it (E7).** Leaving it stops the checks and drops the code: a phone that typed it
