@@ -94,7 +94,7 @@ type Shown =
 interface Watcher {
   redraw: () => void
   alerts: Alerts
-  changed: (id: string | null) => unknown
+  changed?: (id: string | null) => unknown
 }
 
 function kept(saved: string | null): Pairing | null {
@@ -118,6 +118,7 @@ class Place {
   #rounds = 0
   #saved = 0
   #last: Watcher
+  #changed: ((id: string | null) => unknown) | undefined
 
   constructor(
     readonly store: Store,
@@ -125,6 +126,7 @@ class Place {
     first: Watcher,
   ) {
     this.#last = first
+    this.#changed = first.changed
   }
 
   get alerts(): Alerts {
@@ -138,6 +140,7 @@ class Place {
   watch(life: Lifetime, watcher: Watcher): void {
     this.#watchers.push(watcher)
     this.#last = watcher
+    if (watcher.changed) this.#changed = watcher.changed
     if (!this.#life) {
       this.#life = new Lifetime()
       this.shown = { kind: 'asking' }
@@ -146,6 +149,7 @@ class Place {
     life.own(() => {
       this.#watchers.splice(this.#watchers.indexOf(watcher), 1)
       this.#last = this.#watchers[this.#watchers.length - 1] ?? this.#last
+      this.#changed = this.#heard()
       if (this.#watchers.length) return
       this.#life?.end()
       this.#life = undefined
@@ -171,26 +175,32 @@ class Place {
     return done
   }
 
-  #tell(id: string | null): void {
-    const { changed } = this.#last
-    this.#told = this.#told.then(() => changed(id)).catch(() => {})
+  #heard(): ((id: string | null) => unknown) | undefined {
+    for (let at = this.#watchers.length - 1; at >= 0; at--) if (this.#watchers[at].changed) return this.#watchers[at].changed
+    return this.#changed
   }
 
-  #commit(pairing: Pairing, round: number): Promise<boolean> {
+  #tell(id: string | null): void {
+    this.#told = this.#told.then(() => this.#heard()?.(id)).catch(() => {})
+  }
+
+  #commit(pairing: Pairing, round: number, replacing = false): Promise<boolean> {
     return this.#inTurn(async () => {
-      if (round < this.#saved) return { saved: false, before: null }
       const before = kept(await this.store.get(this.where))
+      if (round < this.#saved && !replacing) return { saved: false, before }
       await this.store.set(this.where, JSON.stringify(pairing))
       this.#saved = round
       this.#tell(pairing.id)
       return { saved: true, before: before?.id === pairing.id ? null : before }
     }).then(
-      ({ saved, before }) => {
-        if (before) this.alerts.unpair(before).catch(() => {})
+      async ({ saved, before }) => {
         if (!saved) {
+          const newer = before && (await this.alerts.state(before).catch(() => null))
+          if (newer === 'gone') return this.#commit(pairing, round, true)
           this.alerts.unpair(pairing).catch(() => {})
           return false
         }
+        if (before) this.alerts.unpair(before).catch(() => {})
         this.#adopt(pairing)
         return true
       },
@@ -212,7 +222,12 @@ class Place {
 
   #forget(pairing: Pairing): Promise<void> {
     return this.#inTurn(async () => {
-      const now = kept(await this.store.get(this.where).catch(() => null))
+      let now: Pairing | null
+      try {
+        now = kept(await this.store.get(this.where))
+      } catch {
+        return
+      }
       if (now && now.id !== pairing.id) return
       await this.store.remove(this.where).catch(() => {})
       this.#tell(null)
@@ -272,6 +287,7 @@ class Place {
     if (!life) return
     const round = ++this.#rounds
     this.#show(life, { kind: 'asking' })
+    if (life.ended) return
     let code: PairingCode
     try {
       code = await this.alerts.pair()
@@ -352,7 +368,7 @@ function placeOf(store: Store, where: string, first: Watcher): Place {
   return place
 }
 
-export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = KEY, words: given }: AlertsScreenOptions): Screen {
+export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words: given }: AlertsScreenOptions): Screen {
   const words: AlertsWords = { ...WORDS, waiting: `Open ${alerts.phoneApp} on your phone and type`, ...given }
   const place = placeOf(store, JSON.stringify([key, alerts.service]), { redraw, alerts, changed })
 

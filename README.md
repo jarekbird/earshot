@@ -535,25 +535,30 @@ const pair = action({
         alerts,
         store,
         redraw: () => shell.redraw(),
-        changed: id => fetch(`${myServer}/alerts`, { method: 'POST', body: JSON.stringify({ to: id }) }),
+        key: `alerts ${account.id}`,
+        changed: id => fetch(`${myServer}/alerts`, { method: 'POST', body: JSON.stringify({ account: account.id, to: id }) }),
       }),
     ),
 })
 ```
 
-Your server then sends an alert to that pairing, with the server key the service gave your app:
+Your server then sends an alert to that pairing, with the server key the service gave your app. Here `curl` reads the key's header from its input, so the key is in no command line a process list could show:
 
 ```sh
-curl -X POST https://alerts.example.com/v1/alerts -H "authorization: Bearer $SERVER_KEY" \
-  -H 'content-type: application/json' -d '{"to": "pair_...", "text": "The build finished."}'
+curl -X POST https://alerts.example.com/v1/alerts -H @- -H 'content-type: application/json' \
+  -d '{"to": "pair_...", "text": "The build finished."}' <<HEADER
+authorization: Bearer $SERVER_KEY
+HEADER
 ```
 
 - The screen asks the service for a code and shows it. It checks every three seconds whether a phone has typed it, and once one has it keeps the pairing in your store, under `earshot.alerts` and the service's name, and tells `changed` the pairing's id. Opened again, it shows the pairing it kept and checks that the phone has not removed it: once the service says it is still paired, `changed` hears its id again; if it is gone, `changed` hears `null` and the screen shows a new code. A pairing kept for one service (`Alerts.service`) is never shown or sent to another. Every alerts screen on the same store and key shows the same state, so make a new one at each opening or keep one, as you like.
 - Leaving the screen stops the checks and drops the code at the service, in one step and only if no phone has typed it: a code a phone typed in the meantime is kept, and `changed` hears it. When the service cannot be reached the code is left to run out there. A pairing the screen lost track of that way is never hidden: the phone lists every app it is paired with, the wearer can remove it there, and pairing again replaces it. A code is good for ten minutes, and says it ran out at the time the service gave, even with no answer from the service; "New code" in Even's menu then gets another. "Send a test alert" sends fixed words to the paired phone, and "Unpair" asks first, then stops this app's alerts; `changed` hears `null` once the service has removed the pairing.
-- `changed` is where your app hands the pairing's id to your server, which is the only part that sends alerts. The screen tells it one change at a time and waits for what it returns, a promise say, before the next, so your server hears them in the order they happened. It may be called again with the same id; send it again. What it throws or rejects with is yours: the pairing stays, and the next opening of the screen tells you its id again. The pairing's secret never leaves the screen and your store: the screen uses it to ask after the pairing, test it and remove it.
+- If more than one account can use the app on these glasses, give each its own `key`, as above, and tie what `changed` sends to the account that opened the screen, so one account's phone is never registered for the next.
+- `changed` is where your app hands the pairing's id to your server, which is the only part that sends alerts. When alerts screens are open over each other, the one on top that has a `changed` is told. The screen tells it one change at a time and waits for what it returns, a promise say, before the next, so your server hears them in the order they happened. It may be called again with the same id; send it again. What it throws or rejects with is yours: the pairing stays, and the next opening of the screen tells you its id again. `changed` is given the id alone. The pairing's secret stays in your store and goes only to the alerts service, in a header, when the screen asks after the pairing, tests it or removes it.
 - The answer to an alert says `sent: 1`, or `sent: 0` when no phone is paired or the phone is gone. An alert is at most 1,000 bytes of text, thirty a minute for one user. The service shows it under your app's name.
 - List the service's address in your app's `network` whitelist. Earshot holds no address of its own (E2).
 - Once, on the phone: Earshot's notifications must be on, and the Even app must allow Earshot under its notifications. It lists Earshot only after Earshot's first notification, so Earshot's own test comes first.
+- A service you bring in place of Earshot's must let the wearer see and end every pairing, as Earshot's phone app does, and keep one pairing of your app for each phone: when an answer is lost, the screen leaves the pairing to the phone rather than guess.
 - `Alerts` is an interface of five calls, the name of its service, and the name of the phone app its codes are typed into (`phoneApp`, which the screen names). A code comes with the form to show it in, when the service has one (`display`), and a service may say how often a code is checked (`checkMs`, three seconds otherwise). `earshotCloud` takes your app's public id only, `app_` and the rest, and refuses anything else, such as a server key given by mistake, so an app can bring its own service. `scriptedAlerts(['waiting', 'paired'])` stands in for one in tests and demos (E4), under a name of its own, so a demo never touches a real pairing.
 - `words` changes the screen's words: what it shows, its actions' labels and hints, why one is blocked, and what the navigator is told of it.
 

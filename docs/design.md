@@ -703,7 +703,10 @@ first notification) and allowed it.
   paired with replaces the old pairing, at the service, in the same step. So a pairing the glasses lost track of,
   through a failure they could not see the end of, is never hidden and never stays: the wearer sees it, and pairing
   again ends it. The glasses do not keep a list of such pairings to settle later; that was built and taken out
-  (review of the slice, round 5), because each way of settling them raced with the screen.
+  (review of the slice, round 5), because each way of settling them raced with the screen. A service an app brings in place of the
+  hosted one must give the wearer the same: a list to see and end pairings, and one pairing of an app for each
+  phone. A pairing found late whose request is older than a saved one is kept only when the saved one is gone at
+  the service, as when the phone typed the older code last and the service replaced the newer pairing with it.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
   with the name of its service, the name of the phone app its codes are typed into (which the screen names), and
   how often a code may be checked (`checkMs`, three seconds unless it says). A code may come with the form to show it
@@ -741,7 +744,8 @@ first notification) and allowed it.
 
 - **One state for each store and key.** Every alerts screen on the same store, key and service, a screen opened
   over itself or a new one made at each opening, shows one state, with one code and one set of checks. Its work
-  starts with the first showing and ends with the last (E7), and the app is told through the screen on top. So a
+  starts with the first showing and ends with the last (E7), and the app is told through the topmost screen that has a
+  `changed`, chosen when it is told. So a
   showing under another shows what happened over it when it comes back. Asking for a code, waiting for it and
   checking a kept pairing each end when the next begins. Writes to the store take turns, and each asking is
   numbered: a pairing found late (a code left behind or run out, which the phone typed in time) is saved and shown

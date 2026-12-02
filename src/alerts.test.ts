@@ -980,3 +980,111 @@ it('waits for a code whose time is further off than a timer can count, instead o
   expect(view?.kind === 'text' && view.body).toBe('Open Earshot on your phone and type\n1234 5671')
   expect(world.dropped).toEqual([])
 })
+
+it('tells the app through the screen under when the screen on top has no callback, even while it is on top', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const heard: Array<string | null> = []
+  const router = new Router({ home: { id: 'home' } })
+  router.open(alertsScreen({ alerts, store, redraw: () => {}, changed: id => void heard.push(id) }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  world.states.set('pair_1', 'paired')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  expect(heard).toEqual(['pair_1'])
+})
+
+it('hands a change that waited its turn to the screen with a callback at the time it is told, not one that has left', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const heard: Array<string | null> = []
+  const held = deferred<void>()
+  const router = new Router({ home: { id: 'home' } })
+  router.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {},
+      changed: async id => {
+        if (id === 'pair_1') await held.promise
+        heard.push(id)
+      },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  world.states.set('pair_1', 'paired')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  const upper = alertsScreen({ alerts, store, redraw: () => {}, changed: id => void heard.push(`upper ${id}`) })
+  router.open(upper)
+  await vi.advanceTimersByTimeAsync(0)
+  await router.run(unpairOf(router).id)
+  await vi.advanceTimersByTimeAsync(0)
+  router.back()
+  held.give()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(heard).toEqual(['pair_1', null])
+})
+
+it('removes nothing for a late unpair when the store cannot be read, since what it holds is unknown', async () => {
+  const memory = createStore([memoryPlace()])
+  let reading = true
+  const store: Store = { ...memory, get: async key => (reading ? memory.get(key) : Promise.reject(new Error('the store failed'))) }
+  const { world, open, settle, check, run, router, saved, told } = start(undefined, store)
+  open()
+  await settle()
+  world.states.set('pair_1', 'paired')
+  await check()
+  const late = deferred<void>()
+  world.held.unpair = late
+  const removing = run('unpair')
+  await settle()
+  router.back()
+  reading = false
+  late.give()
+  await removing
+  reading = true
+  expect(await saved()).toEqual({ id: 'pair_1', secret: 'secret 1' })
+  expect(told).toEqual(['pair_1'])
+})
+
+it('keeps a pairing found late when the phone typed it after a newer one, which the service then replaced', async () => {
+  const shared = service()
+  const store = createStore([memoryPlace()])
+  const first = start(shared, store)
+  first.open()
+  await first.settle()
+  const late = deferred<void>()
+  shared.world.held.drop = late
+  first.router.back()
+  await first.settle()
+  const second = start(shared, store)
+  second.open()
+  await second.settle()
+  shared.world.states.set('pair_2', 'paired')
+  await second.check()
+  shared.world.states.set('pair_1', 'paired')
+  shared.world.states.delete('pair_2')
+  late.give()
+  await second.settle()
+  expect(await second.saved()).toEqual({ id: 'pair_1', secret: 'secret 1' })
+  expect(first.told.concat(second.told).at(-1)).toBe('pair_1')
+  expect(shared.world.unpaired).not.toContain('pair_1')
+})
+
+it('asks for no code when the screen is left while it says it is getting one', async () => {
+  const { world, alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  router.open(
+    alertsScreen({
+      alerts,
+      store: createStore([memoryPlace()]),
+      redraw: () => {
+        const view = router.current.view?.()
+        if (view?.kind === 'text' && view.body === 'Getting a code…') router.back()
+      },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  expect(world.codes).toBe(0)
+})
