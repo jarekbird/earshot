@@ -794,6 +794,79 @@ describe('sharing the log with the developer', () => {
     b.end()
   })
 
+  it('sends nothing again on a round with nothing new', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    await loadedOf(log)
+    log.add('sync.pull', { n: 1 })
+    log.share(transport).start()
+    await settle()
+    const batches = sent.length
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(sent.length).toBe(batches)
+    log.end()
+  })
+
+  it('sends every event of a launch whose read of the share state failed, to each destination, also across segments and a relaunch', async () => {
+    storage.items.set(
+      'earshot.log.share',
+      JSON.stringify({
+        earshot: 1,
+        at: 1,
+        value: JSON.stringify({ install: 'a'.repeat(32), sent: { one: 1_200, two: 1_200 }, forgot: null }),
+      }),
+    )
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const one = relay()
+    const log = make({ maxEvents: 1_000 })
+    await loadedOf(log)
+    for (let i = 0; i < 900; i++) log.add('sync.pull', { n: i })
+    log.share({ ...one.transport, destination: 'one' }).start()
+    await settle()
+    expect(new Set(one.pulls()).size).toBe(900)
+    log.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const two = relay()
+    const again = make({ maxEvents: 1_000 })
+    await loadedOf(again)
+    again.share({ ...two.transport, destination: 'two' }).start()
+    await settle()
+    expect(new Set(two.pulls()).size).toBe(900)
+    again.end()
+  })
+
+  it('keeps the handle it returned in charge when two status listeners each start a sender as the last stops', async () => {
+    const a = relay()
+    const b = relay()
+    const c = relay()
+    const d = relay()
+    const log = make()
+    const first = log.share({ ...a.transport, destination: 'a' })
+    first.start()
+    await settle()
+    first.onChange(() => void (first.status.sentAt === null && log.share({ ...c.transport, destination: 'c' }).start()))
+    first.onChange(() => void (first.status.sentAt === null && log.share({ ...d.transport, destination: 'd' }).start()))
+    const chosen = log.share({ ...b.transport, destination: 'b' })
+    chosen.start()
+    log.add('sync.pull', { n: 1 })
+    await settle()
+    expect(b.pulls()).toContain(1)
+    expect([c.sent, d.sent]).toEqual([[], []])
+    await chosen.forget()
+    log.add('sync.pull', { n: 2 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(b.pulls()).not.toContain(2)
+    log.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

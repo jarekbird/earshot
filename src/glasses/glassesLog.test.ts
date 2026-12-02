@@ -341,6 +341,52 @@ describe('what the glasses show stays out of the log', () => {
     expect(writes.length).toBeGreaterThan(0)
   })
 
+  it('count the boxes of the frame drawn, whatever a watcher of the draws does to it', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development' })
+    const glasses = new Glasses(life, fake.bridge, {
+      log,
+      watch: drawing => {
+        if (drawing.at === 'ask') drawing.page.boxes.length = 0
+      },
+    })
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ changed: { first: true, boxes: 1 } })
+  })
+
+  it('writes its last not while a draw the glasses have not answered is on its way at the end', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? '',
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    await loadedOf(log)
+    const life = new Lifetime()
+    let answer = (_: number) => {}
+    const create = fake.bridge.createStartUpPageContainer
+    fake.bridge.createStartUpPageContainer = container =>
+      new Promise<number>(done => (answer = n => void create(container).then(() => done(n))))
+    const glasses = new Glasses(life, fake.bridge, { log })
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle()
+    life.end()
+    log.end()
+    writes.length = 0
+    await settle(3_000)
+    expect(writes).toEqual([])
+    answer(0)
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+  })
+
   it('writes the log only while no call to the glasses waits', async () => {
     const writes: string[] = []
     const items = new Map<string, string>()

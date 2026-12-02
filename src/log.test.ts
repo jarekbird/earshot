@@ -804,6 +804,48 @@ describe('kept across launches', () => {
     second.end()
   })
 
+  it('keeps detail of a group whose name an object inherits, under the development default', () => {
+    const log = createLog({
+      version: '1',
+      storage: null,
+      preset: 'development',
+      kinds: {
+        'constructor.ready': kind({ level: 'info', detail: true, fields: { n: 'number' } }),
+        'engine.ready': kind({ level: 'info', detail: true, fields: { n: 'number' } }),
+      },
+    })
+    log.add('constructor.ready', { n: 1 })
+    log.add('engine.ready', { n: 1 })
+    expect(kindsOf(log.entries())).toEqual(expect.arrayContaining(['constructor.ready', 'engine.ready']))
+    log.end()
+  })
+
+  it('writes the exit at once also when another write was on its way as the page went, and waits again once the page is back', async () => {
+    let busy = false
+    const log = make()
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(6_000)
+    const write = place.write
+    const held: (() => void)[] = []
+    place.write = (key: string, text: string) => new Promise<void>(done => void held.push(() => void write(key, text).then(done)))
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    place.write = write
+    busy = true
+    page.dispatchEvent(new Event('pagehide'))
+    held.splice(0).forEach(go => go())
+    await settle()
+    await settle()
+    expect(await store.get('earshot.log.0')).toContain('app.exit')
+    page.dispatchEvent(new Event('pageshow'))
+    place.writes.length = 0
+    log.add('sync.pull', { ms: 2, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(place.writes).toEqual([])
+    log.end()
+  })
+
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {
     const first = make({ maxDays: 1 })
     await loadedOf(first)

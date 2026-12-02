@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'v
 import { WebSocketServer } from 'ws'
 import { LIST_ROW_WIDTH, textWidth } from '../src/index.js'
 import { serve, settings } from '../relay/node.js'
+import { command } from '../logs/command.js'
 import { Simulator } from './simulator.js'
 
 const SDK = '@evenrealities/even_hub_sdk'
@@ -202,6 +203,9 @@ describe('the example app in the real Even Hub simulator', () => {
     const report = await sim.logged(/report: /, 10_000)
     expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"development"\} with notes\.report/)
     expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+    const read = await command(['--dir', shared, '--jsonl'], { env: {} })
+    expect(read.code).toBe(0)
+    expect(read.out.map(line => JSON.parse(line).k)).toContain('notes.open')
   })
 
   it('turns sharing on and off from the glasses, asking first, and shows that it sent', async () => {

@@ -1048,7 +1048,8 @@ States: **off**; **on**, sending the events not yet sent, then waiting; **retryi
 
 - **What was sent is one number for each destination.** The log gives every event an order number, counted across
   launches and kept in storage with the event and in the alive key, never in what is shared; a launch numbers above
-  every number sharing has recorded, so a crash before the log's last write never makes new events look sent. A transport names its
+  every number it could find, its own and sharing's, and a wide gap more, so neither a crash before the log's last
+  write nor a read that failed at boot ever makes new events look sent. A transport names its
   destination (`destination`, required, so two collectors never share one record; `relayLogs` names its relay), and `earshot.log.share` keeps, for each, the order number
   up to which every event is settled: sent and taken, or one that destination would never take. Events go out in
   order, one batch at a time, and that number moves only over a run of settled events, so an event the relay asked

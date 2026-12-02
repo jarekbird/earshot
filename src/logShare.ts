@@ -34,7 +34,6 @@ interface ShareSource {
   order(event: LogEvent): number
   readonly session: string
   seq(): number
-  lift(g: number): void
   said(state: ShareState, status?: number, error?: unknown): void
   quiet(): Promise<void>
   readonly loaded: Promise<void>
@@ -224,7 +223,6 @@ export class LogShare implements Share {
       }
       const found = parse(await life.guard(this.store.get(KEY)))
       kept = found ? { install: found.install, sent: found.sent, forgot: found.forgot } : { install: newInstall(), sent: {}, forgot: null }
-      this.source.lift(Math.max(0, ...Object.values(kept.sent)))
       const forgot = kept.forgot
       const joining = forgot && this.source.session !== forgot.session && !forgot.after.includes(this.source.session)
       if (joining) kept = { ...kept, forgot: { ...forgot, after: [...forgot.after, this.source.session] } }

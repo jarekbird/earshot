@@ -315,6 +315,7 @@ export const SEGMENT_CHARS = 64_000
 const MAX_EVENT_CHARS = 4_000
 const QUIET_CHECK_MS = 100
 const CLOSING_TRIES = 2
+const LAUNCH_GAP = 2 ** 32
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -456,7 +457,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #wasAway = false
   #online: EventTarget | null = null
   readonly #shares = new Set<LogShare>()
-  #retiring = false
+  #retiring = 0
   #forcing = false
   readonly #forgetting: { now: Promise<void> | null; owed: string | null } = { now: null, owed: null }
 
@@ -537,38 +538,28 @@ class EventLog<K extends Kinds> implements Log<K> {
         order: (event: LogEvent) => this.#orders.get(event) ?? 0,
         session: this.session,
         seq: () => this.#seq,
-        lift: (g: number) => this.#lift(g),
       },
       this.#online,
       SHARE_EVERY_MS,
       this.preset === 'test',
       this.#forgetting,
     )
+    if (this.#closing || this.#life.ended || this.#retiring > 0) {
+      share.retire()
+      return share
+    }
     const before = [...this.#shares]
     this.#shares.add(share)
-    if (this.#closing || this.#life.ended || this.#retiring) share.retire()
-    this.#retiring = true
+    this.#retiring++
     try {
       for (const old of before) {
         this.#shares.delete(old)
         old.retire()
       }
     } finally {
-      this.#retiring = false
+      this.#retiring--
     }
     return share
-  }
-
-  #lift(g: number): void {
-    if (g < this.#g) return
-    this.#g = g
-    for (const event of this.#events) if (event.s === this.session) this.#orders.set(event, ++this.#g)
-    this.#lines = this.#lines.map(line => {
-      const e = JSON.parse(line) as LogEvent
-      const mine = e.s === this.session && this.#events.find(kept => kept.n === e.n && kept.s === e.s)
-      return mine ? this.#stored(mine) : line
-    })
-    this.#openDirty = true
   }
 
   #whenQuiet(): Promise<void> {
@@ -585,7 +576,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   end(): void {
     this.#closed = true
     this.#closing = true
-    this.#retiring = true
+    this.#retiring++
     for (const share of this.#shares) share.retire()
     this.#tick()
   }
@@ -593,7 +584,9 @@ class EventLog<K extends Kinds> implements Log<K> {
   #prepare(k: string, d: Record<string, unknown>): Prepared {
     const spec = Object.hasOwn(this.#kinds, k) ? this.#kinds[k] : undefined
     if (!spec) throw new Error(`The log has no kind ${k}.`)
-    const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
+    const group =
+      (Object.hasOwn(this.#groups, groupOf(k)) ? this.#groups[groupOf(k)] : undefined) ??
+      (this.preset === 'production' ? 'summary' : 'detail')
     const own = frozen(project(d, spec.fields) as Record<string, unknown>)
     if (!whole(own, spec.fields)) return { k, spec, own, group, kept: false, unfit: true }
     const detail = typeof spec.detail === 'function' ? spec.detail(own) : spec.detail
@@ -678,11 +671,9 @@ class EventLog<K extends Kinds> implements Log<K> {
     })
     const segments = texts.map(parseLines)
     const aliveG = Number((alive ?? '').split(':')[2])
-    this.#g = Math.max(
-      Number.isInteger(aliveG) ? aliveG : 0,
-      ...segments.flat().map(e => (e as { g?: number }).g ?? 0),
-      ...sentOrders(shared),
-    )
+    this.#g =
+      Math.max(Number.isInteger(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0), ...sentOrders(shared)) +
+      LAUNCH_GAP
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
@@ -749,6 +740,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       beat = now
       this.#wasAway = this.#away
     }, TICK_MS)
+    life.listen(window, 'pageshow', () => void (this.#forcing = false))
     life.listen(window, 'pagehide', () => {
       this.#forcing = true
       this.#add('app.exit', { why: 'unload' })
@@ -829,7 +821,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       () => {
         this.#writing = false
         if (ringing) this.#ringDirty = false
-        if (this.#urgent) this.#flush(false)
+        if (this.#urgent) this.#flush(this.#forcing)
         const ms = Date.now() - now
         if (writes.size && ms > SLOW_WRITE_MS && !this.#closing) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })
         if (this.#unkept && !this.#closing) {
@@ -845,7 +837,7 @@ class EventLog<K extends Kinds> implements Log<K> {
           this.#unkept = true
           this.#add('log.unkept', { kept: false })
         }
-        if (this.#urgent) this.#flush(false)
+        if (this.#urgent) this.#flush(this.#forcing)
       },
     )
   }

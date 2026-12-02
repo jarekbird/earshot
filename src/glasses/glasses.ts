@@ -292,8 +292,8 @@ export class Glasses {
     const watch = options.watch
     this.#watch = logged
       ? (drawing: Drawing, threw = false) => {
-          watch?.(drawing)
           logged.drawing(drawing, threw)
+          watch?.(drawing)
         }
       : (watch ?? (() => {}))
     if (options.log) quietWhen(options.log, () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0)))
@@ -624,7 +624,7 @@ export class Glasses {
     let got: unknown
     let threw = false
     try {
-      got = await call()
+      got = await this.#calls(call())
     } catch (error) {
       got = error
       threw = true
