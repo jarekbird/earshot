@@ -38,6 +38,17 @@ describe('the logs transport to a relay', () => {
     expect(JSON.stringify(sent[0].init.headers)).not.toContain(SECRET)
   })
 
+  it('reads a secret given as a function at each send, so one typed later or changed is the one said', async () => {
+    const { sent, fetcher } = relayed()
+    let typed: string | undefined
+    const transport = relayLogs({ host: 'https://relay.example', secret: () => typed, fetch: fetcher })
+    await transport.send(INSTALL, LINES, signal())
+    typed = SECRET
+    await transport.send(INSTALL, LINES, signal())
+    expect(sent.map(one => JSON.parse(String(one.init.body)).secret)).toEqual([undefined, SECRET])
+    expect(new Set(sent.map(one => one.url)).size).toBe(1)
+  })
+
   it('sends no cookie, keeps nothing in a cache, names no page it came from and follows no redirect', async () => {
     const { sent, fetcher } = relayed()
     await relayLogs({ host: 'https://relay.example', fetch: fetcher }).send(INSTALL, LINES, signal())

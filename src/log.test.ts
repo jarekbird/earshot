@@ -311,6 +311,17 @@ describe('scrub and errorFields', () => {
     expect(fields).toEqual({ err: 'TypeError', msg: 'Failed to fetch …' })
     expect(errorFields('a string')).toEqual({ err: 'unknown' })
   })
+
+  it('give what they can read of an error whose name or message throws or is no text, and never throw themselves', () => {
+    const unreadable = Object.defineProperty(new Error('sync failed'), 'message', {
+      get() {
+        throw new Error('unavailable')
+      },
+    })
+    const numbered = Object.assign(new Error('x'), { message: 7, name: 9 }) as unknown as Error
+    expect(errorFields(unreadable)).toEqual({ err: 'Error' })
+    expect(errorFields(numbered)).toEqual({ err: 'unknown' })
+  })
 })
 
 describe('presets', () => {

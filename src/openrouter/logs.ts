@@ -3,7 +3,7 @@ import { relayAddress } from '../relayAddress.js'
 
 export interface RelayLogsOptions {
   host: string
-  secret?: string
+  secret?: string | (() => string | undefined)
   fetch?: typeof fetch
 }
 
@@ -28,12 +28,13 @@ export function relayLogs({ host, secret, fetch: fetcher }: RelayLogsOptions): L
     async send(install, lines, signal) {
       if (!INSTALL.test(install)) throw new Error('An install is 32 lowercase hex digits.')
       const events: unknown[] = lines.map(line => JSON.parse(line))
+      const said = typeof secret === 'function' ? secret() : secret
       let response: Response
       try {
         response = await (fetcher ?? fetch)(`${base}/v1/logs/${install}`, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(secret === undefined ? { events } : { secret, events }),
+          body: JSON.stringify(said === undefined ? { events } : { secret: said, events }),
           // Fact: Cloudflare's runtime refuses redirect: 'error'. With 'manual' every runtime hands back the redirect itself.
           redirect: 'manual',
           cache: 'no-store',

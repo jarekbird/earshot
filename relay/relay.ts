@@ -156,22 +156,27 @@ const firstCheck = () =>
 export const notSetUp = (request: Request): Response =>
   request.method === 'OPTIONS' ? firstCheck() : refuse(501, 'This relay is not set up.')
 
-async function read(request: Request, limit: number): Promise<string | null> {
+async function read(request: Request, limit: number, whole = false): Promise<string | null | undefined> {
   if (Number(request.headers.get('content-length')) > limit) return null
   const reader = request.body?.getReader()
   if (!reader) return ''
-  const decoder = new TextDecoder()
+  const decoder = new TextDecoder('utf-8', { fatal: whole })
   let text = ''
   let size = 0
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) return text + decoder.decode()
-    size += value.length
+    size += done ? 0 : value.length
     if (size > limit) {
       await reader.cancel()
       return null
     }
-    text += decoder.decode(value, { stream: true })
+    try {
+      if (done) return text + decoder.decode()
+      text += decoder.decode(value, { stream: true })
+    } catch {
+      await reader.cancel()
+      return undefined
+    }
   }
 }
 
@@ -230,9 +235,9 @@ function sizeOf(data: unknown): number {
 
 async function keep(request: Request, install: string, logs: LogStore, secret: string | undefined, days: number): Promise<Response> {
   if (request.method !== 'POST') return refuse(405, 'Only POST.')
-  const text = await read(request, LOG_BYTES)
+  const text = await read(request, LOG_BYTES, true)
   if (text === null) return refuse(413, 'Too large.')
-  const body = parse(text)
+  const body = text === undefined ? null : parse(text)
   if (secret !== undefined && !(typeof body?.secret === 'string' && same(body.secret, secret)))
     return refuse(401, 'Not an app this relay knows.')
   const now = Date.now()
@@ -342,7 +347,7 @@ export function relay(options: RelayOptions, sockets?: Sockets): (request: Reque
     if (request.method !== 'POST') return refuse(405, 'Only POST.')
     const text = await read(request, limit)
     if (text === null) return refuse(413, 'Too large.')
-    const body = parse(text)
+    const body = parse(text ?? '')
     if (secret !== undefined && !(typeof body?.secret === 'string' && same(body.secret, secret)))
       return refuse(401, 'Not an app this relay knows.')
     if (!body) return refuse(400, 'Not a JSON object.')

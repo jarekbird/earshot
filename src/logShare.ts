@@ -8,6 +8,7 @@ export const BATCH_BYTES = 60_000
 export const SEND_MS = 30_000
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
+const RETRY_MS = 5_000
 
 export interface LogTransport {
   send(install: string, lines: readonly string[], signal: AbortSignal): Promise<number>
@@ -53,9 +54,11 @@ interface Call {
   fail: (error: unknown) => void
 }
 
-const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
-
 const MAX_ORDER = 2 ** 52
+
+export const SESSION = /^[0-9a-f]{8}([0-9a-f]{8})?$/
+
+const isSession = (value: unknown): value is string => typeof value === 'string' && SESSION.test(value)
 
 export const isOrder = (value: unknown): value is number =>
   Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= MAX_ORDER
@@ -112,9 +115,9 @@ function parse(text: string | null): Kept | null {
   const f = o.forgot
   let forgot: Cutoff | null = null
   if (f !== null) {
-    if (!plain(f) || typeof f.session !== 'string' || !number(f.n) || !Array.isArray(f.after)) return null
-    if (!f.after.every((s): s is string => typeof s === 'string')) return null
-    forgot = { session: f.session, n: f.n, after: [...f.after] }
+    if (!plain(f) || !isSession(f.session) || !Number.isSafeInteger(f.n) || (f.n as number) < 0 || !Array.isArray(f.after)) return null
+    if (!f.after.every(isSession)) return null
+    forgot = { session: f.session, n: f.n as number, after: [...f.after] }
   }
   if (Object.hasOwn(o, 'install') && !(typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install))) return null
   const install = typeof o.install === 'string' ? o.install : null
@@ -130,6 +133,7 @@ const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
 
 export class LogShare {
   #saving = 0
+  #retried = -Infinity
   #most = BATCH_EVENTS
   #reading = false
   #owed = false
@@ -173,20 +177,22 @@ export class LogShare {
   }
 
   get saving(): boolean {
-    return this.#saving > 0
+    return this.#saving > 0 || this.#reading
   }
 
   get busy(): boolean {
     return this.#busy || this.#saving > 0 || this.#reading
   }
 
-  boot(text: string | null, stored: ReadonlySet<string> | null): void {
-    if (this.#adopt(text, stored)) this.#save().catch(() => {})
+  boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean): void {
+    if (this.#adopt(text, stored, earlier)) this.#save().catch(() => {})
   }
 
-  retry(): void {
-    if (this.#ended || this.#saving > 0 || this.#reading) return
-    if (this.#state) return void (this.#dirty && this.#save().catch(() => {}))
+  retry(now: number): boolean {
+    if (this.#ended || this.#saving > 0 || this.#reading || now - this.#retried < RETRY_MS) return false
+    if (this.#state && !this.#dirty) return false
+    this.#retried = now
+    if (this.#state) return (this.#save().catch(() => {}), true)
     this.#reading = true
     this.store
       .get(KEY)
@@ -198,6 +204,7 @@ export class LogShare {
         this.#reading = false
         this.source.idle()
       })
+    return true
   }
 
   end(): void {
@@ -266,9 +273,9 @@ export class LogShare {
     await this.#save()
   }
 
-  #adopt(text: string | null, stored: ReadonlySet<string> | null): boolean {
+  #adopt(text: string | null, stored: ReadonlySet<string> | null, earlier = true): boolean {
     if (this.#state) return false
-    const missing = !text && (stored === null || [...stored].some(s => s !== this.source.session))
+    const missing = !text && earlier
     const kept = missing ? null : parse(text)
     const first = this.source.first()
     const behind = kept && Object.values(kept.sent).some(g => g >= first)

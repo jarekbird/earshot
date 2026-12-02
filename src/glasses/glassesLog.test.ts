@@ -401,6 +401,16 @@ describe('what the glasses show stays out of the log', () => {
     expect(of(log, 'glasses.draw')[0].d).toMatchObject({ op: 'create', changed: { first: true, boxes: 1 } })
   })
 
+  it('say the menu changed only when what the glasses were sent of it changed', async () => {
+    const { log, glasses } = setup()
+    const long = 'Open '.padEnd(200, 'x')
+    glasses.draw({ boxes: [box('title', 'Threads')], menu: [{ id: 1, name: `${long}a` }] })
+    await settle(REBUILD_GAP_MS)
+    glasses.draw({ boxes: [box('title', 'Threads', { y: 27 })], menu: [{ id: 1, name: `${long}b` }] })
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw').at(-1)!.d).toMatchObject({ op: 'rebuild', changed: { menu: false } })
+  })
+
   it('draw and count the frame asked for, whatever a watcher of the draws does to what it is given', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()

@@ -1,5 +1,5 @@
 import { Lifetime } from './lifetime.js'
-import { isOrder, LogShare, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
+import { isOrder, LogShare, SESSION, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
 import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
 
 declare const scrubbed: unique symbol
@@ -139,16 +139,27 @@ export function scrub(text: string, max = 60): Scrubbed {
     .slice(0, max) as Scrubbed
 }
 
+const readOf = (get: () => unknown): unknown => {
+  try {
+    return get()
+  } catch {
+    return undefined
+  }
+}
+
 export function errorFields(error: unknown): Failure {
-  if (!(error instanceof Error)) return { err: 'unknown' as Scrubbed }
+  if (!readOf(() => error instanceof Error)) return { err: 'unknown' as Scrubbed }
+  const name = readOf(() => (error as Error).name)
+  const message = readOf(() => (error as Error).message)
+  const err = typeof name === 'string' ? scrub(name, 30) : ('unknown' as Scrubbed)
+  if (typeof message !== 'string') return { err }
   const msg = scrub(
-    error.message
+    message
       .replace(/\b[a-z][\w+.-]*:\/\/\S*/gi, '…')
       .replace(/(["'`])[\s\S]*\1/g, '…')
       .replace(/["'`][\s\S]*/, '…'),
     120,
   ).trim() as Scrubbed
-  const err = scrub(error.name, 30)
   return msg ? { err, msg } : { err }
 }
 
@@ -319,7 +330,6 @@ const MAX_EVENT_CHARS = 4_000
 const QUIET_CHECK_MS = 100
 const CLOSING_TRIES = 2
 const LAUNCH_GAP = 2 ** 32
-const SESSION = /^[0-9a-f]{8}([0-9a-f]{8})?$/
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -701,7 +711,8 @@ class EventLog<K extends Kinds> implements Log<K> {
       Math.max(isOrder(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0), ...sentOrders(shared ?? null)) +
       LAUNCH_GAP
     this.#first = this.#g + 1
-    if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)))
+    const earlier = read.includes(undefined) || read.some(text => parseLines(text).some(e => e.s !== this.session))
+    if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)), earlier)
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
@@ -828,18 +839,19 @@ class EventLog<K extends Kinds> implements Log<K> {
       if (force) this.#urgent = true
       return
     }
-    if (!force && (!this.#quiet() || this.#share?.saving)) return
+    if (!force && !this.#quiet()) return
     const now = Date.now()
     const changed = this.#openDirty || this.#dirty.size > 0
     const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
+    if (!force && !this.#closing && this.#share?.retry(now)) return
+    if (!force && this.#share?.saving) return
     const writes = new Map(changed && due ? this.#dirty : [])
     if (changed && due && this.#openDirty) writes.set(this.#open, this.#lines.join('\n'))
     this.#dirty.clear()
     this.#openDirty = false
     this.#urgent = false
     this.#writing = true
-    if (!this.#closing) this.#share?.retry()
     this.#aliveAt = now
     if (writes.size) this.#wroteAt = now
     const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)

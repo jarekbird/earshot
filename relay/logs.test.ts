@@ -169,6 +169,14 @@ describe('the logs call, and who may make it', () => {
     expect(kept.size).toBe(1)
   })
 
+  it('keeps nothing of a batch that is not whole UTF-8 text, and says so', async () => {
+    const { kept, post } = setup()
+    const text = JSON.stringify({ events: [event({ k: 'glasses.slowX' })] })
+    const bytes = new TextEncoder().encode(text)
+    bytes[text.indexOf('X')] = 0xff
+    expect([(await post(undefined, INSTALL, { body: bytes })).status, kept.size]).toEqual([400, 0])
+  })
+
   it('takes only POST', async () => {
     const { kept, post } = setup()
     expect([(await post(undefined, INSTALL, { method: 'GET', body: null })).status, kept.size]).toEqual([405, 0])

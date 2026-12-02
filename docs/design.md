@@ -919,7 +919,9 @@ One line of JSON for each event:
   `Scrubbed`, what `scrub(text, max)` and `errorFields(error)` return, and is scrubbed again as it is logged. `scrub`
   cuts any run of sixteen or more letters, digits and symbols, as a token or an id is, and every character outside a
   short plain set; `errorFields` gives an error's name and its message without addresses, quoted text or what follows
-  a quote, but keeps its other words, so it is for errors whose names and messages the app knows. Earshot's own
+  a quote, but keeps its other words, so it is for errors whose names and messages the app knows. It reads what it
+  can and never throws: a name or message that throws or is no text is left out, so logging in a catch never hides
+  the error being handled. Earshot's own
   events give an error's name only when it is one of a fixed list (`failureOf`), `other` otherwise, since a name can
   be any text, and its status. An event that lacks a field its schema requires, as after a check left a value out, is left out and `log.unfit` names its kind; an event over 4,000 characters is left out, and `log.large` names its kind: one that
   large would fill a segment and could not be sent.
@@ -1041,7 +1043,8 @@ server, a mail, its own service. Earshot sends no report.
 ### Sharing with the developer
 
 Off until the wearer turns it on, in the app. A log that may share is given its one transport when it is made,
-`createLog({ ..., share: relayLogs({ host, secret? }) })`, and never another. The switch is the app's to draw: an
+`createLog({ ..., share: relayLogs({ host, secret? }) })`, and never another; `secret` may be a function, read at
+each send, for a secret the wearer types after the log is made. The switch is the app's to draw: an
 action on the glasses (E3, E9), a setting on the phone. Both call `log.sharing(on)`; `log.shareStatus` says
 `{ on, sentAt, problem }` at any moment, and `log.onShareChange(listen)` says when it changed.
 
@@ -1113,10 +1116,12 @@ refused batch.
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
   it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
   all there is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it
-  loads, and the log holds its own writes while a write of the share state is on its way, so a launch's join is
-  stored before its events are. A launch whose join could not be read or written tries again with the log's next
-  write. A state that cannot be read as one, lacks a field its writer always writes, or is missing while storage
-  holds an earlier launch's events (or could not all be read), is taken as a forget made before this launch: only
+  loads, and the log holds its own writes while a read or write of the share state is on its way, so a launch's
+  join is stored before its events are. A launch whose join could not be read or written tries again, at most once
+  for each of the log's writes, which go ahead once that try is over. A state that cannot be read as one, lacks a
+  field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or
+  is missing while storage holds an earlier launch's events of any age (or could not all be read), is taken as a
+  forget made before this launch: only
   this launch and later ones are sent, and turning off then forgets. Turning off restored at a launch while its join
   is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed
   is something to forget.

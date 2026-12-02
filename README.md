@@ -419,7 +419,7 @@ To keep the logs wearers share with you (Log, above), give the relay a place for
 
 The example's `wrangler.toml` binds both for the Worker. Create the bucket it names before you deploy (`npx wrangler r2 bucket create earshot-example-logs`), or take those lines out for a Worker that keeps no logs. A Worker with one of the two and not the other makes no relay. `earshot-logs` reads either place (Reading the logs, below).
 
-- The app's `relayLogs` posts to `/v1/logs/<install>` a JSON object, `{ secret, events }`, the secret only when the relay has one. The relay reads it whole or not at all: at most 64 KiB and 1,000 events, each with exactly the fields of an event, of the right types, its time within four days back and a day ahead. Anything else refuses the whole batch, and nothing of it is kept.
+- The app's `relayLogs` posts to `/v1/logs/<install>` a JSON object, `{ secret, events }`, the secret only when the relay has one. The relay reads it whole or not at all: UTF-8 text, at most 64 KiB and 1,000 events, each with exactly the fields of an event, of the right types, its time within four days back and a day ahead. Anything else refuses the whole batch, and nothing of it is kept.
 - It keeps each batch as JSON lines at `d/<day>/<install>/<time>-<nonce>.jsonl` in the folder or the bucket, the day in UTC. Each event is written again by the relay, one line each, so a batch cannot hold anything an event does not.
 - It answers with a status alone: 204 kept, 400 not a batch it keeps, 401 without the secret, 404 when it keeps no logs (or `EARSHOT_RELAY_CALLS` does not name `logs`), 413 over 64 KiB, 429 past a cap, 500 when the folder or bucket failed. Nothing reads logs back through the relay.
 - Each UTC day it takes at most 600 batches and 8 MiB from one install, and 5,000 batches and 50 MiB from all of them; past that, 429 until the next day. That is the most a stranger who finds the relay can make you keep. The Node server counts in memory, so a restart starts the day's counts again; a Worker counts in its Durable Object.
@@ -577,12 +577,12 @@ What Earshot's own events hold, for your privacy text: when the app came to the 
 
 ### Share it with the developer
 
-Off until the wearer turns it on. Give the log its transport when you make it, and the wearer a switch: an action on the glasses, or a setting on the phone.
+Off until the wearer turns it on. Give the log its transport when you make it, and the wearer a switch: an action on the glasses, or a setting on the phone. A relay's `secret` may be a function, read at each send, for one the wearer types or changes after the log is made.
 
 ```ts
 import { createLog, relayLogs } from 'earshot'
 
-const log = createLog({ version: '1.0.0', storage: bridge, share: relayLogs({ host: 'https://relay.example.com', secret }) })
+const log = createLog({ version: '1.0.0', storage: bridge, share: relayLogs({ host: 'https://relay.example.com', secret: () => secret }) })
 await log.sharing(true) // when they turn it on: resolves at once
 await log.sharing(false) // when they turn it off: stops at once, also a batch on its way, and forgets
 log.shareStatus // { on, sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show

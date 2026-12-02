@@ -6,8 +6,8 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1005, 1008, 1011, 1016, 1018, 1032, 1043, 1057, 1072, 1247, 1352, 1563, 1597,
-  1835, 2584, 4181, 6765, 10946, 45219335, 45219559,
+  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1005, 1006, 1008, 1011, 1016, 1018, 1032, 1043, 1051, 1057, 1072, 1247, 1277,
+  1345, 1352, 1368, 1563, 1597, 1835, 2584, 4181, 6765, 10946, 45219335, 45219559,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -20,6 +20,13 @@ const ANSWERS: Record<string, readonly Answer[]> = {
 }
 
 const idOf = (e: { s: string; n: number }) => `${e.s}:${e.n}`
+
+const guessedFrom = (items: ReadonlyMap<string, string>) => {
+  const text = items.get(SHARE_KEY)
+  if (text === undefined) return idsIn(items).size > 0
+  const value = (JSON.parse(text) as { value?: unknown }).value
+  return typeof value !== 'string'
+}
 
 const idsIn = (items: ReadonlyMap<string, string>) =>
   new Set(
@@ -125,6 +132,7 @@ interface Instance {
   createdAt: number
   session: string
   knownAt: number
+  guessed: boolean
   wanted: boolean
   ended: boolean
   endedAt: number
@@ -252,6 +260,7 @@ async function run(seed: number): Promise<void> {
         createdAt: ++clock,
         session: log.entries().at(-1)!.s,
         knownAt: Infinity,
+        guessed: calm && guessedFrom(disk.items),
         wanted: false,
         ended: false,
         endedAt: Infinity,
@@ -446,7 +455,8 @@ async function run(seed: number): Promise<void> {
       if (pending.length) fail(`${pending.length} sharing() calls never settled`)
 
       const kindOf = (id: string) => instances.flatMap(each => each.log.entries()).find(e => idOf(e) === id)?.k ?? '?'
-      const forgets = (call: Call) => call.inst.shares && (call.prev ? call.prev.on : call.installOnDisk && call.inst.calm)
+      const forgets = (call: Call) =>
+        call.inst.shares && (call.prev ? call.prev.on : (call.installOnDisk && call.inst.calm) || call.inst.guessed)
       const mayForget = (call: Call) =>
         call.inst.shares && (forgets(call) || call.prev?.outcome === 'rejected' || (!call.prev && (call.installOnDisk || !call.inst.calm)))
       for (const off of calls.filter(call => !call.on && forgets(call))) {
@@ -480,7 +490,9 @@ async function run(seed: number): Promise<void> {
       if (!everFaulted) {
         const forgotten = new Set(calls.filter(call => !call.on && mayForget(call)).flatMap(call => [...call.before]))
         const settled = new Set(
-          sends.filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || s.answer === 413)).flatMap(s => s.ids),
+          sends
+            .filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || (s.answer === 413 && s.ids.length === 1)))
+            .flatMap(s => s.ids),
         )
         const missing = [...owed].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)

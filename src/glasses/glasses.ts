@@ -128,6 +128,12 @@ const shapeOf = (page: Page) => JSON.stringify([layoutOf(page), page.menu.map(it
 
 const fits = ({ w, h }: Picture) => w >= MIN_IMAGE_SIDE && w <= MAX_IMAGE_WIDTH && h >= MIN_IMAGE_SIDE && h <= MAX_IMAGE_HEIGHT
 
+const sentOf = (frame: Frame): Frame => ({
+  boxes: frame.boxes.slice(0, APP_BOXES),
+  menu: (frame.menu ?? []).slice(0, MAX_MENU_ITEMS).map(({ id, name }) => ({ id, name: clipBytes(name, MAX_MENU_NAME_BYTES) })),
+  pictures: (frame.pictures ?? []).filter(fits).slice(0, MAX_IMAGE_BOXES),
+})
+
 const CARD = { left: ' ', across: '─', side: '│', top: ['╭', '╮'], bottom: ['╰', '╯'], gap: '  ' }
 const CARD_ACROSS = Math.floor((SCREEN_WIDTH - textWidth(CARD.left)) / textWidth(CARD.across)) - 2
 const CARD_RIGHT = textWidth(CARD.left + CARD.top[0] + CARD.across.repeat(CARD_ACROSS))
@@ -294,7 +300,7 @@ export class Glasses {
     const watch = options.watch
     this.#watch = logged
       ? (drawing: Drawing, threw = false) => {
-          logged.drawing(drawing, threw)
+          logged.drawing(drawing.at === 'ask' ? { ...drawing, page: sentOf(drawing.page) } : drawing, threw)
           watch?.(drawing)
         }
       : (watch ?? (() => {}))
@@ -447,6 +453,7 @@ export class Glasses {
   #place(): void {
     const over = this.#overlay === null ? null : overlayCard(this.#overlay)
     const top = (SCREEN_LINES - (over?.length ?? 0)) * LINE_HEIGHT
+    const sent = sentOf(this.#frame)
     const boxes: Placed[] = [
       {
         id: INPUT,
@@ -455,7 +462,7 @@ export class Glasses {
         text: over === null ? INPUT_BOX.text : '\n'.repeat(SCREEN_LINES - over.length) + over.join('\n'),
         brightness: MAX_BRIGHTNESS,
       },
-      ...this.#frame.boxes.slice(0, APP_BOXES).map((box, index) => ({
+      ...sent.boxes.map((box, index) => ({
         id: index + 2,
         name: box.id.slice(0, MAX_NAME_CHARS),
         box,
@@ -464,13 +471,12 @@ export class Glasses {
           over === null ? (box.brightness ?? MAX_BRIGHTNESS) : (Math.min(box.brightness ?? MAX_BRIGHTNESS, OVERLAY_DIM) as Brightness),
       })),
     ]
-    const menu = (this.#frame.menu ?? [])
-      .slice(0, MAX_MENU_ITEMS)
-      .map(({ id, name }) => ({ id, name: clipBytes(name, MAX_MENU_NAME_BYTES) }))
-    const pictures = (this.#frame.pictures ?? [])
-      .filter(fits)
-      .slice(0, MAX_IMAGE_BOXES)
-      .map((picture, index) => ({ id: FIRST_PICTURE + index, name: picture.id.slice(0, MAX_NAME_CHARS), picture }))
+    const menu = sent.menu!
+    const pictures = sent.pictures!.map((picture, index) => ({
+      id: FIRST_PICTURE + index,
+      name: picture.id.slice(0, MAX_NAME_CHARS),
+      picture,
+    }))
     this.#wanted = { frame: this.#number, from: this.#frame, left: this.#left, boxes, pictures, menu, over: this.#overlay }
     void this.#run()
   }
