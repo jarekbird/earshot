@@ -472,8 +472,7 @@ export class Glasses {
   }
 
   async leave(): Promise<void> {
-    this.#logged?.left()
-    await this.#bridge.shutDownPageContainer(ASK_THE_USER)
+    if (await this.#bridge.shutDownPageContainer(ASK_THE_USER)) this.#logged?.left()
   }
 
   #hear(event: GlassesEvent): void {

@@ -1,6 +1,6 @@
 import { createHash, createHmac } from 'node:crypto'
-import { readdir, readFile, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { readdir, readFile, realpath, stat } from 'node:fs/promises'
+import { join, sep } from 'node:path'
 import { installOf } from './events.js'
 
 export interface Source {
@@ -24,6 +24,9 @@ export function folder(dir: string): Source {
     async keys(day, install) {
       const found = await stat(dir).catch(() => undefined)
       if (!found?.isDirectory()) throw new Error(`No log folder at ${dir}.`)
+      const root = await realpath(dir)
+      const dayDir = await realpath(join(dir, 'd', day)).catch(() => '')
+      if (dayDir !== join(root, 'd', day)) return []
       const installs = (await entries(join(dir, 'd', day))).filter(
         entry => entry.isDirectory() && INSTALL.test(entry.name) && entry.name.startsWith(install),
       )
@@ -34,9 +37,12 @@ export function folder(dir: string): Source {
       )
       return keys.flat().filter(key => installOf(key))
     },
-    read(key) {
-      if (!installOf(key)) return Promise.reject(new Error(`${key} is not a batch.`))
-      return readFile(join(dir, ...key.split('/')), 'utf8')
+    async read(key) {
+      if (!installOf(key)) throw new Error(`${key} is not a batch.`)
+      const root = await realpath(dir)
+      const file = await realpath(join(dir, ...key.split('/')))
+      if (file !== join(root, ...key.split('/')) || !file.startsWith(root + sep)) throw new Error(`${key} is reached through a link.`)
+      return readFile(file, 'utf8')
     },
   }
 }

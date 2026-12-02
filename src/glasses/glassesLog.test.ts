@@ -217,6 +217,13 @@ describe("the glasses' input in the log", () => {
     expect(of(third.log, 'app.exit')[0].d).toEqual({ why: 'leave' })
   })
 
+  it('logs no exit when the wearer was asked to leave and the glasses said no', async () => {
+    const { log, fake, glasses } = setup()
+    fake.bridge.shutDownPageContainer = async () => false
+    await glasses.leave()
+    expect(of(log, 'app.exit')).toEqual([])
+  })
+
   it('logs three inputs within 50 ms, which no hand does', async () => {
     const { log, fake } = setup()
     fake.down()

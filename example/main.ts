@@ -99,6 +99,7 @@ const kinds = {
   'notes.mic': kind({ level: 'info', fields: { open: 'boolean' } }),
   'notes.break': kind({ level: 'info', fields: { breaks: 'number' } }),
   'notes.report': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.heard': kind({ level: 'warn', fields: { outcome: ['failed'], ...failureFields } }),
   'notes.compact': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
     fields: { outcome: ['done', 'failed'], ...failureFields },
@@ -348,7 +349,14 @@ const noted = (model: NavigatorModel): NavigatorModel => ({
 const hears = scripted
   ? { transcribe: scriptedSpeech(scripted), model: noted(matchWords) }
   : relayed && {
-      transcribe: (audio: Audio, turn?: Lifetime) => service(relayed).transcribe(audio, turn),
+      transcribe: async (audio: Audio, turn?: Lifetime) => {
+        try {
+          return await service(relayed).transcribe(audio, turn)
+        } catch (error) {
+          log.add('notes.heard', { outcome: 'failed', ...errorFields(error) })
+          throw error
+        }
+      },
       model: noted({ choose: (question, turn) => service(relayed).model.choose(question, turn) }),
     }
 const shell: Shell = new Shell(

@@ -94,6 +94,29 @@ describe('a hold in the log', () => {
     expect(of(log, 'voice.hold').map(e => e.d.outcome)).toEqual(['left'])
   })
 
+  it("logs each turn's failure, also when two turns fail with the same error object", async () => {
+    const shared = new Error('it broke')
+    let turn = 0
+    const { fake, log } = world({
+      transcribe: async () => {
+        if (turn++ === 0) throw shared
+        return 'anything'
+      },
+      agents: [
+        async () => {
+          throw shared
+        },
+      ],
+    })
+    await settle()
+    await say(fake)
+    await settle(2_000)
+    await say(fake)
+    await settle()
+    expect(of(log, 'voice.stt').filter(e => e.d.outcome === 'failed')).toHaveLength(1)
+    expect(of(log, 'voice.failed')).toHaveLength(1)
+  })
+
   it('logs a recording too short to send, which sends nothing', async () => {
     const { fake, log } = world({ transcribe: async () => 'open ben' })
     await settle()

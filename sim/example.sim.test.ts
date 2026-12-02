@@ -486,6 +486,7 @@ describe('the example app in the real Even Hub simulator', () => {
     const sim = await start('', true)
     await sim.hold(1_200)
     await sim.shows('Voice is off for now')
+    expect((await sim.event('notes.heard')).d).toMatchObject({ outcome: 'failed', err: expect.stringMatching(/Error$/) })
   })
 
   it.runIf(process.platform === 'linux')(

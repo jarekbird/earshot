@@ -90,9 +90,16 @@ function whole(value: unknown, leaf: Leaf): boolean {
   if (!value || typeof value !== 'object') return false
   return Object.entries(leaf as Schema).every(([field, part]) => {
     const name = field.replace('?', '')
-    const given = (value as Record<string, unknown>)[name]
+    const given = Object.hasOwn(value, name) ? (value as Record<string, unknown>)[name] : undefined
     return given === undefined ? field.endsWith('?') : whole(given, part)
   })
+}
+
+const LEVELS: readonly string[] = ['info', 'warn', 'error'] satisfies Level[]
+
+function levelOf(spec: { level: Level | ((d: Record<string, unknown>) => Level) }, d: Record<string, unknown>): Level {
+  const l: unknown = typeof spec.level === 'function' ? spec.level(d) : spec.level
+  return typeof l === 'string' && LEVELS.includes(l) ? (l as Level) : 'warn'
 }
 
 function project(value: unknown, leaf: Leaf): unknown {
@@ -109,7 +116,7 @@ function project(value: unknown, leaf: Leaf): unknown {
   const out: Record<string, unknown> = {}
   for (const [field, part] of Object.entries(leaf as Schema)) {
     const name = field.replace('?', '')
-    const kept = project((value as Record<string, unknown>)[name], part)
+    const kept = Object.hasOwn(value, name) ? project((value as Record<string, unknown>)[name], part) : undefined
     if (kept !== undefined) out[name] = kept
   }
   return out
@@ -163,9 +170,14 @@ type ErrorName = (typeof NAMES)[number]
 const ERR = { 'err?': NAMES, 'status?': 'number' } as const
 
 export function failureOf(error: unknown): { err: ErrorName; status?: number } {
-  const name = error instanceof Error ? error.name : ''
-  const err: ErrorName = (NAMES as readonly string[]).includes(name) && name !== 'other' ? (name as ErrorName) : 'other'
-  const status = (error as { status?: unknown } | null)?.status
+  let name: unknown = ''
+  let status: unknown
+  try {
+    name = error instanceof Error ? error.name : ''
+    status = (error as { status?: unknown } | null)?.status
+  } catch {}
+  const err: ErrorName =
+    typeof name === 'string' && name !== 'other' && (NAMES as readonly string[]).includes(name) ? (name as ErrorName) : 'other'
   return typeof status === 'number' && Number.isInteger(status) ? { err, status } : { err }
 }
 
@@ -302,6 +314,7 @@ export const LOG_TAG = '[earshot log]'
 export const SEGMENT_CHARS = 64_000
 const MAX_EVENT_CHARS = 4_000
 const QUIET_CHECK_MS = 100
+const CLOSING_TRIES = 2
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -408,6 +421,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   #openDirty = false
   #urgent = false
   #closing = false
+  #closingTries = 0
+  readonly #known: Record<string, number> = {}
   #ringDirty = false
   #writing = false
   #wroteAt = 0
@@ -495,6 +510,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         quiet: () => this.#whenQuiet(),
         session: this.session,
         seq: () => this.#seq,
+        known: () => ({ ...this.#known, [this.session]: this.#seq }),
       },
       this.#online,
       SHARE_EVERY_MS,
@@ -549,7 +565,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
       return
     }
-    const l = typeof spec.level === 'function' ? spec.level(own) : spec.level
+    const l = levelOf(spec, own)
     const fields = JSON.stringify(own)
     if (fields.length > MAX_EVENT_CHARS) return this.#add('log.large', { of: scrub(k, MAX_NAME), chars: fields.length })
     const line = JSON.stringify({ t: at, s: this.session, n: ++this.#seq, k, l, d: own })
@@ -591,7 +607,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         const d = project(e.d, spec.fields) as Record<string, unknown>
         if (!whole(d, spec.fields)) return []
         try {
-          const l = typeof spec.level === 'function' ? spec.level(frozen(d)) : spec.level
+          const l = levelOf(spec, frozen(d))
           return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d })]
         } catch {
           return []
@@ -602,6 +618,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       return kept
     })
     const segments = texts.map(parseLines)
+    for (const e of segments.flat()) if (!(Object.hasOwn(this.#known, e.s) && this.#known[e.s] >= e.n)) this.#known[e.s] = e.n
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
@@ -630,7 +647,8 @@ class EventLog<K extends Kinds> implements Log<K> {
       .slice(-this.#maxEvents)
     this.#events = [...earlier.map(frozen), ...this.#events]
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
-    const newest = earlier.at(-1)
+    const [aliveSession] = (alive ?? '').split(':')
+    const newest = earlier.some(e => e.s === aliveSession) ? { s: aliveSession } : earlier.at(-1)
     const ofLast = newest ? earlier.filter(e => e.s === newest.s).sort((a, b) => a.n - b.n) : []
     const last = ofLast.at(-1)
     const state = ofLast.findLast(e => LIFECYCLE.includes(e.k))
@@ -698,7 +716,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   #tick(): void {
     if (this.#closing) {
       if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#life.ended) return
-      if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0)) return this.#flush(true)
+      if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
+        return this.#flush(true)
       return this.#life.end()
     }
     const now = Date.now()

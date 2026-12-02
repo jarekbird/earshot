@@ -966,9 +966,10 @@ from an installed one. With none named, it is `production`.
 | Written to the console   | each event, tagged | no                     | no                                              |
 | Shared                   | never              | when the user opts in  | when the user opts in                           |
 
-The trace (`Glasses` option `trace`) is apart from the log, and it is the only place content goes: it writes the
-glasses' text and what live speech heard to the console, for test builds, and is never kept. No preset and no
-setting puts content in the log.
+The trace (`Glasses` option `trace`) is apart from the log: it writes the glasses' text and what live speech heard
+to the console, for test builds, and is never kept. No preset and no setting puts content in the log. The promise is
+the log's, not the console's: the shell still writes to the console an error an app's action or agent throws, as it
+was thrown, as it did before the log, and the console is the web view's own, never kept or sent by Earshot.
 
 The settings an app may change, beside the preset's: each group at `detail`, `summary` or `off` (`log` cannot be
 off), how many events and how many days are kept. Sharing sends every three minutes, which is not a setting. Only these, until an app needs

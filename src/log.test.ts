@@ -164,6 +164,27 @@ describe('an event', () => {
     log.end()
   })
 
+  it('takes a level only from the three, whatever a callback returns', () => {
+    const odd = kind({ level: () => JSON.parse('"private note text"'), fields: {} })
+    const log = createLog({ version: '1', storage: null, preset: 'development', kinds: { 'trip.odd': odd } })
+    log.add('trip.odd', {})
+    expect(log.entries().at(-1)).toMatchObject({ k: 'trip.odd', l: 'warn' })
+    expect(JSON.stringify(log.entries())).not.toContain('private')
+    log.end()
+  })
+
+  it("takes a required field only from the event's own properties, never one it inherits", () => {
+    const log = createLog({
+      version: '1',
+      storage: null,
+      preset: 'development',
+      kinds: { 'trip.c': kind({ level: 'info', fields: { constructor: 'number' } }) },
+    })
+    log.add('trip.c', { constructor: Number.NaN })
+    expect(log.entries().at(-1)).toMatchObject({ k: 'log.unfit', d: { of: 'trip.c' } })
+    log.end()
+  })
+
   it('cannot be declared but through kind(), so its fields are always checked', () => {
     // @ts-expect-error a kind written out by hand skips the check of its fields
     const direct: Kind<{ text: 'text' }> = { level: 'info', fields: { text: 'text' } }
@@ -239,6 +260,17 @@ describe('failureOf', () => {
     const named = Object.assign(new Error('x'), { name: 'Private note about Sam' })
     expect(failureOf(named)).toEqual({ err: 'other' })
     expect(failureOf(Object.assign(new TypeError('Failed to fetch'), { status: 503 }))).toEqual({ err: 'TypeError', status: 503 })
+  })
+})
+
+describe('failureOf, with an error that fights back', () => {
+  it('gives other when reading the error throws', () => {
+    const hostile = Object.defineProperty(new Error('x'), 'status', {
+      get: () => {
+        throw new Error('no')
+      },
+    })
+    expect(failureOf(hostile)).toEqual({ err: 'Error' })
   })
 })
 
@@ -623,6 +655,36 @@ describe('kept across launches', () => {
     const writes = place.writes.length
     await vi.advanceTimersByTimeAsync(10_000)
     expect(place.writes.length).toBe(writes)
+  })
+
+  it('ends even when the storage takes no write at all', async () => {
+    const log = make()
+    await loadedOf(log)
+    place.setLocalStorage = async () => false
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    log.end()
+    await vi.advanceTimersByTimeAsync(10_000)
+    const tries = place.writes.length
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(place.writes.length).toBe(tries)
+  })
+
+  it('looks for the launch that ended uncleanly by the session it was alive in, not by the newest time', async () => {
+    const a = make()
+    await loadedOf(a)
+    page.dispatchEvent(new Event('pagehide'))
+    a.end()
+    await settle()
+    vi.setSystemTime(Date.now() - 60_000)
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { ms: 1, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(31_000)
+    const c = make()
+    await loadedOf(c)
+    expect(kindsOf(c.entries())).toContain('app.unclean')
+    b.end()
+    c.end()
   })
 
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {

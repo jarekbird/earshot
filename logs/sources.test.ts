@@ -46,6 +46,14 @@ describe('a Node relay’s log folder', () => {
     expect(await folder(dir).keys(DAY, '')).toEqual([])
   })
 
+  it('reads nothing under a day folder that is a link out of the log folder', async () => {
+    dir = mkdtempSync(join(tmpdir(), 'earshot-logs-'))
+    put(`elsewhere/${A}/120000000-aaaaaaaa.jsonl`, '{"t":1,"s":"a","n":1,"k":"x.y","l":"info","d":{}}\n')
+    mkdirSync(join(dir, 'd'), { recursive: true })
+    symlinkSync(join(dir, 'elsewhere'), join(dir, 'd', DAY))
+    expect(await folder(dir).keys(DAY, '')).toEqual([])
+  })
+
   it('reads only a key the relay could have written', async () => {
     dir = mkdtempSync(join(tmpdir(), 'earshot-logs-'))
     await expect(folder(dir).read(`d/${DAY}/${A}/../../../../etc/passwd.jsonl`)).rejects.toThrow(/not a batch/)

@@ -96,7 +96,6 @@ const WORDS: ShellWords = {
   swipe: 'Swipe',
 }
 const NOTICE_MS = 3_000
-const TOLD = new WeakSet<object>()
 const HEARD_MS = 1_500
 const VOICE_TIMEOUT_MS = 45_000
 const MAX_HOLD_MS = 60_000
@@ -828,6 +827,7 @@ export class Shell {
   }
 
   async #decide(voice: VoiceOptions, audio: Audio, passed?: string): Promise<void> {
+    const told = { stt: false }
     const turn = ++this.#turn
     const moves = this.#moves
     const showing = showingsOf(this.#router).current
@@ -870,7 +870,7 @@ export class Shell {
       const transcribe = passed === undefined ? voice.transcribe : undefined
       if (!mine() || moved()) return finish(() => {})
       const transcript = transcribe
-        ? await this.#transcribe(() => Reflect.apply(transcribe, voice, [audio, life]), audio.seconds, mine)
+        ? await this.#transcribe(() => Reflect.apply(transcribe, voice, [audio, life]), audio.seconds, mine, told)
         : (passed ?? null)
       const words = transcript?.trim() ?? ''
       if (!mine() || moved()) return finish(() => {})
@@ -910,14 +910,19 @@ export class Shell {
     } catch (error) {
       finish(() => {
         if (error instanceof LifetimeEnded) return this.#clear()
-        if (!TOLD.has(error as object)) this.#logged?.log.add('voice.failed', { ...failureOf(error) })
+        if (!told.stt) this.#logged?.log.add('voice.failed', { ...failureOf(error) })
         if (!(error instanceof SayError)) console.error(error)
         this.notice(error instanceof SayError ? error.say : this.#words.voiceFailed)
       })
     }
   }
 
-  async #transcribe(run: () => Promise<string | null>, seconds: number, mine: () => boolean): Promise<string | null> {
+  async #transcribe(
+    run: () => Promise<string | null>,
+    seconds: number,
+    mine: () => boolean,
+    told: { stt: boolean },
+  ): Promise<string | null> {
     const log = this.#logged?.log
     const started = Date.now()
     try {
@@ -927,7 +932,7 @@ export class Shell {
     } catch (error) {
       if (!(error instanceof LifetimeEnded) && mine()) {
         log?.add('voice.stt', { outcome: 'failed', seconds, ms: Date.now() - started, ...failureOf(error) })
-        if (error && typeof error === 'object') TOLD.add(error)
+        told.stt = true
       }
       throw error
     }
