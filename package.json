@@ -37,10 +37,6 @@
     "./relay/node": {
       "types": "./dist/relay/node.d.ts",
       "default": "./dist/relay/node.js"
-    },
-    "./logs": {
-      "types": "./dist/logs/index.d.ts",
-      "default": "./dist/logs/index.js"
     }
   },
   "types": "./dist/index.d.ts",

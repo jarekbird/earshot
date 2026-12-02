@@ -92,6 +92,10 @@ describe('the logs transport to a relay', () => {
     expect(() => relayLogs({ host, secret: SECRET })).toThrow(/https|alone/)
   })
 
+  it('is not made for a relay named with plain http elsewhere even with no secret: the log leaves the phone', () => {
+    expect(() => relayLogs({ host: 'http://relay.example' })).toThrow(/https/)
+  })
+
   it('takes a relay on this device with plain http, as the other calls do', () => {
     expect(() => relayLogs({ host: 'http://127.0.0.1:8787', secret: SECRET })).not.toThrow()
   })

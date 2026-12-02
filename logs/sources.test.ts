@@ -123,6 +123,11 @@ async function fakeR2(objects: Record<string, string>, options: { page?: number;
 }
 
 describe('an R2 bucket, through its S3 API', () => {
+  it('is named with https, since what it sends is signed, but for one on this machine', () => {
+    expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'http://r2.example' })).toThrow(/https/)
+    expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'http://127.0.0.1:9000' })).not.toThrow()
+  })
+
   const objects = {
     [`d/${DAY}/${A}/120000000-one.jsonl`]: 'first',
     [`d/${DAY}/${A}/120500000-two.jsonl`]: 'second',

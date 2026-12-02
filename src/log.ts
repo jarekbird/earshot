@@ -1,6 +1,6 @@
 import { Lifetime } from './lifetime.js'
 import { LogShare, SHARE_EVERY_MS, type LogTransport, type Share, type ShareState } from './logShare.js'
-import type { Store } from './store.js'
+import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
 
 declare const scrubbed: unique symbol
 export type Scrubbed = string & { readonly [scrubbed]: true }
@@ -26,17 +26,34 @@ export type Level = 'info' | 'warn' | 'error'
 export type Preset = 'test' | 'development' | 'production'
 export type Detail = 'detail' | 'summary' | 'off'
 
-export interface Kind<F> {
+interface KindSpec<F> {
   readonly level: Level | ((d: F) => Level)
   readonly detail?: boolean | ((d: F) => boolean)
 }
 
+declare const declared: unique symbol
+export interface Kind<F> extends KindSpec<F> {
+  readonly [declared]: (d: F) => void
+}
+
 type Plain<F> = [F] extends [Checked<F>] ? unknown : { readonly 'a field holds no free text: pass it through scrub': never }
 
-export const kind = <F>(spec: Kind<F> & Plain<F>): Kind<F> => spec
+export const kind = <F>(spec: KindSpec<F> & Plain<F>): Kind<F> => spec as unknown as Kind<F>
 
 type Kinds = Record<string, Kind<never>>
 type FieldsOf<K> = K extends Kind<infer F> ? F : never
+type Extra<F, D> = D extends string | number | boolean | null | undefined
+  ? false
+  : D extends readonly (infer U)[]
+    ? NonNullable<F> extends readonly (infer V)[]
+      ? Extra<V, U>
+      : false
+    : D extends object
+      ? [Exclude<keyof D, keyof NonNullable<F>>] extends [never]
+        ? { [P in keyof D & keyof NonNullable<F>]: Extra<NonNullable<F>[P], D[P]> }[keyof D & keyof NonNullable<F>]
+        : true
+      : false
+type Exact<F, D> = [true] extends [Extra<F, D>] ? { readonly 'a field its kind does not declare': never } : unknown
 
 export interface Failure {
   err: Scrubbed
@@ -66,6 +83,12 @@ export function errorFields(error: unknown): Failure {
   return msg ? { err, msg } : { err }
 }
 
+export function failureOf(error: unknown): { err: Scrubbed; status?: number } {
+  const err = error instanceof Error ? scrub(error.name, 30) : ('unknown' as Scrubbed)
+  const status = (error as { status?: unknown } | null)?.status
+  return typeof status === 'number' && Number.isInteger(status) ? { err, status } : { err }
+}
+
 type DrawOp = 'create' | 'rebuild' | 'update' | 'picture'
 type Acted = 'tap' | 'double' | 'up' | 'down' | 'hold' | 'release' | 'menu'
 const SLOW_MS = 1_000
@@ -93,7 +116,7 @@ const EARSHOT = {
     ms: number
     ok: boolean
     got: Scrubbed
-    why?: Scrubbed[]
+    changed?: { first: boolean; boxes: number; menu: boolean; pictures: boolean }
     screen?: Scrubbed
   }>({
     level: d => (!d.ok || d.ms > SLOW_MS ? 'warn' : 'info'),
@@ -109,21 +132,21 @@ const EARSHOT = {
   'voice.hold': kind<{ outcome: 'recorded' | 'short' | 'silent' | 'noMic' | 'noVoice' | 'left'; seconds?: number }>({
     level: d => (d.outcome === 'noMic' ? 'warn' : 'info'),
   }),
-  'voice.stt': kind<{ outcome: 'heard' | 'empty' | 'failed'; seconds: number; ms: number; status?: number } & Partial<Failure>>({
+  'voice.stt': kind<{ outcome: 'heard' | 'empty' | 'failed'; seconds: number; ms: number; status?: number; err?: Scrubbed }>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
   }),
-  'voice.nav': kind<{ outcome: 'answered' | 'failed'; options: number; ms: number; status?: number } & Partial<Failure>>({
+  'voice.nav': kind<{ outcome: 'answered' | 'failed'; options: number; ms: number; status?: number; err?: Scrubbed }>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
   }),
   'voice.verdict': kind<{ kind: 'sure' | 'unsure' | 'handled' | 'none' | 'notMine'; agent: number }>({ level: 'info' }),
   'voice.slow': kind<{ ms: number }>({ level: 'warn' }),
-  'voice.failed': kind<{ status?: number } & Partial<Failure>>({ level: 'warn' }),
+  'voice.failed': kind<{ status?: number; err?: Scrubbed }>({ level: 'warn' }),
   'log.kept': kind<{ kept: number; fresh: boolean }>({ level: 'info' }),
-  'log.dropped': kind<{ key: Scrubbed; n: number; windowMs: number }>({ level: 'info' }),
+  'log.dropped': kind<{ of: Scrubbed; n: number; windowMs: number }>({ level: 'info' }),
   'log.counts': kind<{ windowMs: number; kinds: Record<string, number> }>({ level: 'info' }),
   'log.unkept': kind<{ kept: boolean }>({ level: d => (d.kept ? 'info' : 'warn') }),
   'log.slow': kind<{ ms: number; kb: number }>({ level: 'warn' }),
-  'log.share': kind<{ state: ShareState; status?: number } & Partial<Failure>>({
+  'log.share': kind<{ state: ShareState; status?: number; err?: Scrubbed }>({
     level: d => (d.state === 'failing' || d.state === 'refused' ? 'warn' : 'info'),
   }),
 }
@@ -157,7 +180,7 @@ export interface Page {
 
 export interface LogOptions<K extends Kinds> {
   version: string
-  store: Store
+  storage: EvenStorage | null
   preset?: Preset
   kinds?: K & Own<K>
   groups?: Partial<Record<string, Detail>>
@@ -168,21 +191,23 @@ export interface LogOptions<K extends Kinds> {
   shareEveryMs?: number
 }
 
+type Fields<K, N extends Name<K>> = FieldsOf<All<K>[N]>
+
 export interface Log<K extends Kinds = {}> {
   readonly session: string
   readonly preset: Preset
   readonly loaded: Promise<void>
-  readonly segments: number
-  add<N extends Name<K>>(k: N, d: FieldsOf<All<K>[N]>): void
-  capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: FieldsOf<All<K>[N]>): void
-  changed<N extends Name<K>>(key: string, k: N, d: FieldsOf<All<K>[N]>): void
+  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D & Exact<Fields<K, N>, D>): void
+  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D & Exact<Fields<K, N>, D>): void
+  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D & Exact<Fields<K, N>, D>): void
   entries(): readonly LogEvent[]
-  tap(listen: (event: LogEvent) => void): () => void
-  bundle(header?: Record<string, number | boolean | Scrubbed>): string
-  quietWhen(quiet: () => boolean): void
+  bundle<H extends object = {}>(header?: H & Plain<H>): string
   share(transport: LogTransport): Share
   end(): void
 }
+
+const NAME = /^[a-z][a-zA-Z0-9_-]*(\.[a-zA-Z0-9_-]+)+$/
+const MAX_NAME = 64
 
 export const LOG_TAG = '[earshot log]'
 export const SEGMENT_CHARS = 64_000
@@ -246,13 +271,19 @@ interface Window {
   n: number
   dropped: number
   cap: Cap
+  of: Scrubbed
+}
+
+function frozen<T>(value: T): T {
+  if (value && typeof value === 'object') for (const part of Object.values(value)) frozen(part)
+  return Object.freeze(value)
 }
 
 class EventLog<K extends Kinds> implements Log<K> {
   readonly session = session()
   readonly preset: Preset
   readonly loaded: Promise<void>
-  readonly segments: number
+  readonly #segments: number
   readonly #life = new Lifetime()
   readonly #version: Scrubbed
   readonly #store: Store
@@ -261,7 +292,6 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #maxEvents: number
   readonly #maxMs: number
   readonly #console: (line: string) => void
-  readonly #taps = new Set<(event: LogEvent) => void>()
   readonly #windows = new Map<string, Window>()
   readonly #last = new Map<string, string>()
   readonly #held = new Map<string, number>()
@@ -283,22 +313,24 @@ class EventLog<K extends Kinds> implements Log<K> {
   #wasAway = false
   #online: EventTarget | null = null
   readonly #shareEveryMs: number
-  readonly #shares = new Set<LogShare>()
+  #share: LogShare | null = null
+  readonly #forgetting: { now: Promise<void> | null } = { now: null }
 
   constructor(options: LogOptions<K>) {
     this.preset = options.preset ?? 'production'
     this.#version = scrub(options.version, 40)
-    this.#store = options.store
+    this.#store = createStore([options.storage ? evenPlace(options.storage) : memoryPlace()])
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = options.console ?? (line => console.info(line))
     this.#shareEveryMs = options.shareEveryMs ?? SHARE_EVERY_MS
-    this.segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
+    this.#segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
     const own = options.kinds ?? {}
     const taken = Object.keys(own).filter(k => (EARSHOT_GROUPS as readonly string[]).includes(groupOf(k)))
     if (taken.length) throw new Error(`An app's kinds cannot use Earshot's groups: ${taken.join(', ')}.`)
-    const unnamed = Object.keys(own).filter(k => !groupOf(k))
-    if (unnamed.length) throw new Error(`A kind is named group.name: ${unnamed.join(', ')}.`)
+    const unnamed = Object.keys(own).filter(k => !NAME.test(k) || k.length > MAX_NAME)
+    if (unnamed.length)
+      throw new Error(`A kind is named group.name, in letters, digits, _ and -, at most ${MAX_NAME} long: ${unnamed.join(', ')}.`)
     this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, Kind<Record<string, unknown>>>
     if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
     this.#groups = options.groups ?? {}
@@ -309,28 +341,28 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#life.interval(() => this.#counts(), COUNTS_MS)
   }
 
-  add<N extends Name<K>>(k: N, d: FieldsOf<All<K>[N]>): void {
+  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D & Exact<Fields<K, N>, D>): void {
     this.#add(k, d as Record<string, unknown>)
   }
 
-  capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: FieldsOf<All<K>[N]>): void {
-    if (this.preset !== 'production') return this.add(k, d)
+  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D & Exact<Fields<K, N>, D>): void {
+    if (this.preset !== 'production' || !this.#keeps(k, d as Record<string, unknown>)) return this.#add(k, d as Record<string, unknown>)
     const now = Date.now()
     let w = this.#windows.get(key)
     if (w && now - w.start >= w.cap.windowMs) {
       this.#closeWindow(key, w)
       w = undefined
     }
-    if (!w) this.#windows.set(key, (w = { start: now, n: 0, dropped: 0, cap }))
-    if (w.n++ < cap.max) this.add(k, d)
+    if (!w) this.#windows.set(key, (w = { start: now, n: 0, dropped: 0, cap, of: scrub(k, MAX_NAME) }))
+    if (w.n++ < cap.max) this.#add(k, d as Record<string, unknown>)
     else w.dropped++
   }
 
-  changed<N extends Name<K>>(key: string, k: N, d: FieldsOf<All<K>[N]>): void {
+  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D & Exact<Fields<K, N>, D>): void {
     const value = JSON.stringify(d)
     if (this.#last.get(`${k}|${key}`) === value) return
     this.#last.set(`${k}|${key}`, value)
-    this.add(k, d)
+    this.#add(k, d as Record<string, unknown>)
   }
 
   entries(): readonly LogEvent[] {
@@ -338,37 +370,41 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#events
   }
 
-  tap(listen: (event: LogEvent) => void): () => void {
-    this.#taps.add(listen)
-    return () => void this.#taps.delete(listen)
-  }
-
-  bundle(header: Record<string, number | boolean | Scrubbed> = {}): string {
-    const head = { ...header, k: 'log.report', t: Date.now(), v: this.#version, preset: this.preset }
+  bundle<H extends object = {}>(header?: H & Plain<H>): string {
+    const head = { ...JSON.parse(JSON.stringify(header ?? {})), k: 'log.report', t: Date.now(), v: this.#version, preset: this.preset }
     return [head, ...this.entries()].map(e => JSON.stringify(e)).join('\n')
-  }
-
-  quietWhen(quiet: () => boolean): void {
-    this.#quiet = quiet
   }
 
   share(transport: LogTransport): Share {
     const said = (state: ShareState, status?: number, error?: unknown) =>
-      this.#add('log.share', { state, ...(status === undefined ? {} : { status }), ...(error === undefined ? {} : errorFields(error)) })
+      this.#add('log.share', { state, ...(error === undefined ? {} : failureOf(error)), ...(status === undefined ? {} : { status }) })
+    this.#share?.stop()
     const share = new LogShare(
       transport,
       this.#store,
-      { entries: () => this.entries(), said },
+      { entries: () => this.entries(), said, loaded: this.loaded },
       this.#online,
       this.#shareEveryMs,
       this.preset === 'test',
+      this.#forgetting,
     )
-    this.#shares.add(share)
+    this.#share = share
     return share
   }
 
+  setQuiet(quiet: () => boolean): void {
+    this.#quiet = quiet
+  }
+
+  #keeps(k: string, d: Record<string, unknown>): boolean {
+    const spec = this.#kinds[k]
+    const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
+    const detail = spec && (typeof spec.detail === 'function' ? spec.detail(d) : spec.detail)
+    return group !== 'off' && !(detail && group !== 'detail')
+  }
+
   end(): void {
-    for (const share of this.#shares) share.stop()
+    this.#share?.stop()
     this.#flush(true)
     this.#life.end()
   }
@@ -385,20 +421,20 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
       return
     }
-    const l = typeof spec.level === 'function' ? spec.level(d) : spec.level
-    const event: LogEvent = { t: at, s: this.session, n: ++this.#seq, k, l, d }
+    const own: Record<string, unknown> = JSON.parse(JSON.stringify(d))
+    const l = typeof spec.level === 'function' ? spec.level(own) : spec.level
+    const line = JSON.stringify({ t: at, s: this.session, n: ++this.#seq, k, l, d: own })
+    const event = frozen(JSON.parse(line)) as LogEvent
     this.#events.push(event)
     if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
-    const line = JSON.stringify(event)
     if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
     else if (this.#ready) this.#append(line)
-    for (const listen of this.#taps) listen(event)
   }
 
   #append(line: string): void {
     if (this.#lines.length && this.#chars + line.length + 1 > SEGMENT_CHARS) {
       this.#dirty.set(this.#open, this.#lines.join('\n'))
-      this.#open = (this.#open + 1) % this.segments
+      this.#open = (this.#open + 1) % this.#segments
       this.#lines = []
       this.#chars = 0
     }
@@ -408,11 +444,19 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   async #load(): Promise<void> {
-    const keys = Array.from({ length: this.segments }, (_, i) => `${SEGMENT_KEY}${i}`)
-    const [texts, alive] = await Promise.all([
+    const keys = Array.from({ length: this.#segments }, (_, i) => `${SEGMENT_KEY}${i}`)
+    const [read, alive] = await Promise.all([
       Promise.all(keys.map(key => this.#store.get(key).catch(() => null))),
       this.#store.get(ALIVE_KEY).catch(() => null),
     ])
+    const cutoff = Date.now() - this.#maxMs
+    const texts = read.map((text, i) => {
+      if (!text) return text
+      const lines = text.split('\n').filter(line => parseLines(line).some(e => e.t >= cutoff))
+      const kept = lines.join('\n')
+      if (kept !== text) this.#dirty.set(i, kept)
+      return kept
+    })
     const segments = texts.map(parseLines)
     let open = -1
     let newest = -Infinity
@@ -423,9 +467,11 @@ class EventLog<K extends Kinds> implements Log<K> {
     await this.#boot(segments.flat(), alive)
     if (open >= 0) {
       const text = texts[open] ?? ''
-      this.#open = text.length < SEGMENT_CHARS ? open : (open + 1) % this.segments
+      this.#open = text.length < SEGMENT_CHARS ? open : (open + 1) % this.#segments
       this.#lines = this.#open === open ? text.split('\n').filter(Boolean) : []
       this.#chars = this.#lines.reduce((n, line) => n + line.length + 1, 0)
+      this.#dirty.delete(this.#open)
+      if (this.#open !== open || text !== read[open]) this.#openDirty = true
     }
     this.#ready = true
     for (const event of this.#events.filter(e => e.s === this.session)) this.#append(JSON.stringify(event))
@@ -489,7 +535,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #closeWindow(key: string, w: Window): void {
     this.#windows.delete(key)
-    if (w.dropped) this.#add('log.dropped', { key: scrub(key, 40), n: w.dropped, windowMs: w.cap.windowMs })
+    if (w.dropped) this.#add('log.dropped', { of: w.of, n: w.dropped, windowMs: w.cap.windowMs })
   }
 
   #counts(): void {
@@ -564,4 +610,8 @@ class EventLog<K extends Kinds> implements Log<K> {
 
 export function createLog<K extends Kinds = {}>(options: LogOptions<K>): Log<K> {
   return new EventLog(options)
+}
+
+export function quietWhen(log: Log, quiet: () => boolean): void {
+  if (log instanceof EventLog) log.setQuiet(quiet)
 }

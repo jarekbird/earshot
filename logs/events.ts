@@ -1,6 +1,6 @@
 export type Level = 'info' | 'warn' | 'error'
 
-export interface LogEvent {
+interface LogEvent {
   t: number
   s: string
   n: number
@@ -9,7 +9,7 @@ export interface LogEvent {
   d: Record<string, unknown>
 }
 
-export interface ReadEvent extends LogEvent {
+interface ReadEvent extends LogEvent {
   i: string
 }
 

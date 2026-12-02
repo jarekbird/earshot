@@ -41,8 +41,8 @@ function folderLogs(folder: string): LogStore {
     async put(key, body) {
       if (!KEY.test(key)) throw new Error('Not a key the relay makes.')
       const file = join(root, key)
-      await mkdir(dirname(file), { recursive: true })
-      await writeFile(file, body, { flag: 'wx' })
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      await writeFile(file, body, { flag: 'wx', mode: 0o600 })
     },
     admit(install, bytes, day) {
       const admission = counting.then(() => count(storage, install, bytes, day))

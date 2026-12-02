@@ -1,7 +1,7 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 import { serve, settings } from './node.js'
 
@@ -112,6 +112,10 @@ describe('its log store, a folder', () => {
     const written = files(root)
     expect(written).toEqual([expect.stringMatching(new RegExp(`^d/\\d{4}-\\d{2}-\\d{2}/${INSTALL}/\\d{9}-[0-9a-f]{8}\\.jsonl$`))])
     expect(readFileSync(join(root, written[0]), 'utf8')).toBe(`${JSON.stringify(event)}\n`)
+    if (process.platform !== 'win32') {
+      expect(statSync(join(root, written[0])).mode & 0o777).toBe(0o600)
+      expect(statSync(dirname(join(root, written[0]))).mode & 0o777).toBe(0o700)
+    }
   })
 
   it('deletes the days before the first it keeps, and nothing else in the folder', async () => {

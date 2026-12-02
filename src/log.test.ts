@@ -1,6 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createLog, errorFields, kind, LOG_TAG, scrub, SEGMENT_CHARS, type LogEvent, type LogOptions, type Page } from './log.js'
-import { createStore, memoryPlace, type Place, type Store } from './store.js'
+import {
+  createLog,
+  errorFields,
+  kind,
+  LOG_TAG,
+  quietWhen,
+  scrub,
+  SEGMENT_CHARS,
+  type Kind,
+  type LogEvent,
+  type LogOptions,
+  type Page,
+} from './log.js'
+import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
 const kinds = {
   'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed'; err?: ReturnType<typeof scrub> }>({
@@ -10,19 +22,21 @@ const kinds = {
   'sync.state': kind<{ on: boolean }>({ level: 'info' }),
 }
 
-function counted(): Place & { lasts: 'tests'; writes: string[]; busy: boolean } {
-  const inner = memoryPlace()
+function counted() {
+  const items = new Map<string, string>()
   const place = {
-    lasts: 'tests' as const,
     writes: [] as string[],
-    busy: false,
-    read: (key: string) => inner.read(key),
     write: async (key: string, text: string) => {
       place.writes.push(key)
-      await inner.write(key, text)
+      items.set(key, text)
+    },
+    getLocalStorage: async (key: string) => items.get(key) ?? '',
+    setLocalStorage: async (key: string, value: string) => {
+      await place.write(key, value)
+      return true
     },
   }
-  return place
+  return place satisfies EvenStorage
 }
 
 class FakePage extends EventTarget {
@@ -39,7 +53,7 @@ let page: FakePage
 const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
   createLog({
     version: '1.2.3',
-    store,
+    storage: place,
     kinds,
     preset: 'development',
     page: { window: page, document: page, navigator: page } as Page,
@@ -52,7 +66,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
   place = counted()
-  store = createStore([place])
+  store = createStore([evenPlace(place)])
   page = new FakePage()
 })
 afterEach(() => vi.useRealTimers())
@@ -79,10 +93,37 @@ describe('an event', () => {
     kind<{ err: ReturnType<typeof scrub>; outcome: 'a' | 'b'; n: number; on: boolean; list: number[] }>({ level: 'info' })
   })
 
+  it('cannot be declared but through kind(), so its fields are always checked', () => {
+    // @ts-expect-error a kind written out by hand skips the check of its fields
+    const direct: Kind<{ text: string }> = { level: 'info' }
+    expect(direct).toBeDefined()
+  })
+
+  it('takes no field its kind does not declare, even in a variable, and keeps its own frozen copy', async () => {
+    const log = make()
+    const wide = { ms: 40, outcome: 'ok' as const, transcript: 'private note' }
+    // @ts-expect-error a field the kind does not declare could carry what the user said
+    if (wide.ms < 0) log.add('sync.pull', wide)
+    const given = { ms: 40, outcome: 'ok' as const }
+    log.add('sync.pull', given)
+    given.ms = 99
+    const event = log.entries().at(-1)!
+    expect(event.d.ms).toBe(40)
+    expect(Object.isFrozen(event) && Object.isFrozen(event.d)).toBe(true)
+    log.end()
+  })
+
+  it('is refused a kind name the relay would not take', () => {
+    const long = { [`sync.${'x'.repeat(70)}`]: kind<{ n: number }>({ level: 'info' }) }
+    expect(() => createLog({ version: '1', storage: null, kinds: long, page: null })).toThrow(/at most 64/)
+    const spaced = { 'sync.has space': kind<{ n: number }>({ level: 'info' }) }
+    expect(() => createLog({ version: '1', storage: null, kinds: spaced, page: null })).toThrow(/group\.name/)
+  })
+
   it("is refused a kind that uses one of Earshot's groups, so the app's events never pass for Earshot's", () => {
     const taken = { 'glasses.draw': kind<{ n: number }>({ level: 'info' }) }
     // @ts-expect-error the types refuse it as well
-    expect(() => createLog({ version: '1', store, kinds: taken, page: null })).toThrow(/glasses\./)
+    expect(() => createLog({ version: '1', storage: null, kinds: taken, page: null })).toThrow(/glasses\./)
   })
 
   it('throws for a kind the log was not told of', async () => {
@@ -160,7 +201,23 @@ describe('how much', () => {
     expect(log.entries().filter(e => e.k === 'sync.pull')).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(10_000)
     log.capped('pulls', { max: 2, windowMs: 10_000 }, 'sync.pull', { ms: 9, outcome: 'ok' })
-    expect(log.entries().find(e => e.k === 'log.dropped')?.d).toEqual({ key: 'pulls', n: 3, windowMs: 10_000 })
+    expect(log.entries().find(e => e.k === 'log.dropped')?.d).toEqual({ of: 'sync.pull', n: 3, windowMs: 10_000 })
+    log.end()
+  })
+
+  it('names the kind it left out, never the key, which may be a target', async () => {
+    const log = make({ preset: 'production' })
+    for (let i = 0; i < 3; i++) log.capped('Sam at the clinic', { max: 1, windowMs: 10_000 }, 'sync.pull', { ms: i, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(JSON.stringify(log.entries())).not.toContain('Sam')
+    log.end()
+  })
+
+  it('in production does not let events it keeps out use up the cap of those it keeps', () => {
+    const log = make({ preset: 'production' })
+    for (let i = 0; i < 10; i++) log.capped('same', { max: 2, windowMs: 10_000 }, 'sync.tick', { n: i })
+    log.capped('same', { max: 2, windowMs: 10_000 }, 'sync.pull', { ms: 1, outcome: 'ok' })
+    expect(log.entries().filter(e => e.k === 'sync.pull')).toHaveLength(1)
     log.end()
   })
 
@@ -188,7 +245,7 @@ describe('how much', () => {
     await log.loaded
     for (let i = 0; i < 20; i++) log.add('sync.pull', { ms: i, outcome: 'ok' })
     expect(log.entries()).toHaveLength(10)
-    await vi.advanceTimersByTimeAsync(25 * 3_600_000)
+    vi.setSystemTime(Date.now() + 25 * 3_600_000)
     log.add('sync.pull', { ms: 99, outcome: 'ok' })
     expect(log.entries().every(e => e.t >= Date.now() - 86_400_000)).toBe(true)
     log.end()
@@ -239,6 +296,20 @@ describe('kept across launches', () => {
     second.end()
   })
 
+  it('drops from the store the events older than it keeps, not only from what it shows', async () => {
+    const first = make({ maxDays: 1 })
+    await first.loaded
+    first.add('sync.pull', { ms: 777, outcome: 'ok' })
+    first.end()
+    await settle()
+    vi.setSystemTime(Date.now() + 25 * 3_600_000)
+    const second = make({ maxDays: 1 })
+    await second.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(await store.get('earshot.log.0')).not.toContain('"ms":777')
+    second.end()
+  })
+
   it('rewrites only the open segment, and writes over the oldest when the ring is full', async () => {
     const log = make({ maxEvents: 1_000 })
     await log.loaded
@@ -251,7 +322,7 @@ describe('kept across launches', () => {
     for (let i = 0; i < big * 40; i++) log.add('sync.pull', { ms: i, outcome: 'ok' })
     await vi.advanceTimersByTimeAsync(6_000)
     const segments = new Set(place.writes.filter(k => /^earshot\.log\.\d+$/.test(k)))
-    expect(segments.size).toBeLessThanOrEqual(log.segments)
+    expect(segments.size).toBeLessThanOrEqual(6)
     expect(await store.get('earshot.log.0')).not.toContain('"ms":1,')
     log.end()
   })
@@ -259,7 +330,7 @@ describe('kept across launches', () => {
   it('writes nothing while a call to the glasses waits, and writes once they are quiet', async () => {
     let busy = true
     const log = make()
-    log.quietWhen(() => !busy)
+    quietWhen(log, () => !busy)
     await log.loaded
     place.writes.length = 0
     log.add('sync.pull', { ms: 1, outcome: 'ok' })
@@ -351,6 +422,14 @@ describe('the phone', () => {
 })
 
 describe('a report', () => {
+  it('takes in its header what an event may hold, and no free text', async () => {
+    const log = make()
+    expect(JSON.parse(log.bundle({ stepMs: [120, 180], outcome: 'ok' as const }).split('\n')[0]).stepMs).toEqual([120, 180])
+    // @ts-expect-error free text in the header
+    log.bundle({ said: 'call Sam' as string })
+    log.end()
+  })
+
   it('is a header line and then every event, as JSON lines', async () => {
     const log = make()
     await log.loaded

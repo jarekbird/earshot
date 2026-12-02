@@ -23,7 +23,7 @@ import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
 import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
-import { errorFields, scrub } from '../log.js'
+import { failureOf, scrub } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
@@ -97,10 +97,6 @@ const WORDS: ShellWords = {
 }
 const NOTICE_MS = 3_000
 const TOLD = new WeakSet<object>()
-const statusOf = (error: unknown): { status?: number } => {
-  const status = (error as { status?: unknown } | null)?.status
-  return typeof status === 'number' && Number.isInteger(status) ? { status } : {}
-}
 const HEARD_MS = 1_500
 const VOICE_TIMEOUT_MS = 45_000
 const MAX_HOLD_MS = 60_000
@@ -873,7 +869,7 @@ export class Shell {
       const transcribe = passed === undefined ? voice.transcribe : undefined
       if (!mine() || moved()) return finish(() => {})
       const transcript = transcribe
-        ? await this.#transcribe(() => Reflect.apply(transcribe, voice, [audio, life]), audio.seconds)
+        ? await this.#transcribe(() => Reflect.apply(transcribe, voice, [audio, life]), audio.seconds, mine)
         : (passed ?? null)
       const words = transcript?.trim() ?? ''
       if (!mine() || moved()) return finish(() => {})
@@ -913,23 +909,23 @@ export class Shell {
     } catch (error) {
       finish(() => {
         if (error instanceof LifetimeEnded) return this.#clear()
-        if (!TOLD.has(error as object)) this.#logged?.log.add('voice.failed', { ...statusOf(error), ...errorFields(error) })
+        if (!TOLD.has(error as object)) this.#logged?.log.add('voice.failed', { ...failureOf(error) })
         if (!(error instanceof SayError)) console.error(error)
         this.notice(error instanceof SayError ? error.say : this.#words.voiceFailed)
       })
     }
   }
 
-  async #transcribe(run: () => Promise<string | null>, seconds: number): Promise<string | null> {
+  async #transcribe(run: () => Promise<string | null>, seconds: number, mine: () => boolean): Promise<string | null> {
     const log = this.#logged?.log
     const started = Date.now()
     try {
       const transcript = await run()
-      log?.add('voice.stt', { outcome: transcript?.trim() ? 'heard' : 'empty', seconds, ms: Date.now() - started })
+      if (mine()) log?.add('voice.stt', { outcome: transcript?.trim() ? 'heard' : 'empty', seconds, ms: Date.now() - started })
       return transcript
     } catch (error) {
-      if (!(error instanceof LifetimeEnded)) {
-        log?.add('voice.stt', { outcome: 'failed', seconds, ms: Date.now() - started, ...statusOf(error), ...errorFields(error) })
+      if (!(error instanceof LifetimeEnded) && mine()) {
+        log?.add('voice.stt', { outcome: 'failed', seconds, ms: Date.now() - started, ...failureOf(error) })
         if (error && typeof error === 'object') TOLD.add(error)
       }
       throw error
@@ -974,11 +970,11 @@ export class Shell {
         const options = question.options.length
         try {
           const chances = await Reflect.apply(choose, model, [question, life])
-          log?.add('voice.nav', { outcome: 'answered', options, ms: Date.now() - started })
+          if (!gone()) log?.add('voice.nav', { outcome: 'answered', options, ms: Date.now() - started })
           return chances
         } catch (error) {
-          if (!(error instanceof LifetimeEnded))
-            log?.add('voice.nav', { outcome: 'failed', options, ms: Date.now() - started, ...statusOf(error), ...errorFields(error) })
+          if (!(error instanceof LifetimeEnded) && !gone())
+            log?.add('voice.nav', { outcome: 'failed', options, ms: Date.now() - started, ...failureOf(error) })
           throw error
         }
       },
@@ -1225,6 +1221,7 @@ export class Shell {
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
       if (error instanceof LifetimeEnded) return
+      if (said) this.#logged?.log.add('voice.failed', failureOf(error))
       console.error(error)
       this.notice(this.#words.failed)
     }

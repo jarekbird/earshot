@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createLog, kind, type LogEvent, type LogOptions, type Page } from './log.js'
 import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
-import { createStore, memoryPlace, type Store } from './store.js'
+import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
 const kinds = { 'sync.pull': kind<{ n: number }>({ level: 'info' }) }
 
@@ -12,15 +12,17 @@ interface Sent {
 
 function relay(answer: (sent: Sent) => number | Promise<number> = () => 204) {
   const sent: Sent[] = []
+  const signals: AbortSignal[] = []
   const transport: LogTransport = {
-    send: async (install, lines) => {
+    send: async (install, lines, signal) => {
+      signals.push(signal)
       const one = { install, events: lines.map(line => JSON.parse(line) as LogEvent) }
       sent.push(one)
       return answer(one)
     },
   }
   const pulls = () => sent.flatMap(s => s.events.filter(e => e.k === 'sync.pull').map(e => e.d.n))
-  return { transport, sent, pulls }
+  return { transport, sent, pulls, signals }
 }
 
 class FakePage extends EventTarget {
@@ -29,12 +31,13 @@ class FakePage extends EventTarget {
 }
 
 let store: Store
+let storage: EvenStorage & { delay: number }
 let page: FakePage
 const settle = () => vi.advanceTimersByTimeAsync(0)
 const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
   createLog({
     version: '1',
-    store,
+    storage,
     kinds,
     preset: 'development',
     page: { window: page, document: page, navigator: page } as Page,
@@ -44,7 +47,19 @@ const make = (options: Partial<LogOptions<typeof kinds>> = {}) =>
 beforeEach(() => {
   vi.useFakeTimers()
   vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
-  store = createStore([memoryPlace()])
+  const items = new Map<string, string>()
+  storage = {
+    delay: 0,
+    getLocalStorage: async key => {
+      if (storage.delay) await new Promise(done => setTimeout(done, storage.delay))
+      return items.get(key) ?? ''
+    },
+    setLocalStorage: async (key, value) => {
+      items.set(key, value)
+      return true
+    },
+  }
+  store = createStore([evenPlace(storage)])
   page = new FakePage()
 })
 afterEach(() => vi.useRealTimers())
@@ -171,10 +186,89 @@ describe('sharing the log with the developer', () => {
     const forgetting = share.forget()
     release(204)
     await forgetting
-    expect(await store.get('earshot.log.share')).toBeNull()
+    expect(await store.get('earshot.log.share')).not.toMatch(/install/)
     share.start()
     await settle()
     expect(sent.at(-1)!.install).not.toBe(sent[0].install)
+    log.end()
+  })
+
+  it('aborts a batch on its way when turned off, and when forgotten', async () => {
+    const { transport, signals } = relay(() => new Promise<number>(() => {}))
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    share.stop()
+    expect(signals[0].aborted).toBe(true)
+    share.start()
+    await settle()
+    await share.forget()
+    expect(signals[1].aborted).toBe(true)
+    log.end()
+  })
+
+  it('sends under a new install id none of what it sent under the forgotten one', async () => {
+    const { transport, sent, pulls } = relay()
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    await share.forget()
+    log.add('sync.pull', { n: 2 })
+    share.start()
+    await settle()
+    expect(pulls()).toEqual([1, 2])
+    expect(sent.at(-1)!.install).not.toBe(sent[0].install)
+    log.end()
+  })
+
+  it('has one sender for the log: sharing again stops the last one and waits for it to forget', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    const first = log.share(transport)
+    first.start()
+    await settle()
+    const forgetting = first.forget()
+    const second = log.share(transport)
+    second.start()
+    await forgetting
+    await settle()
+    expect(first.running).toBe(false)
+    expect(sent.at(-1)!.install).not.toBe(sent[0].install)
+    log.end()
+  })
+
+  it('waits for the earlier launches to load, so it sends them too', async () => {
+    const { transport: quiet } = relay()
+    const before = make()
+    await before.loaded
+    before.add('sync.pull', { n: 1 })
+    before.end()
+    await settle()
+    storage.delay = 1_000
+    const { transport, pulls } = relay()
+    const log = make()
+    log.share(transport).start()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(pulls()).toEqual([1])
+    expect(quiet).toBeDefined()
+    log.end()
+  })
+
+  it('sends no event older than the relay takes, so the relay does not refuse the batch it is in', async () => {
+    const { transport, sent } = relay()
+    const log = make({ maxDays: 7 })
+    await log.loaded
+    log.add('sync.pull', { n: 1 })
+    vi.setSystemTime(Date.now() + 5 * 86_400_000)
+    log.add('sync.pull', { n: 2 })
+    log.share(transport).start()
+    await settle()
+    const times = sent.flatMap(s => s.events.map(e => e.t))
+    expect(Math.min(...times)).toBeGreaterThan(Date.now() - 4 * 86_400_000)
+    expect(sent.flatMap(s => s.events).some(e => e.k === 'sync.pull' && e.d.n === 2)).toBe(true)
     log.end()
   })
 

@@ -5,6 +5,9 @@ import type { Store } from './store.js'
 export const SHARE_EVERY_MS = 3 * 60_000
 export const BATCH_BYTES = 60_000
 export const SEND_MS = 30_000
+const HOUR_MS = 3_600_000
+const PAST_MS = 4 * 24 * HOUR_MS - HOUR_MS
+const AHEAD_MS = 24 * HOUR_MS - HOUR_MS
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
 
@@ -31,6 +34,7 @@ export type ShareState = 'on' | 'off' | 'failing' | 'refused'
 interface ShareSource {
   entries(): readonly LogEvent[]
   said(state: ShareState, status?: number, error?: unknown): void
+  readonly loaded: Promise<void>
 }
 
 interface Mark {
@@ -42,6 +46,10 @@ interface Mark {
 interface Kept {
   install: string
   sent: Mark | null
+}
+
+interface Forgetting {
+  now: Promise<void> | null
 }
 
 const same = (e: LogEvent, mark: Mark) => e.t === mark.t && e.s === mark.s && e.n === mark.n
@@ -77,23 +85,26 @@ function newInstall(): string {
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-function parse(text: string | null): Kept | null {
+function parse(text: string | null): (Kept & { fresh: boolean }) | null {
   try {
     const o = JSON.parse(text ?? 'null') as Partial<Kept> | null
-    if (!o || typeof o.install !== 'string' || !/^[0-9a-f]{32}$/.test(o.install)) return null
+    if (!o) return null
     const s = o.sent
     const sent = s && typeof s.t === 'number' && typeof s.s === 'string' && typeof s.n === 'number' ? { t: s.t, s: s.s, n: s.n } : null
-    return { install: o.install, sent }
+    const kept = typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install)
+    return { install: kept ? (o.install as string) : newInstall(), sent, fresh: !kept }
   } catch {
     return null
   }
 }
 
+const sendable = (now: number) => (e: LogEvent) => e.t >= now - PAST_MS && e.t <= now + AHEAD_MS
+
 export class LogShare implements Share {
   status: ShareStatus = { sentAt: null, problem: null }
   #life: Lifetime | null = null
   #sending: Promise<void> | null = null
-  #forgetting: Promise<void> | null = null
+  #stopped: Promise<void> | null = null
   readonly #writes = new Set<Promise<void>>()
   readonly #listeners = new Set<() => void>()
 
@@ -104,6 +115,7 @@ export class LogShare implements Share {
     private readonly online: EventTarget | null,
     private readonly everyMs: number,
     private readonly never: boolean,
+    private readonly forgetting: Forgetting,
   ) {}
 
   get running(): boolean {
@@ -128,6 +140,8 @@ export class LogShare implements Share {
     if (!this.#life) return
     this.#life.end()
     this.#life = null
+    this.#stopped = this.#sending
+    this.#sending = null
     this.status = { sentAt: null, problem: null }
     this.source.said('off')
     this.#changed()
@@ -135,17 +149,18 @@ export class LogShare implements Share {
 
   forget(): Promise<void> {
     this.stop()
-    const forgetting = this.#erase().finally(() => {
-      if (this.#forgetting === forgetting) this.#forgetting = null
+    const forgetting = this.#erase(this.forgetting.now).finally(() => {
+      if (this.forgetting.now === forgetting) this.forgetting.now = null
     })
-    this.#forgetting = forgetting
+    this.forgetting.now = forgetting
     return forgetting
   }
 
-  async #erase(): Promise<void> {
-    await Promise.allSettled([this.#forgetting, this.#sending])
+  async #erase(before: Promise<void> | null): Promise<void> {
+    await Promise.allSettled([before, this.#stopped, this.#sending])
     await Promise.allSettled(this.#writes)
-    await this.store.remove(KEY)
+    const sent = parse(await this.store.get(KEY).catch(() => null))?.sent ?? null
+    await this.store.set(KEY, JSON.stringify({ sent }))
   }
 
   #changed(): void {
@@ -165,15 +180,14 @@ export class LogShare implements Share {
   }
 
   async #round(life: Lifetime): Promise<void> {
-    await life.guard(Promise.allSettled([this.#forgetting]))
-    let kept = parse(await life.guard(this.store.get(KEY)))
-    if (!kept) {
-      kept = { install: newInstall(), sent: null }
-      await life.guard(this.#save(kept))
-    }
-    for (const batch of batches(unsent(this.source.entries(), kept.sent))) {
+    await life.guard(Promise.allSettled([this.forgetting.now, this.source.loaded]))
+    const found = parse(await life.guard(this.store.get(KEY)))
+    let kept: Kept = found ? { install: found.install, sent: found.sent } : { install: newInstall(), sent: null }
+    if (!found || found.fresh) await life.guard(this.#save(kept))
+    for (const batch of batches(unsent(this.source.entries(), kept.sent).filter(sendable(Date.now())))) {
       const control = new AbortController()
       const timer = life.timeout(() => control.abort(), SEND_MS)
+      const stop = life.own(() => control.abort())
       let status: number
       try {
         status = await life.guard(
@@ -187,6 +201,7 @@ export class LogShare implements Share {
         return
       } finally {
         timer.cancel()
+        stop()
       }
       if (status === 429 || status >= 500) return this.#failed(status)
       const last = JSON.parse(batch[batch.length - 1]) as LogEvent

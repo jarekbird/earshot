@@ -12,14 +12,14 @@ const UNREACHED = 'The relay could not be reached.'
 
 function sealed(host: string): string {
   const relay = relayAddress(host, {
-    alone: 'A relay that is told a secret is named by its address alone, with https: no query, no fragment, no name or password.',
-    sealed: 'The log carries a secret, so its relay is named with https.',
+    alone: "A log's relay is named by its address alone, with https: no query, no fragment, no name or password.",
+    sealed: 'The log leaves the phone, so its relay is named with https.',
   })
   return `${relay.origin}${relay.pathname.replace(/\/+$/, '')}`
 }
 
 export function relayLogs({ host, secret, fetch: fetcher }: RelayLogsOptions): LogTransport {
-  const base = secret === undefined ? host.replace(/\/+$/, '') : sealed(host)
+  const base = sealed(host)
   return {
     async send(install, lines, signal) {
       if (!INSTALL.test(install)) throw new Error('An install is 32 lowercase hex digits.')

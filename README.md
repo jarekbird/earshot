@@ -415,7 +415,7 @@ To keep the logs wearers share with you (Log, above), give the relay a place for
 | Node                     | Worker                  | What                                                                                                                 |
 | ------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
 | `EARSHOT_RELAY_LOGS`     | `LOGS` and `LOG_COUNTS` | A folder for the logs. On a Worker, an R2 bucket and a Durable Object of the class `LogCounts` for each day's counts |
-| `EARSHOT_RELAY_LOG_DAYS` | `LOG_DAYS`              | How many days a batch is kept, today counted as one: 30 unless set. A whole number, at least one                     |
+| `EARSHOT_RELAY_LOG_DAYS` | `LOG_DAYS`              | How many days a batch is kept, today counted as one, and one more: 30 unless set. A whole number, at least one       |
 
 The example's `wrangler.toml` binds both for the Worker. Create the bucket it names before you deploy (`npx wrangler r2 bucket create earshot-example-logs`), or take those lines out for a Worker that keeps no logs. A Worker with one of the two and not the other makes no relay. `earshot-logs` reads either place (Reading the logs, below).
 
@@ -554,8 +554,9 @@ const kinds = {
   }),
   'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true }),
 }
-const log = createLog({ version: '1.4.0', store, kinds, preset: 'production' }) // 'development' in a dev build, 'test' in the simulator's
-const glasses = new Glasses(life, await waitForEvenAppBridge(), { log })
+const bridge = await waitForEvenAppBridge()
+const log = createLog({ version: '1.4.0', storage: bridge, kinds, preset: 'production' }) // 'development' in a dev build, 'test' in the simulator's
+const glasses = new Glasses(life, bridge, { log })
 
 log.add('sync.pull', { ms: 240, outcome: 'ok' })
 log.add('sync.pull', { ms: 3_000, outcome: 'failed', ...errorFields(error) })
@@ -563,14 +564,15 @@ log.changed('server', 'sync.tick', { waiting: 3 }) // only when it differs from 
 log.capped('pulls', { max: 10, windowMs: 10_000 }, 'sync.pull', { ms: 40, outcome: 'ok' })
 ```
 
-- **A field cannot hold free text.** A field is a number, a boolean, `null`, a word from a fixed list, or text passed through `scrub` or `errorFields`, which cut tokens, ids, addresses and quotes out of it. A field typed `string` does not compile.
+- **A field cannot hold free text.** A field is a number, a boolean, `null`, a word from a fixed list, or text passed through `scrub` or `errorFields`, which cut tokens, ids, addresses and quotes out of it. A field typed `string` does not compile, a kind made without `kind()` does not compile, and neither does a field its kind does not declare, even in a variable. The log keeps its own frozen copy of each event. `errorFields` keeps the words of an error's message that are not quoted, so use it only for errors whose messages you know; Earshot's own events keep an error's name and status alone.
 - **A kind says its level**, `info`, `warn` or `error`, by itself or from its fields; a call never picks one. A kind's group is the word before its first dot, and an app's kinds cannot use Earshot's groups: `app`, `net`, `glasses`, `voice` and `log`.
 - **Presets.** `test` keeps the log in memory and writes each event to the console as `[earshot log] {…}`, which `earshot/sim` reads back; it never shares. `development` keeps every event in your store. `production`, the default, keeps the slow and the failed in full and counts the rest: a kind marked `detail` (a quick text update, each input) is counted every ten minutes as `log.counts` instead, and `capped` caps. Set a group to `detail`, `summary` or `off` with `groups`, and how much is kept with `maxEvents` (8,000) and `maxDays` (3).
-- **It is kept in your store**, so in the Even app's storage, in segments of about 64 KB written at most every five seconds and only while no call to the glasses waits, so it never holds up a draw. It is read back at the next launch, and a launch after a crash logs `app.unclean`.
-- **A report** is `log.bundle({ machines: 2 })`: a line with the version and your header, then every event, as JSON lines. Where it goes is yours.
-- **A screen's id is logged** with the glasses' events, so make it a name from your code, never a user's data.
+- **It is kept in the Even app's storage, and only there**, so the log leaves the phone only when the wearer shares it, whatever your own store syncs. Pass `storage: null` to keep it in memory alone. It goes in segments of about 64 KB, written at most every five seconds and only while no call to the glasses waits, so it never holds up a draw. It is read back at the next launch, and what is older than `maxDays` is deleted then; a launch after a crash logs `app.unclean`.
+- **A report** is `log.bundle({ machines: 2, slowestMs: [1200, 900] })`: a line with the version and your header, whose fields are typed as an event's, then every event, as JSON lines. Where it goes is yours.
+- **A kind's name** is `group.name`, in letters, digits, `_` and `-`, at most 64 long, as the relay takes it.
+- **A screen's id is logged** with the glasses' events, so make it a name from your code, never a user's data. Box ids and the keys you pass to `capped` are not logged.
 
-What Earshot's own events hold, for your privacy text: when the app came to the front, went to the background or exited; the phone's network and its type; stalls of the app; the kind of each touchpad input and a menu item's number; how long each draw took, whether the glasses took it and which boxes of a page changed; for each hold its length, whether speech-to-text and the navigator answered, how long they took and their status code, and what kind of answer the navigator gave. Never what was on the glasses, what was said, or what a target is.
+What Earshot's own events hold, for your privacy text: when the app came to the front, went to the background or exited; the phone's network and its type; stalls of the app; the kind of each touchpad input and a menu item's number; how long each draw took, whether the glasses took it and how many boxes of a page changed; for each hold its length, whether speech-to-text and the navigator answered, how long they took and their status code, and what kind of answer the navigator gave. Never what was on the glasses, what was said, or what a target is.
 
 ### Share it with the developer
 
@@ -581,11 +583,11 @@ import { relayLogs } from 'earshot'
 
 const share = log.share(relayLogs({ host: 'https://relay.example.com', secret }))
 share.start() // when they turn it on
-share.forget() // when they turn it off: stops, and drops the install id
+share.forget() // when they turn it off: stops at once, also a batch on its way, and drops the install id
 share.status // { sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show
 ```
 
-It makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). A batch the relay could not take is sent again; one it refused is passed. Say in your privacy text that the log goes to your relay when the wearer turns this on.
+It makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A log has one sender: sharing again stops the last one. It sends nothing older than the relay takes (four days). A batch the relay could not take is sent again; one it refused is passed. After `forget`, a new install id sends none of what the forgotten one sent, though events of the same launch still share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on.
 
 ## Alerts
 

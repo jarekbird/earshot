@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Lifetime } from '../lifetime.js'
-import { createLog, type Log, type LogEvent, type Preset } from '../log.js'
-import { createStore, memoryPlace } from '../store.js'
+import { createLog, type Log, type LogEvent, type Preset, type Scrubbed } from '../log.js'
 import { fakeBridge } from './fake.js'
 import type { Box, Frame } from './frame.js'
-import { Glasses, REBUILD_GAP_MS } from './glasses.js'
+import { Glasses, logOf, REBUILD_GAP_MS } from './glasses.js'
 
 const box = (id: string, text: string, more: Partial<Box> = {}): Box => ({ id, x: 0, y: 0, w: 576, h: 27, text, ...more })
 const frame = (...boxes: Box[]): Frame => ({ boxes })
@@ -14,7 +13,7 @@ const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k ==
 function setup(preset: Preset = 'development') {
   const life = new Lifetime()
   const fake = fakeBridge()
-  const log = createLog({ version: '1', store: createStore([memoryPlace()]), preset, page: null, console: () => {} })
+  const log = createLog({ version: '1', storage: null, preset, page: null, console: () => {} })
   const glasses = new Glasses(life, fake.bridge, { log })
   return { life, fake, log, glasses }
 }
@@ -40,7 +39,7 @@ describe("the glasses' draws in the log", () => {
     glasses.draw(frame(box('title', 'Threads'), box('body', 'Two', { y: 27 })))
     await settle()
     const draws = of(log, 'glasses.draw').map(e => e.d)
-    expect(draws[0]).toMatchObject({ op: 'create', ok: true, got: '0', why: ['first'] })
+    expect(draws[0]).toMatchObject({ op: 'create', ok: true, got: '0', changed: { first: true } })
     expect(draws[1]).toMatchObject({ op: 'update', ok: true })
   })
 
@@ -55,13 +54,32 @@ describe("the glasses' draws in the log", () => {
     expect(of(log, 'glasses.draws').at(-1)?.d).toMatchObject({ n: 2, failed: 0 })
   })
 
-  it('name the boxes that moved, came or went when a page is rebuilt', async () => {
+  it('count the boxes that moved, came or went when a page is rebuilt, and never name them, as a box may be named for a target', async () => {
     const { log, glasses } = setup()
-    glasses.draw(frame(box('title', 'Threads'), box('body', 'One', { y: 27 })))
+    glasses.draw(frame(box('title', 'Threads'), box('sam', 'One', { y: 27 })))
     await settle(REBUILD_GAP_MS)
-    glasses.draw(frame(box('title', 'Threads'), box('body', 'One', { y: 54 }), box('foot', 'x', { y: 200 })))
+    glasses.draw(frame(box('title', 'Threads'), box('sam', 'One', { y: 54 }), box('foot', 'x', { y: 200 })))
     await settle(REBUILD_GAP_MS)
-    expect(of(log, 'glasses.draw').at(-1)?.d).toMatchObject({ op: 'rebuild', why: ['box:body', 'box:foot'] })
+    expect(of(log, 'glasses.draw').at(-1)?.d).toMatchObject({ op: 'rebuild', changed: { first: false, boxes: 2, menu: false } })
+    expect(JSON.stringify(log.entries())).not.toContain('sam')
+  })
+
+  it('name the screen that asked for a draw, even when another asked after it', async () => {
+    const { log, fake, glasses } = setup()
+    const logged = logOf(glasses)!
+    logged.screen = 'list' as Scrubbed
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    const release = slowUpdates(fake)
+    logged.screen = 'first' as Scrubbed
+    glasses.draw(frame(box('title', 'One')))
+    await settle()
+    logged.screen = 'second' as Scrubbed
+    glasses.draw(frame(box('title', 'Two')))
+    await settle(1_500)
+    release()
+    await settle()
+    expect(of(log, 'glasses.behind')[0].d).toMatchObject({ screen: 'first' })
   })
 
   it('log a refused page with what the glasses answered, and the wait before the next try', async () => {
@@ -168,13 +186,16 @@ describe('what the glasses show stays out of the log', () => {
   })
 
   it('writes the log only while no call to the glasses waits', async () => {
-    const place = memoryPlace()
     const writes: string[] = []
+    const items = new Map<string, string>()
     const life = new Lifetime()
     const fake = fakeBridge()
     const log = createLog({
       version: '1',
-      store: createStore([{ ...place, write: (key, text) => (writes.push(key), place.write(key, text)) }]),
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? '',
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
       preset: 'development',
       page: null,
     })

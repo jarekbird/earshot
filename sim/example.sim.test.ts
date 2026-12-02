@@ -1,12 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { LIST_ROW_WIDTH, textWidth } from '../src/index.js'
-import { serve } from '../relay/node.js'
+import { serve, settings } from '../relay/node.js'
 import { Simulator } from './simulator.js'
 
 const SDK = '@evenrealities/even_hub_sdk'
@@ -41,6 +43,8 @@ describe('the example app in the real Even Hub simulator', () => {
   let relay: Server
   let flux: WebSocketServer
   let url: string
+  let shared: string
+  let shareNow = false
   beforeAll(async () => {
     flux = new WebSocketServer({
       port: 0,
@@ -53,7 +57,9 @@ describe('the example app in the real Even Hub simulator', () => {
       caller.send(RECORDED[0])
       caller.once('message', () => RECORDED.slice(1).forEach(message => caller.send(message)))
     })
+    shared = mkdtempSync(join(tmpdir(), 'earshot-example-logs-'))
     relay = await serve({
+      logs: settings({ EARSHOT_RELAY_LOGS: shared }).logs,
       key: 'sk-developer',
       upstream: 'https://upstream.example',
       live: {
@@ -98,7 +104,18 @@ describe('the example app in the real Even Hub simulator', () => {
         await fetch(mine, { method: 'POST' })
       }, 200)
     </script>`
-    const pages: Record<string, string> = { [TYPED]: typed(PHRASE), [MISTYPED]: typed(`${PHRASE}, nearly`) }
+    const sharing = `<script>
+      const asking = setInterval(async () => {
+        if (!(await (await fetch('${SHARE_NOW}')).text())) return
+        clearInterval(asking)
+        document.getElementById('share').click()
+      }, 200)
+    </script>`
+    const pages: Record<string, string> = {
+      [TYPED]: typed(PHRASE),
+      [MISTYPED]: typed(`${PHRASE}, nearly`),
+      [SHARE_LATER]: `${typed(PHRASE)}${sharing}`,
+    }
     server = createServer((request, response) => {
       const address = request.url ?? ''
       if (address.startsWith(TYPED_YET)) {
@@ -106,6 +123,7 @@ describe('the example app in the real Even Hub simulator', () => {
         if (typing && request.method === 'POST') typing.done = true
         return void response.end(typing?.now ? PHRASE : '')
       }
+      if (address === SHARE_NOW) return void response.end(shareNow ? 'yes' : '')
       const wanted = address === '/main.js'
       response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
       response.end(wanted ? script : address.startsWith(TYPED_LATER) ? `${page}${later}` : (pages[address] ?? page))
@@ -119,6 +137,7 @@ describe('the example app in the real Even Hub simulator', () => {
     relay.close()
     for (const caller of flux.clients) caller.terminate()
     flux.close()
+    rmSync(shared, { recursive: true, force: true })
   })
 
   const TYPED = '/with-the-secret-typed'
@@ -126,6 +145,18 @@ describe('the example app in the real Even Hub simulator', () => {
   const MISTYPED = '/with-the-secret-mistyped'
   const TYPED_LATER = '/with-the-secret-typed-later'
   const TYPED_YET = '/is-the-secret-typed-yet'
+  const SHARE_LATER = '/with-sharing-later'
+  const SHARE_NOW = '/share-now'
+  const batches = (): string[] => {
+    const files: string[] = []
+    const walk = (dir: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true }))
+        if (entry.isDirectory()) walk(join(dir, entry.name))
+        else files.push(readFileSync(join(dir, entry.name), 'utf8'))
+    }
+    walk(shared)
+    return files
+  }
   const typings = new Map<string, { now: boolean; done: boolean }>()
   const start = async (more = '', mic = false, path = '/') => {
     const sim = await Simulator.start({ url: `${url}${path}#${more}`, limitSeconds: 300, mic })
@@ -150,11 +181,23 @@ describe('the example app in the real Even Hub simulator', () => {
     const sim = await start()
     await sim.input('tap')
     await sim.shows('Earshot draws this list')
-    expect((await sim.event('notes.open')).d).toEqual({ note: 'welcome' })
+    expect((await sim.event('notes.open')).d).toEqual({ notes: 3 })
     expect(sim.events().some(e => e.k === 'glasses.input' && e.d.kind === 'tap')).toBe(true)
     const kinds = sim.events().map(e => e.k)
     expect(kinds).toEqual(expect.arrayContaining(['app.boot', 'glasses.draw']))
     expect(JSON.stringify(sim.events())).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+  })
+
+  it('sends its log to the relay only once the wearer turns sharing on, and nothing of what the glasses show', async () => {
+    const sim = await start('log', false, SHARE_LATER)
+    await sim.input('tap')
+    await sim.shows('Earshot draws this list')
+    await new Promise(wait => setTimeout(wait, 2_000))
+    expect(batches()).toEqual([])
+    shareNow = true
+    onTestFinished(() => void (shareNow = false))
+    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
+    expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
   })
 
   it("runs actions from Even's menu: says why one cannot run, and asks before one that needs it", async () => {

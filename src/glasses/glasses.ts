@@ -19,7 +19,7 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
-import type { Log } from '../log.js'
+import { quietWhen, type Log } from '../log.js'
 import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
 
@@ -295,7 +295,7 @@ export class Glasses {
           logged.drawing(drawing)
         }
       : (watch ?? (() => {}))
-    options.log?.quietWhen(() => this.#life.ended || (!this.#drawing && this.#holds === 0))
+    if (options.log) quietWhen(options.log, () => this.#life.ended || (!this.#drawing && this.#holds === 0))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0

@@ -93,8 +93,9 @@ const paired = (id: string | null) => {
 }
 
 const kinds = {
-  'notes.open': kind<{ note: Scrubbed }>({ level: 'info', detail: true }),
+  'notes.open': kind<{ notes: number }>({ level: 'info', detail: true }),
   'notes.add': kind<{ notes: number }>({ level: 'info' }),
+  'notes.relay': kind<{ host: Scrubbed }>({ level: 'info' }),
   'notes.remove': kind<{ notes: number }>({ level: 'info' }),
   'notes.compact': kind<{ outcome: 'done' | 'failed' } & Partial<Failure>>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
@@ -104,8 +105,10 @@ const kinds = {
 const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
-const log = createLog({ version: 'example', store, kinds, preset: EARSHOT_TRACE ? 'test' : 'production' })
+const preset = flags.has('log') ? 'development' : EARSHOT_TRACE ? 'test' : 'production'
+const log = createLog({ version: 'example', storage: bridge, kinds, preset })
 life.own(() => log.end())
+if (EARSHOT_RELAY) log.add('notes.relay', { host: scrub(new URL(EARSHOT_RELAY).host, 60) })
 const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })
 const sharing = document.getElementById('share') as HTMLInputElement
 const shared = document.getElementById('shared')!
@@ -134,7 +137,7 @@ const open = action({
   hint: 'Shows one note to read',
   targets,
   run: note => {
-    log.add('notes.open', { note: scrub(note.id, 20) })
+    log.add('notes.open', { notes: notes.length })
     router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) })
   },
 })

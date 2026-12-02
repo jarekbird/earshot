@@ -277,26 +277,26 @@ describe('the caps of a day in UTC', () => {
 })
 
 describe('how long the logs are kept', () => {
-  it('30 days unless told: the first batch of a day deletes the days before the 30th back, and later ones that day do not', async () => {
+  it('30 days unless told, and one more so a batch on its way at midnight is not written after its day went: the first batch of a day deletes the days before the 31st back, and later ones that day do not', async () => {
     const { pruned, post } = setup()
     await post({ events: [event()] })
     await post({ events: [event({ n: 2 })] })
-    expect(pruned).toEqual(['2026-11-03'])
+    expect(pruned).toEqual(['2026-11-02'])
     vi.setSystemTime(NOW + DAY_MS)
     await post({ events: [event({ n: 3, t: NOW + DAY_MS })] })
-    expect(pruned).toEqual(['2026-11-03', '2026-11-04'])
+    expect(pruned).toEqual(['2026-11-02', '2026-11-03'])
   })
 
   it('as many days as the developer says', async () => {
     const { pruned, post } = setup({ logDays: 1 })
     await post({ events: [event()] })
-    expect(pruned).toEqual(['2026-12-02'])
+    expect(pruned).toEqual(['2026-12-01'])
   })
 
   it('on a day whose batches are all refused too, since a stranger past the caps does not stop the deleting', async () => {
     const { kept, pruned, post } = setup({}, { admit: async () => ({ admitted: false, newDay: true }) })
     expect((await post({ events: [event()] })).status).toBe(429)
-    expect([kept.size, pruned]).toEqual([0, ['2026-11-03']])
+    expect([kept.size, pruned]).toEqual([0, ['2026-11-02']])
   })
 
   it('keeps the batch when deleting old days fails: that is tried again on the next day, which deletes every day before it', async () => {

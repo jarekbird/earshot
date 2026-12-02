@@ -41,7 +41,7 @@ export function folder(dir: string): Source {
   }
 }
 
-export interface Signing {
+interface Signing {
   url: URL
   headers: Record<string, string>
   keyId: string
@@ -82,7 +82,7 @@ export function authorization({ url, headers, keyId, secret, region }: Signing):
   return `AWS4-HMAC-SHA256 Credential=${keyId}/${scope}, SignedHeaders=${names.join(';')}, Signature=${signature}`
 }
 
-export interface BucketOptions {
+interface BucketOptions {
   name: string
   keyId: string
   secret: string
@@ -93,6 +93,10 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 const unescape = (text: string) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name])
 
 export function bucket({ name, keyId, secret, endpoint }: BucketOptions): Source {
+  const { protocol, hostname } = new URL(endpoint)
+  const here = hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname)
+  if (protocol !== 'https:' && !(protocol === 'http:' && here))
+    throw new Error("The bucket's endpoint is named with https: its requests are signed.")
   async function get(path: string, query: Record<string, string>, what: string): Promise<string> {
     const url = new URL(endpoint)
     url.pathname = `/${name}${path}`

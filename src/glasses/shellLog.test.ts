@@ -4,7 +4,6 @@ import { Lifetime } from '../lifetime.js'
 import { createLog, type Log, type LogEvent } from '../log.js'
 import { Router } from '../router.js'
 import { RelayError } from '../say.js'
-import { createStore, memoryPlace } from '../store.js'
 import { list } from '../view.js'
 import { fakeBridge } from './fake.js'
 import { Glasses } from './glasses.js'
@@ -18,10 +17,10 @@ const tone = (ms: number, loudness = 8_000) => {
 }
 const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k === k)
 
-function world(voice?: VoiceOptions) {
+function world(voice?: VoiceOptions, failing = false) {
   const life = new Lifetime()
   const fake = fakeBridge()
-  const log = createLog({ version: '1', store: createStore([memoryPlace()]), preset: 'development', page: null })
+  const log = createLog({ version: '1', storage: null, preset: 'development', page: null })
   const glasses = new Glasses(life, fake.bridge, { log })
   const ran: string[] = []
   const open = action({
@@ -31,7 +30,17 @@ function world(voice?: VoiceOptions) {
     targets: () => ['Ana', 'Ben'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
     run: name => void ran.push(name),
   })
-  const router = new Router({ home: { id: 'people', actions: () => [open], view: () => list({ title: 'People', action: open }) } })
+  const fail = action({
+    id: 'fail',
+    say: 'Fail',
+    risk: 'safe',
+    run: async () => {
+      throw new Error('it broke')
+    },
+  })
+  const router = new Router({
+    home: { id: 'people', actions: () => (failing ? [open, fail] : [open]), view: () => list({ title: 'People', action: open }) },
+  })
   new Shell(life, glasses, router, voice ? { voice } : {})
   return { fake, log, ran }
 }
@@ -75,6 +84,37 @@ describe('a hold in the log', () => {
     fake.hold()
     await settle(50)
     expect(of(log, 'voice.hold')[0].d).toEqual({ outcome: 'noVoice' })
+  })
+
+  it('keeps no word of an error a transcriber throws, quoted or not', async () => {
+    const { fake, log } = world({
+      transcribe: async () => {
+        throw new Error('Call Sam at the clinic')
+      },
+    })
+    await settle()
+    await say(fake)
+    expect(of(log, 'voice.stt')[0].d).toMatchObject({ outcome: 'failed', err: 'Error' })
+    expect(JSON.stringify(log.entries())).not.toMatch(/Sam|clinic/)
+  })
+
+  it('logs nothing of a transcription that answers after its command was given up on', async () => {
+    let answer = (_: string) => {}
+    const { fake, log } = world({ transcribe: () => new Promise<string>(done => (answer = done)), timeoutMs: 2_000 })
+    await settle()
+    await say(fake)
+    await settle(2_000)
+    answer('open ben')
+    await settle()
+    expect(of(log, 'voice.stt')).toEqual([])
+  })
+
+  it('logs a voice command whose action failed', async () => {
+    const { fake, log } = world({ transcribe: async () => 'fail' }, true)
+    await settle()
+    await say(fake)
+    await settle()
+    expect(of(log, 'voice.failed')[0]?.d).toEqual({ err: 'Error' })
   })
 
   it("logs a failed transcription with the relay's status and no text of the error", async () => {

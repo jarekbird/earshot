@@ -38,26 +38,35 @@ function gotOf(got: unknown): Scrubbed {
   return scrub(typeof got, 20)
 }
 
-function changes(before: Frame | undefined, after: Frame): Scrubbed[] {
-  if (!before) return [scrub('first')]
+interface Changed {
+  first: boolean
+  boxes: number
+  menu: boolean
+  pictures: boolean
+}
+
+function changes(before: Frame | undefined, after: Frame): Changed {
+  if (!before) return { first: true, boxes: after.boxes.length, menu: true, pictures: !!after.pictures?.length }
   const was = new Map(before.boxes.map(box => [box.id, box]))
   const now = new Map(after.boxes.map(box => [box.id, box]))
-  const why = new Set<string>()
+  let boxes = 0
   for (const [id, box] of now) {
     const old = was.get(id)
-    if (!old || old.x !== box.x || old.y !== box.y || old.w !== box.w || old.h !== box.h) why.add(`box:${id}`)
+    if (!old || old.x !== box.x || old.y !== box.y || old.w !== box.w || old.h !== box.h) boxes++
   }
-  for (const id of was.keys()) if (!now.has(id)) why.add(`box:${id}`)
-  const ids = (frame: Frame, part: 'menu' | 'pictures') => (frame[part] ?? []).map(item => item.id).join(',')
-  if (ids(before, 'menu') !== ids(after, 'menu')) why.add('menu')
-  if (ids(before, 'pictures') !== ids(after, 'pictures')) why.add('pictures')
-  if (!why.size) why.add('overlay')
-  return [...why].map(reason => scrub(reason, 40))
+  for (const id of was.keys()) if (!now.has(id)) boxes++
+  const ids = (frame: Frame, part: 'menu' | 'pictures') => JSON.stringify((frame[part] ?? []).map(item => item.id))
+  return {
+    first: false,
+    boxes,
+    menu: ids(before, 'menu') !== ids(after, 'menu'),
+    pictures: ids(before, 'pictures') !== ids(after, 'pictures'),
+  }
 }
 
 export class GlassesLog {
   screen: Scrubbed | undefined
-  readonly #frames = new Map<number, Frame>()
+  readonly #frames = new Map<number, { page: Frame; screen: Scrubbed | undefined }>()
   readonly #calls = new Map<string, Timer>()
   #built: Frame | undefined
   #inputs: Pending[] = []
@@ -76,8 +85,9 @@ export class GlassesLog {
     life.interval(() => this.#summary(), DRAWS_MS)
   }
 
-  #where(): { screen?: Scrubbed } {
-    return this.screen === undefined ? {} : { screen: this.screen }
+  #where(frame: number): { screen?: Scrubbed } {
+    const screen = this.#frames.get(frame)?.screen
+    return screen === undefined ? {} : { screen }
   }
 
   input(input: Input, event: GlassesEvent): void {
@@ -128,7 +138,7 @@ export class GlassesLog {
     const now = this.now()
     switch (d.at) {
       case 'ask': {
-        this.#frames.set(d.frame, d.page)
+        this.#frames.set(d.frame, { page: d.page, screen: this.screen })
         for (const old of this.#frames.keys()) if (this.#frames.size > FRAMES_KEPT) this.#frames.delete(old)
         for (const input of this.#inputs) input.asked ??= { frame: d.frame, at: now }
         if (this.#waiting) this.#waiting.skipped++
@@ -147,7 +157,7 @@ export class GlassesLog {
         this.#calls.get(key)?.cancel()
         this.#calls.set(
           key,
-          this.life.timeout(() => this.log.add('glasses.hang', { op: d.op, ms: HANG_MS, ...this.#where() }), HANG_MS),
+          this.life.timeout(() => this.log.add('glasses.hang', { op: d.op, ms: HANG_MS, ...this.#where(d.frame) }), HANG_MS),
         )
         return
       }
@@ -174,9 +184,9 @@ export class GlassesLog {
     w.totalMs += ms
     w.slowestMs = Math.max(w.slowestMs, ms)
     if (!ok) w.failed++
-    const page = this.#frames.get(frame)
+    const page = this.#frames.get(frame)?.page
     const built = op === 'create' || op === 'rebuild'
-    const why = built && page ? { why: changes(this.#built, page) } : {}
+    const changed = built && page ? { changed: changes(this.#built, page) } : {}
     if (built && ok && page) this.#built = page
     this.log.capped(ok ? 'draw' : 'draw:failed', { max: 10, windowMs: 10_000 }, 'glasses.draw', {
       op,
@@ -184,8 +194,8 @@ export class GlassesLog {
       ms,
       ok,
       got: gotOf(got),
-      ...why,
-      ...this.#where(),
+      ...changed,
+      ...this.#where(frame),
     })
   }
 
@@ -197,7 +207,7 @@ export class GlassesLog {
       return
     }
     if (current && now - current.since >= SLOW_DRAW_MS)
-      this.log.add('glasses.behind', { skipped: current.skipped, ms: now - current.since, ...this.#where() })
+      this.log.add('glasses.behind', { skipped: current.skipped, ms: now - current.since, ...this.#where(frame) })
     this.#inputs = this.#inputs.filter(input => {
       if (!input.asked || input.asked.frame > frame) return true
       if (input.began === undefined) return true
@@ -209,7 +219,7 @@ export class GlassesLog {
           askMs: input.asked.at - input.at,
           waitMs: input.began - input.asked.at,
           drawMs: now - input.began,
-          ...this.#where(),
+          ...this.#where(frame),
         })
       return false
     })

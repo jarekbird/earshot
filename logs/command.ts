@@ -1,12 +1,12 @@
 import { installOf, jsonLine, LEVELS, line, merge, printable, type Batch, type Filter, type Level } from './events.js'
 import { bucket, folder, type Source } from './sources.js'
 
-export interface Io {
+interface Io {
   env: Readonly<Record<string, string | undefined>>
   now?: number
 }
 
-export interface CommandResult {
+interface CommandResult {
   code: number
   out: string[]
   err: string[]

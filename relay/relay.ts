@@ -240,7 +240,7 @@ async function keep(request: Request, install: string, logs: LogStore, secret: s
   if (!batch) return refuse(400, 'Not a batch of events this relay keeps.')
   try {
     const { admitted, newDay } = await logs.admit(install, BYTES.encode(batch).length, dayOf(now))
-    if (newDay) await logs.prune(dayOf(now - (days - 1) * DAY_MS)).catch(() => {})
+    if (newDay) await logs.prune(dayOf(now - days * DAY_MS)).catch(() => {})
     if (!admitted) return refuse(429, 'Past what this relay keeps today.')
     await logs.put(logKey(install, now), batch)
   } catch {
