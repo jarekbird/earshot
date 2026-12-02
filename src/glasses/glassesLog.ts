@@ -151,7 +151,7 @@ export class GlassesLog {
     switch (d.at) {
       case 'ask': {
         this.#frames.set(d.frame, { page: outline(d.page), depth: this.depth })
-        for (const old of this.#frames.keys()) if (this.#frames.size > FRAMES_KEPT) this.#frames.delete(old)
+        for (const old of this.#frames.keys()) if (this.#frames.size > FRAMES_KEPT && old !== this.#current?.frame) this.#frames.delete(old)
         for (const input of this.#inputs) input.asked ??= { frame: d.frame, at: now }
         if (this.#waiting) this.#waiting.skipped++
         else this.#waiting = { since: now, skipped: 0 }

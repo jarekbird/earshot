@@ -190,8 +190,8 @@ describe('the example app in the real Even Hub simulator', () => {
     expect(JSON.stringify(sim.events())).not.toMatch(/Earshot draws|Welcome|Earshot example/)
   })
 
-  it('sends its log to the relay only once the wearer turns sharing on, and nothing of what the glasses show', async () => {
-    const sim = await start('log', false, SHARE_LATER)
+  it('sends its log to the relay only once the wearer turns sharing on, also a detail its group keeps in a shipped build, and nothing of what the glasses show', async () => {
+    const sim = await start('shipped', false, SHARE_LATER)
     await sim.input('tap')
     await sim.shows('Earshot draws this list')
     await new Promise(wait => setTimeout(wait, 2_000))
@@ -201,7 +201,7 @@ describe('the example app in the real Even Hub simulator', () => {
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     const report = await sim.logged(/report: /, 10_000)
-    expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"development"\} with notes\.report/)
+    expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"production"\} with notes\.report/)
     expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
     const read = await command(['--dir', shared, '--jsonl'], { env: {} })
     expect(read.code).toBe(0)

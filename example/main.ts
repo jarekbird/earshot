@@ -109,12 +109,21 @@ const kinds = {
 const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
-const preset = flags.has('log') ? 'development' : EARSHOT_TRACE ? 'test' : 'production'
+const preset = flags.has('log') ? 'development' : EARSHOT_TRACE && !flags.has('shipped') ? 'test' : 'production'
 const logsTo = (said: string) => relayLogs({ host: EARSHOT_RELAY, ...(said ? { secret: said } : {}) })
 const share: LogTransport | undefined = EARSHOT_RELAY
   ? { ...logsTo(''), send: (install, lines, signal) => logsTo(secret.value).send(install, lines, signal) }
   : undefined
-const log = createLog({ version: 'example', storage: bridge, kinds, preset, ...(share ? { share } : {}) })
+const log = createLog({
+  version: 'example',
+  storage: bridge,
+  kinds,
+  preset,
+  groups: { notes: 'detail' },
+  maxEvents: 2_000,
+  maxDays: 7,
+  ...(share ? { share } : {}),
+})
 life.own(() => log.end())
 if (EARSHOT_RELAY) log.add('notes.relay', { host: scrub(new URL(EARSHOT_RELAY).host, 60) })
 const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })

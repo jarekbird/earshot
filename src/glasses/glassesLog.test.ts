@@ -388,6 +388,19 @@ describe('what the glasses show stays out of the log', () => {
     expect(of(log, 'glasses.draw')[0].d).toMatchObject({ changed: { first: true, boxes: 1 } })
   })
 
+  it('keep what they know of a frame still being drawn, however many are asked for meanwhile', async () => {
+    const { fake, log, glasses } = setup()
+    const create = fake.bridge.createStartUpPageContainer
+    let answer = () => {}
+    fake.bridge.createStartUpPageContainer = container => new Promise<number>(done => (answer = () => void create(container).then(done)))
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle()
+    for (let i = 0; i < 25; i++) glasses.draw(frame(box('title', `Threads ${i}`)))
+    answer()
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ op: 'create', changed: { first: true, boxes: 1 } })
+  })
+
   it('draw and count the frame asked for, whatever a watcher of the draws does to what it is given', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()
@@ -398,10 +411,17 @@ describe('what the glasses show stays out of the log', () => {
         if (drawing.at !== 'ask') return
         drawing.page.boxes.length = 0
         for (const item of drawing.page.menu ?? []) item.name = 'Changed'
+        for (const picture of drawing.page.pictures ?? []) picture.data[0] = 9
       },
     })
-    glasses.draw({ boxes: [box('title', 'Threads')], menu: [{ id: 1, name: 'Open' }] })
+    glasses.draw({
+      boxes: [box('title', 'Threads')],
+      menu: [{ id: 1, name: 'Open' }],
+      pictures: [{ id: 'chart', x: 0, y: 54, w: 200, h: 100, key: 'a', data: new Uint8Array([1]) }],
+    })
     await settle(REBUILD_GAP_MS)
+    await settle(REBUILD_GAP_MS)
+    expect(fake.pictures().map(picture => picture.data[0])).toEqual([1])
     expect(fake.boxes().map(b => b.text)).toContain('Threads')
     expect(fake.menuItems().map(item => item.name)).toEqual(['Open'])
     expect(of(log, 'glasses.draw')[0].d).toMatchObject({ changed: { first: true, boxes: 1 } })

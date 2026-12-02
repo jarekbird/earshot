@@ -1078,8 +1078,10 @@ an install id if it has none, and add this launch to the allowlist if a forget l
 is not saved; then send batch after batch, saving each destination's number before the next. A save that fails
 makes it `retrying`, and nothing is sent until what it knows is saved. A 2xx sets `sentAt` and clears the problem;
 no answer in thirty seconds, a throw, or any answer but a 2xx, 400 or 413 make it `retrying` with the batch kept, so
-a secret the relay turned away (401) loses nothing once it is set right; a 400 or 413, a batch the relay will never
-take, makes it `refused`, and the batch is passed. `log.share` logs `failing` once for each run of failures and `refused` for each
+a secret the relay turned away (401) loses nothing once it is set right. A 413 for a batch of more than one event
+halves the events a batch holds for the rest of the launch and keeps the batch, so a collector that takes less than
+the relay loses nothing; a 400, or a 413 for one event, a batch the collector will never take, makes it `refused`,
+and the batch is passed. `log.share` logs `failing` once for each run of failures and `refused` for each
 refused batch.
 
 - **What was sent is one number for each destination.** The log gives every event an order number, counted across
@@ -1094,8 +1096,11 @@ refused batch.
   run of settled events, so an event the relay asked for again is sent again, a clock set back sends nothing twice,
   and a new destination is sent what an earlier one could not take. The launch keeps what it knows in memory too,
   so a save that failed never sends a batch twice within it. A crash, or an end whose saves the storage would not
-  take, between a batch and its saved number sends that batch again in a later launch: sharing is at least once
-  across launches, and `earshot-logs` drops the copies by `s:n`.
+  take, between a batch and its saved number sends that batch again in a later launch; so does a launch whose reads
+  of the segment, the alive key and the share state failed at once, since it cannot know which numbers went and
+  sends again rather than lose. Sharing is at least once across launches, and `earshot-logs` drops the copies by
+  `s:n`. An order number read back is taken only as a whole number from 0 to 2^52, so counting on from it always
+  counts.
 - Batches are at most 60 KB and 500 events. A transport may say the age of events it takes (`takes`); `relayLogs`
   takes what the relay does, four days back less an hour and a day ahead, so an event out of that never gets a whole
   batch refused: for that destination it is settled unsent. A transport that says nothing is sent every event. Its
@@ -1107,11 +1112,16 @@ refused batch.
   launch that read every segment keeps on the list only the sessions the storage still holds. A forget is kept
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
   it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
-  all there is: a phone whose storage refuses writes keeps no log either. A launch whose join could not be read or written
-  tries again with the log's next write. A state that is there but cannot be read as one, or lacks a field its
-  writer always writes, is taken as a forget
-  made before this launch: only this launch and later ones are sent. Turning off restored at a launch while its join
-  is still being written forgets nothing: only a kept install id or an owed forget is something to forget.
+  all there is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it
+  loads, and the log holds its own writes while a write of the share state is on its way, so a launch's join is
+  stored before its events are. A launch whose join could not be read or written tries again with the log's next
+  write. A state that cannot be read as one, lacks a field its writer always writes, or is missing while storage
+  holds an earlier launch's events (or could not all be read), is taken as a forget made before this launch: only
+  this launch and later ones are sent, and turning off then forgets. Turning off restored at a launch while its join
+  is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed
+  is something to forget.
+- Turning off forgets on the phone. What the relay was sent stays there for its `logDays`; a forget deletes nothing
+  on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still
   writes its last, touches the storage only once that one is done, so neither its segments nor a forget it saves are
   written over by the older one. A log dropped without `end` is a page that crashed: the next does not wait for it.
@@ -1182,7 +1192,7 @@ In `test` the log writes each event to the console as `[earshot log] {…}`, and
 - To log its own work: declare its kinds; text goes through `scrub` or `errorFields`, or it does not compile; use
   `capped` or `changed` for whatever repeats.
 - To share: run its relay with a log store, give `createLog` its transport (`share`), give the wearer the switch, and say in its privacy text what leaves the
-  phone. The README says what Earshot's own events hold, in words an app's privacy text can take.
+  phone, and that what was sent stays on the relay for its `logDays` after sharing is turned off. The README says what Earshot's own events hold, in words an app's privacy text can take.
 - To read: `earshot-logs` with access to the relay's folder or bucket.
 
 ### Not decided

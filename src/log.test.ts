@@ -882,6 +882,7 @@ describe('kept across launches', () => {
     const log = make()
     quietWhen(log, () => !busy)
     await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(100)
     busy = true
     place.writes.length = 0
     log.add('sync.pull', { ms: 1, outcome: 'ok' })

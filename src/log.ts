@@ -1,5 +1,5 @@
 import { Lifetime } from './lifetime.js'
-import { LogShare, SHARE_EVERY_MS, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
+import { isOrder, LogShare, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
 import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
 
 declare const scrubbed: unique symbol
@@ -334,15 +334,6 @@ const SEGMENT_KEY = 'earshot.log.'
 const ALIVE_KEY = 'earshot.log.alive'
 const RING_KEY = 'earshot.log.ring'
 const SHARE_KEY = 'earshot.log.share'
-
-function sentOrders(text: string | null): number[] {
-  try {
-    const sent = (JSON.parse(text ?? 'null') as { sent?: unknown } | null)?.sent
-    return sent && typeof sent === 'object' ? Object.values(sent).filter((g): g is number => Number.isInteger(g)) : []
-  } catch {
-    return []
-  }
-}
 
 function quietPlace(
   place: ReturnType<typeof evenPlace>,
@@ -694,7 +685,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         if (!whole(d, spec.fields)) return []
         try {
           const l = levelOf(spec, frozen(d))
-          const g = Number.isInteger((e as { g?: unknown }).g) ? ((e as { g?: number }).g as number) : 0
+          const g = isOrder((e as { g?: unknown }).g) ? ((e as { g?: number }).g as number) : 0
           return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d, g })]
         } catch {
           return []
@@ -707,11 +698,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const segments = texts.map(parseLines)
     const aliveG = Number((alive ?? '').split(':')[2])
     this.#g =
-      Math.max(
-        Number.isInteger(aliveG) ? aliveG : 0,
-        ...segments.flat().map(e => (e as { g?: number }).g ?? 0),
-        ...sentOrders(shared ?? null),
-      ) + LAUNCH_GAP
+      Math.max(isOrder(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0), ...sentOrders(shared ?? null)) +
+      LAUNCH_GAP
     this.#first = this.#g + 1
     if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)))
     let open = -1
@@ -840,7 +828,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       if (force) this.#urgent = true
       return
     }
-    if (!force && !this.#quiet()) return
+    if (!force && (!this.#quiet() || this.#share?.saving)) return
     const now = Date.now()
     const changed = this.#openDirty || this.#dirty.size > 0
     const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS

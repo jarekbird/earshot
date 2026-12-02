@@ -55,6 +55,11 @@ interface Call {
 
 const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
+const MAX_ORDER = 2 ** 52
+
+export const isOrder = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= MAX_ORDER
+
 const allowed = (e: LogEvent, forgot: Cutoff | null) => !forgot || (e.s === forgot.session ? e.n > forgot.n : forgot.after.includes(e.s))
 
 export function unsent(events: readonly LogEvent[], order: (e: LogEvent) => number, from: number, forgot: Cutoff | null): LogEvent[] {
@@ -101,7 +106,7 @@ function parse(text: string | null): Kept | null {
   if (!plain(o) || !Object.hasOwn(o, 'sent') || !Object.hasOwn(o, 'forgot') || !plain(o.sent)) return null
   const sent: Record<string, number> = {}
   for (const [to, g] of Object.entries(o.sent)) {
-    if (!number(g)) return null
+    if (!isOrder(g)) return null
     Object.defineProperty(sent, to, { value: g, enumerable: true, writable: true })
   }
   const f = o.forgot
@@ -116,6 +121,8 @@ function parse(text: string | null): Kept | null {
   return { install, sent, forgot }
 }
 
+export const sentOrders = (text: string | null): number[] => Object.values(parse(text)?.sent ?? {})
+
 const sentTo = (kept: Kept, to: string) => (Object.hasOwn(kept.sent, to) ? kept.sent[to] : 0)
 
 const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
@@ -123,8 +130,10 @@ const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
 
 export class LogShare {
   #saving = 0
+  #most = BATCH_EVENTS
   #reading = false
   #owed = false
+  #guessed = false
   #status: ShareStatus = { on: false, sentAt: null, problem: null }
   #life: Lifetime | null = null
   #sending: Promise<void> | null = null
@@ -161,6 +170,10 @@ export class LogShare {
       this.#calls.push({ on, cutoff: { session: this.source.session, n: this.source.seq(), after: [] }, done, fail })
       if (!this.#busy) void this.#take()
     })
+  }
+
+  get saving(): boolean {
+    return this.#saving > 0
   }
 
   get busy(): boolean {
@@ -240,25 +253,29 @@ export class LogShare {
       let found = this.#state
       if (!found)
         try {
-          found = parse(await this.store.get(KEY))
+          const text = await this.store.get(KEY)
+          found = text ? parse(text) : null
         } catch {}
       found = this.#state ?? found
-      if (found && found.install === null && !this.#owed) return
+      if (found && found.install === null && !this.#owed && !this.#guessed) return
     }
     this.#stop()
     this.#state = { install: null, sent: {}, forgot: cutoff }
+    this.#guessed = false
     this.#owed = true
     await this.#save()
   }
 
   #adopt(text: string | null, stored: ReadonlySet<string> | null): boolean {
     if (this.#state) return false
-    const kept = parse(text)
+    const missing = !text && (stored === null || [...stored].some(s => s !== this.source.session))
+    const kept = missing ? null : parse(text)
     const first = this.source.first()
     const behind = kept && Object.values(kept.sent).some(g => g >= first)
     if (kept && behind) for (const to of Object.keys(kept.sent)) kept.sent[to] = Math.min(kept.sent[to], first - 1)
+    this.#guessed = !kept
     this.#state = kept ?? { install: null, sent: {}, forgot: { session: this.source.session, n: 0, after: [] } }
-    return this.#join(stored) || !kept || !!behind
+    return this.#join(stored) || !kept || !!behind || !text
   }
 
   #join(stored: ReadonlySet<string> | null): boolean {
@@ -334,7 +351,7 @@ export class LogShare {
     const pending = unsent(this.source.entries(), order, sentTo(this.#state!, to), this.#state!.forgot)
     const sendable = (e: LogEvent) => takenBy(transport, now)(e) && fits(e)
     const acked = new Set<number>()
-    for (const batch of batches(pending.filter(sendable))) {
+    for (const batch of batches(pending.filter(sendable), BATCH_BYTES, this.#most)) {
       if (life.ended) return
       const control = new AbortController()
       const timer = life.timeout(() => control.abort(), SEND_MS)
@@ -356,6 +373,10 @@ export class LogShare {
       }
       if (life.ended) return
       const took = status >= 200 && status < 300
+      if (status === 413 && batch.length > 1) {
+        this.#most = Math.max(1, Math.floor(batch.length / 2))
+        return this.#failed(status)
+      }
       if (!took && status !== 400 && status !== 413) return this.#failed(status)
       const lines = new Set(batch)
       for (const e of pending) if (lines.has(JSON.stringify(e))) acked.add(order(e))

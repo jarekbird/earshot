@@ -76,9 +76,10 @@ function open(text: string | null): Copy {
       'earshot' in sealed &&
       sealed.earshot === 1 &&
       'at' in sealed &&
-      typeof sealed.at === 'number'
+      typeof sealed.at === 'number' &&
+      (!('value' in sealed) || typeof sealed.value === 'string')
     ) {
-      return { at: sealed.at, value: 'value' in sealed && typeof sealed.value === 'string' ? sealed.value : null, text }
+      return { at: sealed.at, value: 'value' in sealed ? (sealed.value as string) : null, text }
     }
   } catch {}
   return { at: 0, value: text, text }

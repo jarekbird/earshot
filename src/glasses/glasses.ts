@@ -198,7 +198,9 @@ export const plainFrame = (frame: Frame): Frame => ({
     text,
     ...(brightness === undefined ? {} : { brightness }),
   })),
-  ...(frame.pictures ? { pictures: frame.pictures.map(({ id, x, y, w, h, key, data }) => ({ id, x, y, w, h, key, data })) } : {}),
+  ...(frame.pictures
+    ? { pictures: frame.pictures.map(({ id, x, y, w, h, key, data }) => ({ id, x, y, w, h, key, data: new Uint8Array(data) })) }
+    : {}),
   ...(frame.menu ? { menu: frame.menu.map(({ id, name }) => ({ id, name })) } : {}),
 })
 

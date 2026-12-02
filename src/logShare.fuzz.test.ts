@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createLog, kind, type Log } from './log.js'
+import { createLog, kind, loadedOf, type Log } from './log.js'
 import { SEND_MS, SHARE_EVERY_MS, type LogTransport } from './logShare.js'
 import type { EvenStorage } from './store.js'
 
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1003, 1010, 1011, 1016, 1018, 1027, 1032, 1057, 1212, 1317, 1597, 1666, 1900,
-  2584, 4181, 6765, 10946,
+  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1005, 1008, 1011, 1016, 1018, 1032, 1043, 1057, 1072, 1247, 1352, 1563, 1597,
+  1835, 2584, 4181, 6765, 10946, 45219335, 45219559,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -20,6 +20,14 @@ const ANSWERS: Record<string, readonly Answer[]> = {
 }
 
 const idOf = (e: { s: string; n: number }) => `${e.s}:${e.n}`
+
+const idsIn = (items: ReadonlyMap<string, string>) =>
+  new Set(
+    [...items]
+      .filter(([key]) => /^earshot\.log\.\d+$/.test(key))
+      .flatMap(([, text]) => ((JSON.parse(text) as { value?: string }).value ?? '').split('\n').filter(Boolean))
+      .map(line => idOf(JSON.parse(line) as { s: string; n: number })),
+  )
 
 function random(seed: number) {
   let a = seed >>> 0
@@ -115,6 +123,8 @@ interface Instance {
   calm: boolean
   to: string
   createdAt: number
+  session: string
+  knownAt: number
   wanted: boolean
   ended: boolean
   endedAt: number
@@ -163,6 +173,8 @@ async function run(seed: number): Promise<void> {
     const sends: Send[] = []
     const breaks: number[] = []
     const instances: Instance[] = []
+    const lost = new Set<string>()
+    let healing = false
     const faults: Faults = { failReads: 0, refuseWrites: 0, throwWrites: 0, delay: 0 }
     const page = new FakePage()
     vi.useFakeTimers()
@@ -220,7 +232,7 @@ async function run(seed: number): Promise<void> {
       },
     })
 
-    const launch = (disk: Disk, shares: boolean, calm = true) => {
+    const launch = (disk: Disk, shares: boolean, calm = true, fromCrash = false) => {
       const inst = {} as Instance
       const to = r.next() < 0.8 ? 'relay' : 'other'
       const log = createLog({
@@ -238,6 +250,8 @@ async function run(seed: number): Promise<void> {
         calm,
         to,
         createdAt: ++clock,
+        session: log.entries().at(-1)!.s,
+        knownAt: Infinity,
         wanted: false,
         ended: false,
         endedAt: Infinity,
@@ -245,6 +259,8 @@ async function run(seed: number): Promise<void> {
         calls: [],
       })
       instances.push(inst)
+      if (fromCrash) inst.knownAt = inst.createdAt
+      else void loadedOf(log).then(() => (inst.knownAt = ++clock))
       return inst
     }
 
@@ -358,8 +374,17 @@ async function run(seed: number): Promise<void> {
           const held = new Map(was.disk.items)
           was.disk.dead = true
           breaks.push(++clock)
+          const kept = idsIn(held)
+          for (const each of instances)
+            for (const e of each.log.entries()) if (e.s === each.session && !kept.has(idOf(e))) lost.add(idOf(e))
           end(was)
-          live = launch(new Disk(held, faults, faulted, r.next), r.next() < 0.85)
+          live = launch(new Disk(held, faults, faulted, r.next), r.next() < 0.85, true, true)
+        } else if (roll < 74 && faulty && r.next() < 0.15) {
+          const damaged = r.next() < 0.5
+          steps.push(damaged ? 'storage damages the share record' : 'storage loses the share record')
+          everFaulted = true
+          if (damaged) live.disk.items.set(SHARE_KEY, JSON.stringify({ earshot: 1, at: 1, value: { sent: {} } }))
+          else live.disk.items.delete(SHARE_KEY)
         } else if (roll < 74) {
           const which = r.pick(faulty ? (['failReads', 'refuseWrites', 'throwWrites', 'delay'] as const) : (['delay'] as const))
           faults[which] = which === 'delay' ? r.pick([0, 0, 50, 1_500]) : r.pick([0, 0, 0.3, 1])
@@ -384,13 +409,14 @@ async function run(seed: number): Promise<void> {
           const inst = live
           const stop = inst.log.onShareChange(() => {
             stop()
-            if (!inst.ended) share(inst, on).doing.catch(() => {})
+            if (!inst.ended && !healing) share(inst, on).doing.catch(() => {})
           })
         }
         await flush()
       }
 
       steps.push('heal: storage takes everything, the relay answers 204, sharing(true)')
+      healing = true
       faults.failReads = faults.refuseWrites = faults.throwWrites = faults.delay = 0
       answers = ANSWERS.good
       if (!live.shares) await relaunch(true, true)
@@ -400,7 +426,18 @@ async function run(seed: number): Promise<void> {
         page.dispatchEvent(new Event('online'))
         await vi.advanceTimersByTimeAsync(SEND_MS)
       }
-      const kept = new Set(live.log.entries().flatMap(e => (e.k === 'fuzz.mark' ? [e.d.m as number] : [])))
+      const owed = new Set(
+        instances.flatMap(each =>
+          each.log
+            .entries()
+            .filter(e => e.s === each.session)
+            .map(idOf),
+        ),
+      )
+      page.dispatchEvent(new Event('online'))
+      await vi.advanceTimersByTimeAsync(SEND_MS)
+      await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+      await vi.advanceTimersByTimeAsync(SEND_MS)
       const final = live
       end(final)
       await drain(final.disk)
@@ -415,7 +452,7 @@ async function run(seed: number): Promise<void> {
       for (const off of calls.filter(call => !call.on && forgets(call))) {
         const bound = (inst: Instance) =>
           inst === off.inst ||
-          off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.createdAt)
+          off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.knownAt)
         for (const sent of sends.filter(s => s.at > off.at && bound(s.inst))) {
           const leaked = sent.ids.filter(id => off.before.has(id))
           if (leaked.length)
@@ -441,12 +478,13 @@ async function run(seed: number): Promise<void> {
       }
 
       if (!everFaulted) {
-        const lastOff = Math.max(0, ...calls.filter(call => !call.on && mayForget(call)).map(call => call.at))
+        const forgotten = new Set(calls.filter(call => !call.on && mayForget(call)).flatMap(call => [...call.before]))
         const settled = new Set(
-          sends.filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || s.answer === 413)).flatMap(s => s.markers),
+          sends.filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || s.answer === 413)).flatMap(s => s.ids),
         )
-        const lost = markers.filter(m => m.at > lastOff && kept.has(m.m) && !settled.has(m.m)).map(m => m.m)
-        if (lost.length) fail(`I4: markers ${lost.join(', ')} logged after the last sharing(false) never reached the relay`)
+        const missing = [...owed].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
+        if (missing.length)
+          fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)
       }
     }
   }
