@@ -53,6 +53,7 @@ npm run sim    # in a second terminal: Even's simulator, on that address
 - `main.ts` is the app: its actions, its screens and what it does with the words. `app.json` is what the Even Hub reads; give it your own `package_id` and `name`. `package.json` has the version, which the build writes into the app.
 - `npm run typecheck` checks the types, `npm run check` runs the store check below on what was built, and `npm run pack` makes the package for the Even Hub in `build/`, which Even's own `evenhub` command then creates the app from or uploads.
 - For voice from a real service, run the relay below and build with its address: `EARSHOT_RELAY=https://relay.example.com npm run build`. `worker.ts` and `wrangler.toml` are that relay as a Cloudflare Worker.
+- For alerts, build with the address of the alerts service and your app's id there: `EARSHOT_CLOUD=https://alerts.example.com EARSHOT_CLOUD_APP=app_... npm run build`. The home screen then has an Alerts action. To try its screen with no service, open `http://127.0.0.1:5173/#alerts=waiting|paired`: each check of the code gets the next of those states, and the last one for good.
 
 ## Actions
 
@@ -514,6 +515,64 @@ const forTests = createStore([memoryPlace()])
 - Text an app saved under the same key before it used Earshot is read as it is.
 - A place is `{ read, write }`, so an app can add its own.
 
+## Alerts
+
+An app on the glasses runs only while it is open in front. To reach the wearer when it is not, your server sends an alert to their phone, and the phone shows it as an ordinary notification, which the glasses show whatever is in front. The wearer pairs once: your app shows a code, and they type it into Earshot, a web app on their phone.
+
+```ts
+import { action, alertsScreen, createStore, earshotCloud, evenPlace, webPlace } from 'earshot'
+
+const alerts = earshotCloud({ host: 'https://alerts.example.com', app: 'app_yourapp' })
+const store = createStore([evenPlace(bridge), webPlace()])
+
+const pair = action({
+  id: 'alerts',
+  say: 'Alerts',
+  risk: 'safe',
+  run: () => {
+    const opened = account.id
+    router.open(
+      alertsScreen({
+        alerts,
+        store,
+        redraw: () => shell.redraw(),
+        key: `alerts ${opened}`,
+        changed: id =>
+          fetch(`${myServer}/alerts`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', 'x-csrf-token': csrfToken },
+            body: JSON.stringify({ account: opened, installation, to: id, at: Date.now() }),
+            redirect: 'error',
+          }).then(answer => {
+            if (!answer.ok) shell.notice('Alerts are paired, but this app could not save that. Open Alerts again.')
+          }),
+      }),
+    )
+  },
+})
+```
+
+Your server then sends an alert to that pairing, with the server key the service gave your app. Here `curl` reads the key's header from its input, so the key is in no command line a process list could show, and `-q` keeps it from reading a configuration that could write the header out:
+
+```sh
+curl -q -X POST https://alerts.example.com/v1/alerts -H @- -H 'content-type: application/json' \
+  -d '{"to": "pair_...", "text": "The build finished."}' <<HEADER
+authorization: Bearer $SERVER_KEY
+HEADER
+```
+
+- The screen asks the service for a code and shows it. It checks every three seconds whether a phone has typed it, and once one has it keeps the pairing in your store, under `earshot.alerts` and the service's name, and tells `changed` the pairing's id. Opened again, it shows the pairing it kept and checks that the phone has not removed it: once the service says it is still paired, `changed` hears its id again; if it is gone, `changed` hears `null` and the screen shows a new code. A pairing kept for one service (`Alerts.service`) is never shown or sent to another. Every alerts screen on the same store and key shows the same state, so make a new one at each opening or keep one, as you like.
+- Leaving the screen stops the checks and drops the code at the service, in one step and only if no phone has typed it: a code a phone typed in the meantime is kept, and `changed` hears it. When the service cannot be reached the code is left to run out there. A pairing the screen lost track of that way is never hidden: the phone lists every app it is paired with, the wearer can remove it there, and pairing again replaces it. A code is good for ten minutes, and says it ran out at the time the service gave, even with no answer from the service; "New code" in Even's menu then gets another. "Send a test alert" sends fixed words to the paired phone, and "Unpair" asks first, then stops this app's alerts; `changed` hears `null` once the service has removed the pairing.
+- If more than one account can use the app on these glasses, give each its own `key`, as above, and tie what `changed` sends to the account that opened the screen, read once when it opens, so one account's phone is never registered for the next. Your server should take the registration only from a request signed in as that same account, and only one your own app made: refuse a body that is not `application/json`, and, if the session is a cookie, ask for a token a page elsewhere cannot read (any CSRF protection). Otherwise a page elsewhere could register its own phone's pairing under the wearer's account and receive their alerts. Those checks are what make a registration the account's: a pairing id proves nothing by itself, since the alerts service knows it and has it in its addresses. Keep one destination for each installation of your app on a pair of glasses (`installation`, an id your app keeps), so a `null` from one installation clears only its own. The screen tells `changed` in order, but requests can still reach your server out of order, so keep the time each was made (`at`) and ignore a write older than the one you hold for that account and installation. A registration your server refused is the app's to say; opening the alerts screen again sends it again. Send it to your server over `https`, following no redirect. Close the alerts screen when the wearer signs out or changes account.
+- `changed` is where your app hands the pairing's id to your server, which is the only part that sends alerts. When alerts screens are open over each other, the one on top that has a `changed` is told. The screen tells it one change at a time and waits for what it returns, a promise say, before the next, so your server hears them in the order they happened. It may be called again with the same id; send it again. What it throws or rejects with is yours: the pairing stays, and the next opening of the screen tells you its id again. `changed` is given the id alone. The pairing's secret stays in your store and goes only to the alerts service, in a header, when the screen asks after the pairing, tests it or removes it.
+- The answer to an alert says `sent: 1`, or `sent: 0` when no phone is paired or the phone is gone. An alert is at most 1,000 bytes of text, thirty a minute for one user. The service shows it under your app's name.
+- List the service's address in your app's `network` whitelist. Earshot holds no address of its own (E2).
+- The pairing's secret is kept in your store's places. `webPlace()` keeps it in the web view's storage, which every page of your app's origin can read, so serve your app from an origin of its own.
+- Once, on the phone: Earshot's notifications must be on, and the Even app must allow Earshot under its notifications. It lists Earshot only after Earshot's first notification, so Earshot's own test comes first.
+- A service you bring in place of Earshot's must let the wearer see and end every pairing, as Earshot's phone app does, and keep one pairing of your app for each phone: the screen unpairs nothing on its own, and when an answer is lost it leaves the pairing to the phone rather than guess. A pairing's id is where alerts go, so it must never be given to another pairing, even after the first one ended: a server still holding an old id must reach nobody.
+- `Alerts` is an interface of five calls, the name of its service (a namespace: the screen hands a pairing kept under it to any transport of that name, so give a service of your own a name of its address and your app, as `earshotCloud` does), and the name of the phone app its codes are typed into (`phoneApp`, which the screen names). A code comes with the form to show it in, when the service has one (`display`), and a service may say how often a code is checked (`checkMs`, three seconds otherwise). `earshotCloud` takes your app's public id only, `app_` and the rest, and refuses anything else, such as a server key given by mistake, so an app can bring its own service. `scriptedAlerts(['waiting', 'paired'])` stands in for one in tests and demos (E4), under a name of its own, so a demo never touches a real pairing.
+- `words` changes the screen's words: what it shows, its actions' labels and hints, why one is blocked, and what the navigator is told of it. `waiting` may be a function of the phone app's name, `phoneApp => …`, so a translation still names the app that gave the code.
+
 ## Develop
 
 To send a report or a change from outside, start with [CONTRIBUTING.md](CONTRIBUTING.md). A security hole is reported privately: see [SECURITY.md](SECURITY.md). What each version changed, and what an app must change for it, is in [CHANGELOG.md](CHANGELOG.md).
@@ -578,6 +637,6 @@ await sim.stop()
 - On Linux without a display it starts a hidden one, which needs `Xvfb`. A bare CI machine also needs the simulator's libraries: on Ubuntu, `xvfb libwebkit2gtk-4.1-0 libasound2t64`.
 - Input reaches the app only when its page has a container that captures events.
 - `Simulator.start({ url, mic: true })` gives the simulator a microphone that hears a steady tone, on Linux, and `await sim.hold(1200)` holds the touchpad that long. With `transcribe: scriptedSpeech(['open voice', 'go back'])` in your app, which hears one line a recording and calls no service, that tests a voice command end to end.
-- `new Glasses(life, bridge, { trace: true })` writes what the glasses show to the console. Then `await sim.shows('Threads')` waits for it, `sim.shown()` gives the lines, `sim.menu()` the items of Even's menu, and `await sim.pick('Refresh')` picks one.
+- `new Glasses(life, bridge, { trace: true })` writes what the glasses show to the console: all of it, words a voice heard and a pairing code included, so turn it on only in a build for tests. Then `await sim.shows('Threads')` waits for it, `sim.shown()` gives the lines, `sim.menu()` the items of Even's menu, and `await sim.pick('Refresh')` picks one.
 - The driver is tried with the real simulator on Linux and on Windows, and on macOS with a stand-in for it.
 - The simulator is not the glasses: check fonts, scrolling and timing on the device.

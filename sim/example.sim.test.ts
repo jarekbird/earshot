@@ -78,7 +78,12 @@ describe('the example app in the real Even Hub simulator', () => {
       format: 'esm',
       write: false,
       logLevel: 'silent',
-      define: { EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`), EARSHOT_TRACE: 'true' },
+      define: {
+        EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
+        EARSHOT_TRACE: 'true',
+        EARSHOT_CLOUD: '""',
+        EARSHOT_CLOUD_APP: '""',
+      },
     })
     const script = bundle.outputFiles[0].text
     const page = readFileSync('example/index.html', 'utf8')
@@ -151,6 +156,71 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('Tap to confirm')
     await sim.input('tap')
     expect(await sim.shows('> Voice')).toEqual(['Earshot example', '> Voice', 'A long note'])
+  })
+
+  it('pairs for alerts: shows a code, then says the phone is paired once the service says so', async () => {
+    const sim = await start('&alerts=waiting|paired')
+    await sim.pick('Alerts')
+    expect(await sim.shows('1234 5678')).toEqual(['Alerts', 'Open Earshot on your phone and type', '1234 5678'])
+    await sim.shows('Alerts from this app reach your phone')
+    expect(sim.menu()).toContain('Send a test alert')
+  })
+
+  it('pairs through the alerts service it was built with, asking for its own app id', async () => {
+    const asked: string[] = []
+    let checks = 0
+    const service = createServer((request, response) => {
+      let body = ''
+      request.on('data', part => (body += part))
+      request.on('end', () => {
+        response.setHeader('access-control-allow-origin', '*')
+        response.setHeader('access-control-allow-headers', 'authorization, content-type')
+        response.setHeader('access-control-allow-methods', 'GET, POST, PUT, DELETE')
+        response.setHeader('content-type', 'application/json')
+        if (request.method === 'OPTIONS') return response.writeHead(204).end()
+        if (request.method === 'POST' && request.url === '/v1/pairings') {
+          asked.push(JSON.parse(body).app)
+          return response
+            .writeHead(201)
+            .end(JSON.stringify({ id: 'pair_sim', secret: 'sim-secret', code: '87654321', expiresAt: Date.now() + 600_000 }))
+        }
+        if (request.method === 'GET' && request.url === '/v1/pairings/pair_sim' && request.headers.authorization === 'Bearer sim-secret')
+          return response.end(JSON.stringify({ state: ++checks > 1 ? 'paired' : 'waiting' }))
+        response.writeHead(404).end('{}')
+      })
+    })
+    await new Promise<void>(done => service.listen(0, '127.0.0.1', done))
+    onTestFinished(() => void service.close())
+    const bundle = await build({
+      entryPoints: ['example/main.ts'],
+      tsconfig: 'tsconfig.json',
+      bundle: true,
+      format: 'esm',
+      write: false,
+      logLevel: 'silent',
+      define: {
+        EARSHOT_RELAY: '""',
+        EARSHOT_TRACE: 'true',
+        EARSHOT_CLOUD: JSON.stringify(`http://127.0.0.1:${(service.address() as AddressInfo).port}`),
+        EARSHOT_CLOUD_APP: '"app_example"',
+      },
+    })
+    const page = readFileSync('example/index.html', 'utf8')
+    const server = createServer((request, response) => {
+      const wanted = request.url === '/main.js'
+      response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
+      response.end(wanted ? bundle.outputFiles[0].text : page)
+    })
+    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+    onTestFinished(() => void server.close())
+    const sim = await Simulator.start({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/#`, limitSeconds: 300 })
+    onTestFinished(() => sim.stop())
+    await sim.shows('Earshot example', 60_000)
+    await sim.pick('Alerts')
+    await sim.shows('8765 4321')
+    await sim.shows('Alerts from this app reach your phone')
+    expect(asked).toEqual(['app_example'])
+    await sim.logged('paired: pair_sim')
   })
 
   it('scrolls a long text, and hands taps to a screen of boxes', async () => {
@@ -243,7 +313,7 @@ describe('the example app in the real Even Hub simulator', () => {
         format: 'esm',
         write: false,
         logLevel: 'silent',
-        define: { EARSHOT_RELAY: '""', EARSHOT_TRACE: 'true' },
+        define: { EARSHOT_RELAY: '""', EARSHOT_TRACE: 'true', EARSHOT_CLOUD: '""', EARSHOT_CLOUD_APP: '""' },
         plugins: [closesFail(3)],
       })
       const page = readFileSync('example/index.html', 'utf8')
@@ -388,7 +458,12 @@ describe('the example app while its relay cannot reach the speech service', () =
       format: 'esm',
       write: false,
       logLevel: 'silent',
-      define: { EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`), EARSHOT_TRACE: 'true' },
+      define: {
+        EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
+        EARSHOT_TRACE: 'true',
+        EARSHOT_CLOUD: '""',
+        EARSHOT_CLOUD_APP: '""',
+      },
     })
     const page = readFileSync('example/index.html', 'utf8').replace('id="secret"', `id="secret" value="${PHRASE}"`)
     const server = createServer((request, response) => {

@@ -1,7 +1,11 @@
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
 import {
   action,
+  alertsScreen,
   boxes,
+  createStore,
+  earshotCloud,
+  evenPlace,
   fluxLive,
   Glasses,
   Lifetime,
@@ -14,22 +18,28 @@ import {
   Rolling,
   Router,
   SAMPLE_RATE,
+  scriptedAlerts,
   scriptedLive,
   scriptedSpeech,
   SCREEN_WIDTH,
   Shell,
   SURE_AT,
   text,
+  webPlace,
   wrapText,
   type Agent,
+  type Alerts,
   type Audio,
   type LiveState,
   type NavigatorModel,
+  type PairingState,
   type Speaker,
 } from 'earshot'
 
 declare const EARSHOT_RELAY: string
 declare const EARSHOT_TRACE: boolean
+declare const EARSHOT_CLOUD: string
+declare const EARSHOT_CLOUD_APP: string
 
 interface Note {
   id: string
@@ -58,8 +68,25 @@ const speech = () => {
   return EARSHOT_RELAY && secret.value ? fluxLive({ host: EARSHOT_RELAY, secret: secret.value, staleMs: STALE_MS }) : undefined
 }
 
+const STATES: readonly string[] = ['waiting', 'paired', 'expired', 'gone'] satisfies PairingState[]
+const scriptedStates = flags.get('alerts')?.split('|')
+const scriptedOnly = (states: string[]): states is PairingState[] => states.length > 0 && states.every(state => STATES.includes(state))
+const alerts: Alerts | undefined = scriptedStates
+  ? scriptedOnly(scriptedStates)
+    ? scriptedAlerts(scriptedStates)
+    : undefined
+  : EARSHOT_CLOUD
+    ? earshotCloud({ host: EARSHOT_CLOUD, app: EARSHOT_CLOUD_APP })
+    : undefined
+const pairingNote = document.getElementById('pairing')!
+const paired = (id: string | null) => {
+  pairingNote.textContent = id ? 'Paired. A server can now send this app’s alerts to your phone.' : 'Not paired.'
+  if (EARSHOT_TRACE) console.info(`paired: ${id}`)
+}
+
 const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
+const store = createStore([evenPlace(bridge), webPlace()])
 const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE })
 const calls = (host: string, said: string) => ({ said, service: openRouter({ host, ...(said ? { secret: said } : {}) }) })
 const relayed = EARSHOT_RELAY ? { host: EARSHOT_RELAY, made: calls(EARSHOT_RELAY, secret.value) } : undefined
@@ -170,10 +197,22 @@ const listen = action({
     }),
 })
 
+const alerting = alerts
+  ? [
+      action({
+        id: 'alerts',
+        say: 'Alerts',
+        risk: 'safe',
+        hint: 'Pairs the phone, so alerts from a server reach the glasses whatever is in front',
+        run: () => router.open(alertsScreen({ alerts, store, redraw: () => shell.redraw(), changed: paired })),
+      }),
+    ]
+  : []
+
 const router: Router = new Router({
   home: {
     id: 'notes',
-    actions: () => [open, remove, counter, listen, send],
+    actions: () => [open, remove, counter, listen, ...alerting, send],
     context: () => `A list of ${notes.length} notes`,
     view: () => list({ title: glasses.micLeftOn ? 'The microphone may still be on' : 'Earshot example', action: open, empty: 'No notes' }),
   },
