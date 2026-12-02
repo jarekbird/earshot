@@ -87,7 +87,7 @@ describe('an event', () => {
     log.add('sync.pull', { ms: 40, outcome: 'failed' })
     const event = log.entries().at(-1)!
     expect(event).toMatchObject({ t: Date.now(), k: 'sync.pull', l: 'warn', d: { ms: 40, outcome: 'failed' } })
-    expect(event.s).toMatch(/^[0-9a-f]{8}$/)
+    expect(event.s).toMatch(/^[0-9a-f]{16}$/)
     expect(event.n).toBe(log.entries().filter(e => e.s === event.s).length)
     log.add('sync.pull', { ms: 40, outcome: 'ok' })
     expect(log.entries().at(-1)!.l).toBe('info')

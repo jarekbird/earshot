@@ -319,6 +319,7 @@ const MAX_EVENT_CHARS = 4_000
 const QUIET_CHECK_MS = 100
 const CLOSING_TRIES = 2
 const LAUNCH_GAP = 2 ** 32
+const SESSION = /^[0-9a-f]{8}([0-9a-f]{8})?$/
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -343,13 +344,28 @@ function sentOrders(text: string | null): number[] {
   }
 }
 
-function quietPlace(place: ReturnType<typeof evenPlace>, quiet: () => Promise<void>): ReturnType<typeof evenPlace> {
+function quietPlace(
+  place: ReturnType<typeof evenPlace>,
+  quiet: () => Promise<void>,
+  using: { calls: number; settled: () => void },
+): ReturnType<typeof evenPlace> {
+  const counted = async <T>(call: () => Promise<T>): Promise<T> => {
+    using.calls++
+    try {
+      return await call()
+    } finally {
+      using.calls--
+      using.settled()
+    }
+  }
   return {
     lasts: place.lasts,
-    read: async key => (await quiet(), place.read(key)),
-    write: async (key, text) => (await quiet(), place.write(key, text)),
+    read: key => counted(async () => (await quiet(), place.read(key))),
+    write: (key, text) => counted(async () => (await quiet(), place.write(key, text))),
   }
 }
+
+const users = new WeakMap<object, { ended: () => boolean; done: Promise<void> }>()
 const LIFECYCLE: readonly string[] = ['app.boot', 'app.foreground', 'app.background', 'app.exit'] satisfies Lifecycle[]
 const CLEAN_ENDS: readonly string[] = ['app.background', 'app.exit']
 
@@ -360,7 +376,7 @@ const isEvent = (value: unknown): value is LogEvent => {
     e !== null &&
     Number.isFinite(e.t) &&
     typeof e.s === 'string' &&
-    /^[0-9a-f]{8}$/.test(e.s) &&
+    SESSION.test(e.s) &&
     Number.isInteger(e.n) &&
     (e.n as number) >= 1 &&
     Number.isInteger(e.n) &&
@@ -394,7 +410,7 @@ function defaultPage(): Page | null {
 }
 
 function session(): string {
-  return [...crypto.getRandomValues(new Uint8Array(4))].map(b => b.toString(16).padStart(2, '0')).join('')
+  return [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
 interface Prepared {
@@ -448,6 +464,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #closing = false
   #closingTries = 0
   #g = 0
+  #first = 1
   #numbered = false
   #closed = false
   readonly #orders = new WeakMap<LogEvent, number>()
@@ -461,11 +478,19 @@ class EventLog<K extends Kinds> implements Log<K> {
   #online: EventTarget | null = null
   #share: LogShare | null = null
   #forcing = false
+  readonly #using = { calls: 0, settled: () => this.#idle() }
+  #finished = () => {}
+  #after: Promise<void> = Promise.resolve()
 
   constructor(options: LogOptions<K>) {
     this.preset = options.preset ?? 'production'
     this.#version = scrub(options.version, 40)
-    this.#store = createStore([options.storage ? quietPlace(evenPlace(options.storage), () => this.#whenQuiet()) : memoryPlace()])
+    this.#store = createStore([
+      options.storage
+        ? quietPlace(evenPlace(options.storage), () => this.#after.then(() => this.#whenQuiet()), this.#using)
+        : memoryPlace(),
+    ])
+    if (options.storage && this.preset !== 'test') this.#follow(options.storage)
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = line => console.info(line)
@@ -483,7 +508,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#add('app.boot', { v: this.#version, preset: this.preset })
     this.loaded = this.preset === 'test' ? this.#boot([], null) : this.#load()
     this.#watch(defaultPage())
-    if (options.share && this.preset !== 'test') this.#share = this.#sharer(options.share)
+    if (this.preset !== 'test') this.#share = this.#sharer(options.share ?? null)
     this.#life.interval(() => this.#tick(), TICK_MS)
     this.#life.interval(() => this.#counts(), COUNTS_MS)
   }
@@ -538,7 +563,20 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#share?.onChange(listen) ?? (() => {})
   }
 
-  #sharer(transport: LogTransport): LogShare {
+  #follow(storage: object): void {
+    const before = users.get(storage)
+    if (before?.ended()) this.#after = before.done
+    users.set(storage, { ended: () => this.#closed, done: new Promise<void>(done => (this.#finished = done)) })
+    this.#life.own(() => this.#idle())
+  }
+
+  #idle(): void {
+    const unwritten = this.#openDirty || this.#dirty.size > 0
+    if (this.#closed && !this.#writing && this.#using.calls === 0 && !this.#share?.busy && (this.#life.ended || !unwritten))
+      this.#finished()
+  }
+
+  #sharer(transport: LogTransport | null): LogShare {
     const said = (state: ShareState, status?: number, error?: unknown) =>
       this.#add('log.share', { state, ...(error === undefined ? {} : failureOf(error)), ...(status === undefined ? {} : { status }) })
     return new LogShare(
@@ -551,6 +589,8 @@ class EventLog<K extends Kinds> implements Log<K> {
         order: (event: LogEvent) => this.#orders.get(event) ?? 0,
         session: this.session,
         seq: () => this.#seq,
+        first: () => this.#first,
+        idle: () => this.#idle(),
       },
       this.#online,
       SHARE_EVERY_MS,
@@ -573,6 +613,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#closing = true
     this.#share?.end()
     this.#tick()
+    this.#idle()
   }
 
   #prepare(k: string, d: Record<string, unknown>): Prepared {
@@ -671,6 +712,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         ...segments.flat().map(e => (e as { g?: number }).g ?? 0),
         ...sentOrders(shared ?? null),
       ) + LAUNCH_GAP
+    this.#first = this.#g + 1
     if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)))
     let open = -1
     let newest = -Infinity
@@ -708,7 +750,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#events = [...earlier, ...this.#events]
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
     const [aliveSession, aliveAt] = (alive ?? '').split(':')
-    const named = /^[0-9a-f]{8}$/.test(aliveSession ?? '') && aliveSession !== this.session
+    const named = SESSION.test(aliveSession ?? '') && aliveSession !== this.session
     const session = named && aliveSession ? aliveSession : all.at(-1)?.s
     const ofLast = session ? all.filter(e => e.s === session).sort((a, b) => a.n - b.n) : []
     const state = ofLast.findLast(e => LIFECYCLE.includes(e.k))
@@ -808,6 +850,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#openDirty = false
     this.#urgent = false
     this.#writing = true
+    if (!this.#closing) this.#share?.retry()
     this.#aliveAt = now
     if (writes.size) this.#wroteAt = now
     const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)
@@ -820,6 +863,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         this.#writing = false
         if (ringing) this.#ringDirty = false
         if (this.#urgent) this.#flush(this.#forcing)
+        this.#idle()
         const ms = Date.now() - now
         if (writes.size && ms > SLOW_WRITE_MS && !this.#closing) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })
         if (this.#unkept && !this.#closing) {
@@ -836,6 +880,7 @@ class EventLog<K extends Kinds> implements Log<K> {
           this.#add('log.unkept', { kept: false })
         }
         if (this.#urgent) this.#flush(this.#forcing)
+        this.#idle()
       },
     )
   }

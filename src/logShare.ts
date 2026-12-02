@@ -28,6 +28,8 @@ interface ShareSource {
   order(event: LogEvent): number
   readonly session: string
   seq(): number
+  first(): number
+  idle(): void
   said(state: ShareState, status?: number, error?: unknown): void
   loaded(): Promise<void>
 }
@@ -86,10 +88,11 @@ function newInstall(): string {
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
-function parse(text: string | null): Kept {
+function parse(text: string | null): Kept | null {
+  if (!text) return { install: null, sent: {}, forgot: null }
   try {
-    const o = JSON.parse(text ?? 'null') as { install?: unknown; sent?: unknown; forgot?: unknown } | null
-    if (!o || typeof o !== 'object') return { install: null, sent: {}, forgot: null }
+    const o = JSON.parse(text) as { install?: unknown; sent?: unknown; forgot?: unknown } | null
+    if (!o || typeof o !== 'object' || Array.isArray(o)) return null
     const sent: Record<string, number> = {}
     if (o.sent && typeof o.sent === 'object')
       for (const [to, g] of Object.entries(o.sent as Record<string, unknown>))
@@ -97,10 +100,11 @@ function parse(text: string | null): Kept {
     const f = o.forgot as Partial<Cutoff> | null | undefined
     const after = Array.isArray(f?.after) ? f.after.filter((s): s is string => typeof s === 'string') : []
     const forgot = f && typeof f.session === 'string' && number(f.n) ? { session: f.session, n: f.n, after } : null
+    if (f != null && !forgot) return null
     const install = typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install) ? o.install : null
     return { install, sent, forgot }
   } catch {
-    return { install: null, sent: {}, forgot: null }
+    return null
   }
 }
 
@@ -110,6 +114,8 @@ const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
   !transport.takes || (e.t >= now - transport.takes.pastMs && e.t <= now + transport.takes.aheadMs)
 
 export class LogShare {
+  #saving = 0
+  #owed = false
   #status: ShareStatus = { on: false, sentAt: null, problem: null }
   #life: Lifetime | null = null
   #sending: Promise<void> | null = null
@@ -124,7 +130,7 @@ export class LogShare {
   readonly #listeners = new Set<() => void>()
 
   constructor(
-    private readonly transport: LogTransport,
+    private readonly transport: LogTransport | null,
     private readonly store: Store,
     private readonly source: ShareSource,
     private readonly online: EventTarget | null,
@@ -141,15 +147,23 @@ export class LogShare {
   }
 
   sharing(on: boolean): Promise<void> {
-    if (this.#ended) return Promise.resolve()
+    if (this.#ended || !this.transport) return Promise.resolve()
     return new Promise((done, fail) => {
       this.#calls.push({ on, cutoff: { session: this.source.session, n: this.source.seq(), after: [] }, done, fail })
       if (!this.#busy) void this.#take()
     })
   }
 
+  get busy(): boolean {
+    return this.#busy || this.#saving > 0
+  }
+
   boot(text: string | null, stored: ReadonlySet<string> | null): void {
     if (this.#adopt(text, stored)) this.#save().catch(() => {})
+  }
+
+  retry(): void {
+    if (!this.#ended && this.#dirty && this.#saving === 0 && this.#state) this.#save().catch(() => {})
   }
 
   end(): void {
@@ -174,6 +188,7 @@ export class LogShare {
       }
     }
     this.#busy = false
+    this.source.idle()
   }
 
   #start(): void {
@@ -200,24 +215,29 @@ export class LogShare {
   async #forget(cutoff: Cutoff): Promise<void> {
     const wanted = this.#wanted
     this.#wanted = false
-    if (!wanted && !this.#dirty) {
+    if (!wanted) {
       let found = this.#state
       if (!found)
         try {
           found = parse(await this.store.get(KEY))
         } catch {}
       found = this.#state ?? found
-      if (found && found.install === null && !this.#dirty) return
+      if (found && found.install === null && !this.#owed) return
     }
     this.#stop()
     this.#state = { install: null, sent: {}, forgot: cutoff }
+    this.#owed = true
     await this.#save()
   }
 
   #adopt(text: string | null, stored: ReadonlySet<string> | null): boolean {
     if (this.#state) return false
-    this.#state = parse(text)
-    return this.#join(stored)
+    const kept = parse(text)
+    const first = this.source.first()
+    const behind = kept && Object.values(kept.sent).some(g => g >= first)
+    if (kept && behind) for (const to of Object.keys(kept.sent)) kept.sent[to] = Math.min(kept.sent[to], first - 1)
+    this.#state = kept ?? { install: null, sent: {}, forgot: { session: this.source.session, n: 0, after: [] } }
+    return this.#join(stored) || !kept || !!behind
   }
 
   #join(stored: ReadonlySet<string> | null): boolean {
@@ -235,9 +255,17 @@ export class LogShare {
     const version = ++this.#version
     const { install, sent, forgot } = this.#state!
     this.#dirty = true
-    return this.store.set(KEY, JSON.stringify(install ? { install, sent, forgot } : { sent, forgot })).then(() => {
-      if (this.#version === version) this.#dirty = false
-    })
+    this.#saving++
+    const text = JSON.stringify(install ? { install, sent, forgot } : { sent, forgot })
+    return this.store
+      .set(KEY, text)
+      .then(() => {
+        if (this.#version === version) this.#dirty = this.#owed = false
+      })
+      .finally(() => {
+        this.#saving--
+        this.source.idle()
+      })
   }
 
   #changed(): void {
@@ -277,12 +305,13 @@ export class LogShare {
       return this.#failed(undefined, error)
     }
     if (life.ended) return
+    const transport = this.transport!
     const now = Date.now()
-    const to = this.transport.destination
+    const to = transport.destination
     const install = this.#state!.install!
     const order = (e: LogEvent) => this.source.order(e)
     const pending = unsent(this.source.entries(), order, sentTo(this.#state!, to), this.#state!.forgot)
-    const sendable = (e: LogEvent) => takenBy(this.transport, now)(e) && fits(e)
+    const sendable = (e: LogEvent) => takenBy(transport, now)(e) && fits(e)
     const acked = new Set<number>()
     for (const batch of batches(pending.filter(sendable))) {
       if (life.ended) return
@@ -293,7 +322,7 @@ export class LogShare {
       try {
         status = await life.guard(
           Promise.race([
-            this.transport.send(install, batch, control.signal),
+            transport.send(install, batch, control.signal),
             new Promise<never>((_, fail) => control.signal.addEventListener('abort', () => fail(new Error('No answer in time.')))),
           ]),
         )
@@ -305,7 +334,8 @@ export class LogShare {
         stop()
       }
       if (life.ended) return
-      if (status === 429 || status >= 500) return this.#failed(status)
+      const took = status >= 200 && status < 300
+      if (!took && !(status >= 400 && status < 500 && status !== 429)) return this.#failed(status)
       const lines = new Set(batch)
       for (const e of pending) if (lines.has(JSON.stringify(e))) acked.add(order(e))
       let reached = sentTo(this.#state!, to)
@@ -321,7 +351,7 @@ export class LogShare {
         return this.#failed(undefined, error)
       }
       if (life.ended) return
-      if (status >= 200 && status < 300) {
+      if (took) {
         this.#status = { ...this.#status, sentAt: Date.now(), problem: null }
       } else {
         this.source.said('refused', status)

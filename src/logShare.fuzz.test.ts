@@ -5,16 +5,21 @@ import type { EvenStorage } from './store.js'
 
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
-const SEEDS = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1007, 1021, 1032, 1187, 1597, 2431, 2584, 4181, 6765, 10946]
+const SEEDS = [
+  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1008, 1010, 1016, 1036, 1047, 1093, 1210, 1597, 1648, 1895, 2584, 4181, 6765,
+  10946, 375671582, 893651675,
+]
 const RANDOM_RUNS = 400
 const STEPS = 80
 
 type Answer = number | 'throw' | 'never'
 const ANSWERS: Record<string, readonly Answer[]> = {
   good: [204],
-  mixed: [204, 204, 204, 429, 500, 400, 'throw', 'never'],
+  mixed: [204, 204, 204, 429, 500, 400, 307, 'throw', 'never'],
   down: [429, 500, 503, 'throw', 'never'],
 }
+
+const idOf = (e: { s: string; n: number }) => `${e.s}:${e.n}`
 
 function random(seed: number) {
   let a = seed >>> 0
@@ -106,6 +111,7 @@ interface Instance {
   id: number
   log: Log<typeof kinds>
   disk: Disk
+  shares: boolean
   createdAt: number
   wanted: boolean
   ended: boolean
@@ -120,6 +126,8 @@ interface Call {
   inst: Instance
   prev: Call | undefined
   installOnDisk: boolean
+  before: Set<string>
+  step: number
   outcome: 'pending' | 'fulfilled' | 'rejected'
   fulfilledAt: number
 }
@@ -129,6 +137,7 @@ interface Send {
   inst: Instance
   install: string
   markers: number[]
+  ids: string[]
   step: number
   wanted: boolean
   ended: boolean
@@ -176,6 +185,7 @@ async function run(seed: number): Promise<void> {
             const e = JSON.parse(line) as { k: string; d: { m: number } }
             return e.k === 'fuzz.mark' ? [e.d.m] : []
           }),
+          ids: lines.map(line => idOf(JSON.parse(line) as { s: string; n: number })),
           step,
           wanted: me.wanted,
           ended: me.ended,
@@ -206,13 +216,20 @@ async function run(seed: number): Promise<void> {
       },
     })
 
-    const launch = (disk: Disk) => {
+    const launch = (disk: Disk, shares: boolean) => {
       const inst = {} as Instance
-      const log = createLog({ version: '1', storage: disk.storage, kinds, preset: 'development', share: transport(() => inst) })
+      const log = createLog({
+        version: '1',
+        storage: disk.storage,
+        kinds,
+        preset: 'development',
+        ...(shares ? { share: transport(() => inst) } : {}),
+      })
       Object.assign(inst, {
         id: instances.length,
         log,
         disk,
+        shares,
         createdAt: ++clock,
         wanted: false,
         ended: false,
@@ -237,6 +254,8 @@ async function run(seed: number): Promise<void> {
         inst,
         prev,
         installOnDisk: /install/.test(inst.disk.items.get(SHARE_KEY) ?? ''),
+        before: on ? new Set() : new Set(instances.flatMap(each => each.log.entries().map(idOf))),
+        step,
         outcome: 'pending',
         fulfilledAt: 0,
       }
@@ -272,15 +291,15 @@ async function run(seed: number): Promise<void> {
       inst.log.end()
     }
 
-    const relaunch = async () => {
+    const relaunch = async (shares = r.next() < 0.85) => {
       const was = live
       end(was)
       await drain(was.disk)
       if (was.writeFaulted) breaks.push(clock)
-      live = launch(was.disk)
+      live = launch(was.disk, shares)
     }
 
-    live = launch(new Disk(new Map(), faults, faulted, r.next))
+    live = launch(new Disk(new Map(), faults, faulted, r.next), true)
     try {
       try {
         await play()
@@ -332,7 +351,7 @@ async function run(seed: number): Promise<void> {
           was.disk.dead = true
           breaks.push(++clock)
           end(was)
-          live = launch(new Disk(held, faults, faulted, r.next))
+          live = launch(new Disk(held, faults, faulted, r.next), r.next() < 0.85)
         } else if (roll < 74) {
           const which = r.pick(faulty ? (['failReads', 'refuseWrites', 'throwWrites', 'delay'] as const) : (['delay'] as const))
           faults[which] = which === 'delay' ? r.pick([0, 0, 50, 1_500]) : r.pick([0, 0, 0.3, 1])
@@ -366,6 +385,7 @@ async function run(seed: number): Promise<void> {
       steps.push('heal: storage takes everything, the relay answers 204, sharing(true)')
       faults.failReads = faults.refuseWrites = faults.throwWrites = faults.delay = 0
       answers = ANSWERS.good
+      if (!live.shares) await relaunch(true)
       share(live, true)
       for (let i = 0; i < 4; i++) {
         await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
@@ -380,20 +400,18 @@ async function run(seed: number): Promise<void> {
       const pending = calls.filter(call => call.outcome === 'pending')
       if (pending.length) fail(`${pending.length} sharing() calls never settled`)
 
-      const effective = (call: Call) => {
-        if (!call.prev) return call.installOnDisk
-        return call.prev.on || call.prev.outcome === 'rejected'
-      }
-      for (const off of calls.filter(call => !call.on && effective(call))) {
-        const before = new Set(markers.filter(m => m.at < off.at).map(m => m.m))
+      const kindOf = (id: string) => instances.flatMap(each => each.log.entries()).find(e => idOf(e) === id)?.k ?? '?'
+      const forgets = (call: Call) => call.inst.shares && (call.prev ? call.prev.on : call.installOnDisk)
+      const mayForget = (call: Call) => forgets(call) || (call.inst.shares && call.prev?.outcome === 'rejected')
+      for (const off of calls.filter(call => !call.on && forgets(call))) {
         const bound = (inst: Instance) =>
           inst === off.inst ||
           off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.createdAt)
         for (const sent of sends.filter(s => s.at > off.at && bound(s.inst))) {
-          const leaked = sent.markers.filter(m => before.has(m))
+          const leaked = sent.ids.filter(id => off.before.has(id))
           if (leaked.length)
             fail(
-              `I1: markers ${leaked.join(', ')} logged before sharing(false) of launch ${off.inst.id} were sent after it, at step ${sent.step}`,
+              `I1: events ${leaked.map(id => `${id} ${kindOf(id)}`).join(', ')} logged before sharing(false) of launch ${off.inst.id} at step ${off.step} were sent by launch ${sent.inst.id} after it, at step ${sent.step}`,
             )
         }
       }
@@ -413,7 +431,7 @@ async function run(seed: number): Promise<void> {
       }
 
       if (!everFaulted) {
-        const lastOff = Math.max(0, ...calls.filter(call => !call.on).map(call => call.at))
+        const lastOff = Math.max(0, ...calls.filter(call => !call.on && mayForget(call)).map(call => call.at))
         const settled = new Set(sends.filter(s => s.answer === 204 || s.answer === 400).flatMap(s => s.markers))
         const lost = markers.filter(m => m.at > lastOff && kept.has(m.m) && !settled.has(m.m)).map(m => m.m)
         if (lost.length) fail(`I4: markers ${lost.join(', ')} logged after the last sharing(false) never reached the relay`)

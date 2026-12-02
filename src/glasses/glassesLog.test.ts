@@ -341,6 +341,53 @@ describe('what the glasses show stays out of the log', () => {
     expect(writes.length).toBeGreaterThan(0)
   })
 
+  it('writes its last not while a microphone open is still on its way at the end', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? '',
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const life = new Lifetime()
+    const glasses = new Glasses(life, fake.bridge, { log })
+    await loadedOf(log)
+    const audio = fake.bridge.audioControl
+    let release = () => {}
+    fake.bridge.audioControl = (open, ...rest) =>
+      open ? new Promise<boolean>(done => (release = () => void audio(open, ...rest).then(done))) : audio(open, ...rest)
+    glasses.listen(() => {})
+    await settle()
+    log.add('glasses.retry', { failures: 1, inMs: 1 })
+    life.end()
+    log.end()
+    writes.length = 0
+    await settle(3_000)
+    expect(writes).toEqual([])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+  })
+
+  it('logs a draw from what it drew, so a box read once draws the same with a log as without', async () => {
+    const { log, glasses } = setup()
+    let reads = 0
+    const once = {
+      ...box('title', 'Threads'),
+      get id() {
+        if (reads++) throw new Error('The id was read twice.')
+        return 'title'
+      },
+    }
+    glasses.draw(frame(once))
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ changed: { first: true, boxes: 1 } })
+  })
+
   it('count the boxes of the frame drawn, whatever a watcher of the draws does to it', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()

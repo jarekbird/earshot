@@ -307,7 +307,7 @@ export class Glasses {
       this.#wanted = null
     })
     const open = () => {
-      const opening = bridge.audioControl(true, AudioInputSource.Glasses)
+      const opening = this.#calls(bridge.audioControl(true, AudioInputSource.Glasses))
       this.holdRebuilds(opening)
       return opening
     }
@@ -420,7 +420,7 @@ export class Glasses {
     this.#frame = asked
     this.#number = number
     this.#left = false
-    this.#watch({ at: 'ask', frame: number, page: frame })
+    this.#watch({ at: 'ask', frame: number, page: asked })
     if (number === this.#number) this.#place()
     return number
   }

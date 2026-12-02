@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createLog, kind, type LogEvent, type LogOptions, loadedOf } from './log.js'
+import { createLog, kind, type LogEvent, type LogOptions, loadedOf, quietWhen } from './log.js'
 import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
@@ -996,6 +996,182 @@ describe('sharing the log with the developer', () => {
     await settle()
     expect(new Set(two.pulls()).size).toBe(900)
     again.end()
+  })
+
+  it('forgets nothing when restored off while the join of its launch is still being written, so what came after a forget is still sent', async () => {
+    const { transport, pulls } = relay()
+    const a = make({ share: transport })
+    await loadedOf(a)
+    void a.sharing(true)
+    await settle()
+    await a.sharing(false)
+    a.add('sync.pull', { n: 1 })
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const set = storage.setLocalStorage
+    let release = () => {}
+    storage.setLocalStorage = async (key, value) => {
+      if (key === 'earshot.log.share') await new Promise<void>(done => (release = done))
+      return set(key, value)
+    }
+    const b = make({ share: transport })
+    await loadedOf(b)
+    await settle()
+    const off = b.sharing(false)
+    storage.setLocalStorage = set
+    release()
+    await off
+    void b.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([1])
+    b.end()
+  })
+
+  it('lets a launch made with no transport join a forget, sending nothing itself, so a later launch that shares sends what it logged', async () => {
+    const { transport, sent, pulls } = relay()
+    const a = make({ share: transport })
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    void a.sharing(true)
+    await settle()
+    await a.sharing(false)
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const batches = sent.length
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 2 })
+    await b.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(sent).toHaveLength(batches)
+    expect(b.shareStatus.on).toBe(false)
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([1, 2])
+    c.end()
+  })
+
+  it('keeps a batch a transport answered with a redirect, and sends it again', async () => {
+    let first = true
+    const { transport, pulls } = relay(() => (first ? ((first = false), 307) : 204))
+    const log = make({ share: transport })
+    await loadedOf(log)
+    log.add('sync.pull', { n: 1 })
+    void log.sharing(true)
+    await settle()
+    expect(log.shareStatus.problem).toBe('retrying')
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1, 1])
+    log.end()
+  })
+
+  it('sends what a launch logs when its first read of the share state failed and that state names a number past its own', async () => {
+    storage.items.set(
+      'earshot.log.share',
+      JSON.stringify({ earshot: 1, at: 1, value: JSON.stringify({ install: 'a'.repeat(32), sent: { relay: 2 ** 40 }, forgot: null }) }),
+    )
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const { transport, pulls } = relay()
+    const log = make({ share: transport })
+    await loadedOf(log)
+    log.add('sync.pull', { n: 1 })
+    void log.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([1])
+    log.end()
+  })
+
+  it('writes its join of a forget again when the first write failed, so a later launch sends what it logged while off', async () => {
+    const { transport, pulls } = relay()
+    const a = make({ share: transport })
+    await loadedOf(a)
+    void a.sharing(true)
+    await settle()
+    await a.sharing(false)
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const set = storage.setLocalStorage
+    let refused = false
+    storage.setLocalStorage = async (key, value) => {
+      if (key === 'earshot.log.share' && !refused) {
+        refused = true
+        return false
+      }
+      return set(key, value)
+    }
+    const b = make({ share: transport })
+    await loadedOf(b)
+    b.add('sync.pull', { n: 1 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([1])
+    c.end()
+  })
+
+  it('lets no write of an ended launch land over a forget a later launch saved on the same storage', async () => {
+    let busy = false
+    const first = relay(() => ((busy = true), 204))
+    const a = make({ share: first.transport })
+    quietWhen(a, () => !busy)
+    await loadedOf(a)
+    void a.sharing(true)
+    await settle()
+    a.end()
+    const b = make({ share: relay().transport })
+    const mine = b.entries().at(-1)!.s
+    const before = b.entries().filter(e => e.s === mine)
+    const off = b.sharing(false)
+    await settle()
+    busy = false
+    await vi.advanceTimersByTimeAsync(2_000)
+    await off
+    await loadedOf(b)
+    await vi.advanceTimersByTimeAsync(6_000)
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const { transport, sent } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(before.length).toBeGreaterThan(0)
+    expect(sent.flatMap(one => one.events).filter(e => e.s === mine && e.n <= before.at(-1)!.n)).toEqual([])
+    expect(sent.map(one => one.install)).not.toContain(first.sent[0].install)
+    c.end()
+  })
+
+  it('sends nothing an earlier launch logged when the share state it finds cannot be read as one', async () => {
+    const a = make()
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    storage.items.set('earshot.log.share', JSON.stringify({ earshot: 1, at: Date.now(), value: '{"sent":{},"forgot":{"sess' }))
+    const { transport, pulls } = relay()
+    const b = make({ share: transport })
+    await loadedOf(b)
+    b.add('sync.pull', { n: 2 })
+    void b.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([2])
+    b.end()
   })
 
   it('never sends from a test build', async () => {
