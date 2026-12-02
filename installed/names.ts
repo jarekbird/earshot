@@ -15,6 +15,7 @@ export const NAMES: Record<string, string> = {
   myServer: 'declare const myServer: string',
   account: 'declare const account: { id: string }',
   installation: 'declare const installation: string',
+  csrfToken: 'declare const csrfToken: string',
   secret: 'declare const secret: string',
   pcm: 'declare const pcm: Uint8Array',
   meter: `declare const meter: { add(pcm: Uint8Array, speaker: ${E}.Speaker): void }`,

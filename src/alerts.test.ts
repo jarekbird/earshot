@@ -1463,3 +1463,81 @@ it('stands in with a test that follows the state it last said, not the next one 
   expect(await alerts.state(pairing)).toBe('paired')
   expect(await alerts.test(pairing)).toBe(true)
 })
+
+it('goes on checking, redrawing the others and dropping the code when one screen’s redraw throws', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const first = new Router({ home: { id: 'home' } })
+  const second = new Router({ home: { id: 'home' } })
+  let drawn = ''
+  first.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {
+        throw new Error('the app failed')
+      },
+    }),
+  )
+  second.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {
+        const view = second.current.view?.()
+        drawn = view?.kind === 'text' ? view.body : ''
+      },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  expect(drawn).toBe('Open Earshot on your phone and type\n1234 5671')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  expect(world.checks).toBe(1)
+  first.back()
+  second.back()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(world.dropped).toEqual(['pair_1'])
+})
+
+it('says it does not know whether a test arrived when the service’s answer could not be read (E14)', async () => {
+  const { world, alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  const unread: Alerts = { ...alerts, test: async () => Promise.reject(new Error('The alerts service did not answer as it should.')) }
+  router.open(alertsScreen({ alerts: unread, store: createStore([memoryPlace()]), redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  world.states.set('pair_1', 'paired')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  await router.run(testOf(router).id)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe(
+    'Alerts from this app reach your phone, whatever is in front.\nThe alerts service did not say whether the test reached your phone.',
+  )
+})
+
+it('says nothing of a failed unpair once the screen that asked for it has closed, though one under it stays open', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const router = new Router({ home: { id: 'home' } })
+  router.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  world.states.set('pair_1', 'paired')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  router.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  const reply = deferred<void>()
+  world.held.unpair = reply
+  const unpairing = router.run(unpairOf(router).id)
+  await vi.advanceTimersByTimeAsync(0)
+  router.back()
+  world.unpairFails = true
+  reply.give()
+  await expect(unpairing).resolves.toEqual({ done: true })
+})
+
+it('stands in with a test that reaches the phone after a drop it answered paired', async () => {
+  const alerts = scriptedAlerts(['waiting', 'paired'])
+  const { pairing } = await alerts.pair()
+  expect(await alerts.state(pairing)).toBe('waiting')
+  expect(await alerts.drop(pairing)).toBe('paired')
+  expect(await alerts.test(pairing)).toBe(true)
+})

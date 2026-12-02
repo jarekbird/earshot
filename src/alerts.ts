@@ -38,6 +38,7 @@ export interface AlertsWords {
   failed: string
   tested: string
   untested: string
+  testUnknown: string
   newCode: string
   newCodeHint: string
   test: string
@@ -71,6 +72,7 @@ const WORDS: Omit<AlertsWords, 'waiting'> = {
   failed: 'The alerts service did not answer.',
   tested: 'Sent a test to your phone.',
   untested: 'The test reached no phone.',
+  testUnknown: 'The alerts service did not say whether the test reached your phone.',
   newCode: 'New code',
   newCodeHint: 'Shows a new code to type on the phone',
   test: 'Send a test alert',
@@ -87,7 +89,7 @@ const WORDS: Omit<AlertsWords, 'waiting'> = {
 type Shown =
   | { kind: 'asking' }
   | { kind: 'waiting'; code: PairingCode; phoneApp: string }
-  | { kind: 'paired'; pairing: Pairing; tested?: boolean }
+  | { kind: 'paired'; pairing: Pairing; tested?: boolean | 'unknown' }
   | { kind: 'expired' }
   | { kind: 'failed' }
 
@@ -166,7 +168,12 @@ class Place {
     if (!life || life.ended) return
     if (next.kind === 'paired' && !same(this.paired, next.pairing)) this.number = ++shownPairings
     this.shown = next
-    for (const watcher of [...this.#watchers]) if (this.#watchers.includes(watcher)) watcher.redraw()
+    for (const watcher of [...this.#watchers]) {
+      if (!this.#watchers.includes(watcher)) continue
+      try {
+        watcher.redraw()
+      } catch {}
+    }
   }
 
   #begin(): Lifetime | undefined {
@@ -340,11 +347,12 @@ class Place {
   async test(pairing: Pairing): Promise<void> {
     const life = this.#life
     if (!same(this.paired, pairing) || !life) return
-    let sent = false
+    let sent: boolean | 'unknown'
     try {
       sent = await life.guard(this.alerts.test(pairing, life))
     } catch {
       if (life.ended) return
+      sent = 'unknown'
     }
     if (same(this.paired, pairing)) this.#show(life, { kind: 'paired', pairing, tested: sent })
   }
@@ -354,11 +362,13 @@ class Place {
     this.unpairing = pairing
     this.#attempt?.end()
     const opening = this.#life
+    const starter = this.#watchers[this.#watchers.length - 1]
     try {
       await this.alerts.unpair(pairing)
     } catch {
       this.unpairing = null
-      if (opening && !opening.ended && this.#life === opening && same(this.paired, pairing)) throw new Error(failed)
+      const open = opening && !opening.ended && this.#life === opening && this.#watchers.includes(starter)
+      if (open && same(this.paired, pairing)) throw new Error(failed)
       return
     }
     await this.#forget(pairing)
@@ -440,7 +450,9 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
       case 'waiting':
         return `${waiting(shown.phoneApp)}\n${shown.code.display ?? shown.code.code}`
       case 'paired':
-        return shown.tested === undefined ? words.paired : `${words.paired}\n${shown.tested ? words.tested : words.untested}`
+        return shown.tested === undefined
+          ? words.paired
+          : `${words.paired}\n${shown.tested === 'unknown' ? words.testUnknown : shown.tested ? words.tested : words.untested}`
       case 'expired':
         return words.expired
       case 'failed':
@@ -485,7 +497,10 @@ export function scriptedAlerts(states: readonly PairingState[]): Alerts {
       return state
     },
     async drop({ id }) {
-      if (!revoked.has(id) && at(id) === 'paired') return 'paired'
+      if (!revoked.has(id) && at(id) === 'paired') {
+        reported.set(id, 'paired')
+        return 'paired'
+      }
       revoked.add(id)
       return 'dropped'
     },

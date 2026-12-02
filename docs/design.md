@@ -728,7 +728,7 @@ first notification) and allowed it.
   one read back from a store, is sent nowhere, and its state is `gone`. A request that cannot be made fails with the
   transport's own words, and carries nothing of the failure, which may hold the secret. An answer the screen could
   not read leaves what happened at the service unknown, so the screen acts on none: it removes nothing and tells the
-  app nothing.
+  app nothing, and a test whose answer it could not read says the outcome is unknown, never that it reached no phone.
 - **The screen** (`alertsScreen`) keeps the pairing in the app's store, under the app's key and the service's name
   written apart, so a pairing and its secret never reach another service, and tells the app (`changed`) when it
   pairs and when it is gone. Its states:
