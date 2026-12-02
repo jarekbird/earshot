@@ -6,6 +6,7 @@ function fragile() {
   const held: (() => void)[] = []
   let arrived = () => {}
   const place = {
+    lasts: 'tests' as const,
     down: false,
     slow: false,
     failing: 0,
@@ -315,5 +316,130 @@ describe('webPlace', () => {
     vi.stubGlobal('localStorage', undefined)
     await expect(webPlace().read('pairing')).rejects.toThrow()
     await expect(webPlace().write('pairing', 'abc')).rejects.toThrow()
+  })
+})
+
+describe('the places a store keeps its copies in', () => {
+  const storage = () => {
+    const items = new Map<string, string>()
+    return { getItem: (key: string) => items.get(key) ?? null, setItem: (key: string, value: string) => void items.set(key, value) }
+  }
+  const even = () => {
+    const items = new Map<string, string>()
+    const bridge = {
+      refusing: false,
+      items,
+      getLocalStorage: async (key: string) => items.get(key) ?? '',
+      setLocalStorage: async (key: string, value: string) => !bridge.refusing && !!items.set(key, value),
+    }
+    return bridge
+  }
+
+  it('makes no store from the web view’s storage alone, which an installed Even Hub app can lose at each launch', () => {
+    // @ts-expect-error A store's first place lasts across launches.
+    expect(() => createStore([webPlace(storage())])).toThrow("A store's first place lasts across launches")
+  })
+
+  it('makes no store whose lasting place is not the first, also when the types are not asked', () => {
+    const places = [webPlace(storage()), evenPlace(even())] as unknown as [ReturnType<typeof evenPlace>]
+    expect(() => createStore(places)).toThrow("A store's first place lasts across launches")
+  })
+
+  it('makes a store of the Even app’s storage and the web view’s, as an app should', () => {
+    expect(() => createStore([evenPlace(even()), webPlace(storage())])).not.toThrow()
+  })
+
+  it('makes a store of a place of the app’s own that says it lasts across launches, and of a test’s place', () => {
+    const own: Place & { lasts: 'launches' } = { ...memoryPlace(), lasts: 'launches' }
+    expect(() => createStore([own])).not.toThrow()
+    expect(() => createStore([memoryPlace()])).not.toThrow()
+  })
+
+  it('keeps the places it was made with, whatever becomes of the list it was given', async () => {
+    const bridge = even()
+    const places: [ReturnType<typeof evenPlace>, Place] = [evenPlace(bridge), webPlace(storage())]
+    const store = createStore(places)
+    places.shift()
+    await store.set('pairing', 'abc')
+    expect(bridge.items.has('pairing')).toBe(true)
+  })
+
+  it('fails a save that only the web view’s storage took, since the next launch could find it gone', async () => {
+    const bridge = even()
+    const store = createStore([evenPlace(bridge), webPlace(storage())])
+    bridge.refusing = true
+    await expect(store.set('pairing', 'abc')).rejects.toThrow('No place that lasts across launches stored it.')
+  })
+
+  it('fails a removal the Even app’s storage did not take, so what it still holds is not taken for gone', async () => {
+    const bridge = even()
+    const web = storage()
+    await createStore([evenPlace(bridge), webPlace(web)]).set('secret', 'old')
+    bridge.refusing = true
+    await expect(createStore([evenPlace(bridge), webPlace(web)]).remove('secret')).rejects.toBeInstanceOf(StoreError)
+    bridge.refusing = false
+    expect(await createStore([evenPlace(bridge), webPlace(storage())]).get('secret')).toBe('old')
+  })
+
+  it('fails a removal the Even app’s storage did not take, though a test’s place beside it took it', async () => {
+    const bridge = even()
+    await createStore([evenPlace(bridge), memoryPlace()]).set('pairing', 'abc')
+    bridge.refusing = true
+    await expect(createStore([evenPlace(bridge), memoryPlace()]).remove('pairing')).rejects.toThrow('No place that lasts across launches')
+    bridge.refusing = false
+    expect(await createStore([evenPlace(bridge), memoryPlace()]).get('pairing')).toBe('abc')
+  })
+
+  it('leaves a save that failed out of the web view’s storage too, so no later read makes it last after all', async () => {
+    const bridge = even()
+    const web = storage()
+    await createStore([evenPlace(bridge), webPlace(web)]).set('secret', 'old')
+    bridge.refusing = true
+    await expect(createStore([evenPlace(bridge), webPlace(web)]).set('secret', 'new')).rejects.toBeInstanceOf(StoreError)
+    bridge.refusing = false
+    expect(await createStore([evenPlace(bridge), webPlace(web)]).get('secret')).toBe('old')
+    expect(await createStore([evenPlace(bridge), webPlace(storage())]).get('secret')).toBe('old')
+  })
+
+  it('reads the newest copy among the places that answer: one that holds an older copy answers alone with that', async () => {
+    const [first, second] = [fragile(), fragile()]
+    await createStore([first, second]).set('secret', 'old')
+    second.down = true
+    await createStore([first, second]).remove('secret')
+    second.down = false
+    first.down = true
+    expect(await createStore([first, second]).get('secret')).toBe('old')
+    first.down = false
+    expect(await createStore([first, second]).get('secret')).toBeNull()
+  })
+
+  it('takes a place that throws outright as one that failed, whatever else the others did', async () => {
+    const bridge = even()
+    const thrown = () => {
+      throw new Error('the adapter failed')
+    }
+    const broken: Place = { read: thrown, write: thrown }
+    const store = createStore([evenPlace(bridge), broken])
+    await store.set('pairing', 'example')
+    expect(await store.get('pairing')).toBe('example')
+    expect(await createStore([evenPlace(bridge)]).get('pairing')).toBe('example')
+  })
+
+  it('copies a change to the web view’s storage once one lasting place has it, without waiting for a slow one', async () => {
+    const bridge = even()
+    const slow = fragile()
+    slow.slow = true
+    const web = storage()
+    const own: Place & { lasts: 'launches' } = { read: slow.read, write: slow.write, lasts: 'launches' }
+    let done = false
+    const saving = createStore([evenPlace(bridge), own, webPlace(web)])
+      .set('pairing', 'abc')
+      .then(() => (done = true))
+    await slow.holding()
+    await vi.waitFor(() => expect(web.getItem('pairing') ?? '').toContain('abc'))
+    expect(done).toBe(false)
+    slow.release()
+    await saving
+    expect(done).toBe(true)
   })
 })

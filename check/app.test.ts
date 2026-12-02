@@ -93,4 +93,26 @@ describe('checking a built app', () => {
       'The build folder nowhere was not found. Build the app first.',
     ])
   })
+
+  it('reports each write the build makes to localStorage itself, by where it is and with nothing of what it holds', () => {
+    const root = project({
+      'dist/assets/app.js':
+        'localStorage.setItem("SYNTHETIC_PRIVATE_KEY", s);\nbridge.setLocalStorage("units", u); localStorage.SYNTHETIC_PRIVATE_NAME = 1; fetch("https://api.example.invalid/forecast")',
+    })
+    const lost =
+      "An installed Even Hub app's web storage can start empty at each launch, so what is kept there can be lost: keep what must last in a store, createStore([evenPlace(bridge), webPlace()])."
+    const { problems } = checkApp({ root })
+    expect(problems).toEqual([
+      `dist/assets/app.js:1:1 writes to localStorage. ${lost}`,
+      `dist/assets/app.js:2:37 writes to localStorage. ${lost}`,
+    ])
+    expect(problems.join(' ')).not.toContain('SYNTHETIC')
+  })
+
+  it('passes a build that only reads what an older build left in web storage, to move it', () => {
+    const root = project({
+      'dist/assets/app.js': 'store.set("pairing", localStorage.getItem("pairing")); fetch("https://api.example.invalid/forecast")',
+    })
+    expect(checkApp({ root }).problems).toEqual([])
+  })
 })
