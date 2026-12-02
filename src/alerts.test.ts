@@ -698,10 +698,11 @@ it('shows any address it takes whole on one row of the lens, even in its widest 
   expect(wrapText(path, SCREEN_WIDTH)).toHaveLength(1)
 })
 
-it('shows an address with its https, and none with a port, since a browser opens some ports not at all', () => {
+it('shows an address with its https, and none with a port other than https’s own, since a browser opens some ports not at all', () => {
   expect(shownAddress('https://Phone.Example/pair')).toBe('https://phone.example/pair')
   expect(shownAddress('https://earshot.example-host.dev/')).toBe('https://earshot.example-host.dev')
-  for (const port of ['https://phone.example:25/', 'https://phone.example:8443/pair', 'https://phone.example:443/'])
+  expect(shownAddress('https://phone.example:443/setup')).toBe('https://phone.example/setup')
+  for (const port of ['https://phone.example:25/', 'https://phone.example:8443/pair', 'https://phone.example:0443/'])
     expect(shownAddress(port)).toBeNull()
 })
 

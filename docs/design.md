@@ -774,7 +774,8 @@ first notification) and allowed it.
   get it on the screen that shows the code, under the code: the service names its phone app's address with a code
   (`phoneAppAt`, its `https` URL), and the phone app walks the rest, from the Home Screen to the Even app's
   notification list. So an app adds the alerts screen and writes no setup steps of its own. The address comes from the
-  service, not from the app's build, so a new address for the phone app reaches every app without one rebuilding. The
+  service, not from the app's build, so a new address for the phone app reaches every app without one rebuilding, as long as the service still
+  answers at the address each app was built with and gives the new phone app address there. The
   way considered to have no code at all, pairing by the Even user's id or the glasses' serial number that every app
   can read, is not taken: neither proves who asks, so anyone who knew a wearer's id could pair their own phone with it
   and receive that wearer's alerts.
@@ -792,7 +793,9 @@ first notification) and allowed it.
   shown, and the code still is. `earshotCloud` refuses a code with such an address (E14), so a custom transport shows
   the code without it where the hosted one shows the service's failure instead; Earshot Cloud refuses such an address
   at start, so it never sends one. A code with no address is still a code: the screen shows the first two lines only,
-  as before. The hosted service's address was made short enough by naming its Worker `earshot`.
+  as before. The hosted service's address was made short enough by naming its Worker `earshot`; the Worker at the old
+  address runs the same service on the same database, so an app built with the old address is answered with the new
+  phone app address, and its saved pairing stays under the service name it had.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
   with the name of its service, the name of the phone app its codes are typed into, and how often a code may be
   checked (`checkMs`, three seconds unless it says). The service name is a namespace: the screen hands a pairing kept
