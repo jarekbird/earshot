@@ -21,6 +21,7 @@ export type PairingState = 'waiting' | 'paired' | 'expired' | 'gone'
 export interface Alerts {
   readonly service: string
   readonly phoneApp: string
+  readonly checkMs?: number
   pair(life?: Lifetime): Promise<PairingCode>
   state(pairing: Pairing, life?: Lifetime): Promise<PairingState>
   drop(pairing: Pairing, life?: Lifetime): Promise<'dropped' | 'paired'>
@@ -60,6 +61,7 @@ export interface AlertsScreenOptions {
 }
 
 export const CHECK_MS = 3_000
+const LONGEST_WAIT_MS = 2 ** 31 - 1
 const KEY = 'earshot.alerts'
 const WORDS: Omit<AlertsWords, 'waiting'> = {
   title: 'Alerts',
@@ -89,84 +91,70 @@ type Shown =
   | { kind: 'expired' }
   | { kind: 'failed' }
 
-interface Loose extends Pairing {
-  revoke: boolean
-}
-
-interface Kept {
-  current: Pairing | null
-  loose: Loose[]
-}
-
 interface Watcher {
   redraw: () => void
+  alerts: Alerts
+  changed: (id: string | null) => unknown
 }
 
-type Saved = 'saved' | 'stale' | 'failed'
-
-function pairingOf(given: unknown): Pairing | null {
-  const { id, secret } = (given ?? {}) as Partial<Pairing>
-  return typeof id === 'string' && id && typeof secret === 'string' && secret ? { id, secret } : null
-}
-
-function read(saved: string | null): Kept {
-  if (saved === null) return { current: null, loose: [] }
+function kept(saved: string | null): Pairing | null {
+  if (saved === null) return null
   try {
-    const { current, loose } = JSON.parse(saved) as { current?: unknown; loose?: unknown }
-    return {
-      current: pairingOf(current),
-      loose: Array.isArray(loose)
-        ? loose.flatMap(one => {
-            const pairing = pairingOf(one)
-            return pairing ? [{ ...pairing, revoke: (one as Partial<Loose>).revoke !== false }] : []
-          })
-        : [],
-    }
+    const { id, secret } = JSON.parse(saved) as Partial<Pairing>
+    return typeof id === 'string' && id && typeof secret === 'string' && secret ? { id, secret } : null
   } catch {
-    return { current: null, loose: [] }
+    return null
   }
 }
 
 class Place {
   shown: Shown = { kind: 'asking' }
-  unpairing = false
-  readonly #watchers = new Set<Watcher>()
+  unpairing: Pairing | null = null
+  readonly #watchers: Watcher[] = []
   #life: Lifetime | undefined
   #attempt: Lifetime | undefined
   #turn: Promise<unknown> = Promise.resolve()
   #told: Promise<unknown> = Promise.resolve()
   #rounds = 0
   #saved = 0
+  #last: Watcher
 
   constructor(
     readonly store: Store,
     readonly where: string,
-    public alerts: Alerts,
-    public changed: (id: string | null) => unknown,
-  ) {}
+    first: Watcher,
+  ) {
+    this.#last = first
+  }
 
-  watch(life: Lifetime, watcher: Watcher): void {
-    this.#watchers.add(watcher)
-    if (!this.#life) {
-      this.#life = new Lifetime()
-      this.shown = { kind: 'asking' }
-      void this.load().catch(() => {})
-    }
-    life.own(() => {
-      this.#watchers.delete(watcher)
-      if (this.#watchers.size) return
-      this.#life?.end()
-      this.#life = undefined
-      this.#attempt = undefined
-    })
+  get alerts(): Alerts {
+    return this.#last.alerts
   }
 
   get paired(): Pairing | null {
     return this.shown.kind === 'paired' ? this.shown.pairing : null
   }
 
-  show(life: Lifetime, next: Shown): void {
-    if (life.ended) return
+  watch(life: Lifetime, watcher: Watcher): void {
+    this.#watchers.push(watcher)
+    this.#last = watcher
+    if (!this.#life) {
+      this.#life = new Lifetime()
+      this.shown = { kind: 'asking' }
+      void this.load().catch(() => {})
+    }
+    life.own(() => {
+      this.#watchers.splice(this.#watchers.indexOf(watcher), 1)
+      this.#last = this.#watchers[this.#watchers.length - 1] ?? this.#last
+      if (this.#watchers.length) return
+      this.#life?.end()
+      this.#life = undefined
+      this.#attempt = undefined
+    })
+  }
+
+  #show(life: Lifetime | undefined, next: Shown): void {
+    if (!life || life.ended) return
     this.shown = next
     for (const watcher of this.#watchers) watcher.redraw()
   }
@@ -184,124 +172,59 @@ class Place {
   }
 
   #tell(id: string | null): void {
-    const changed = this.changed
+    const { changed } = this.#last
     this.#told = this.#told.then(() => changed(id)).catch(() => {})
   }
 
-  async #kept(): Promise<Kept> {
-    return read(await this.store.get(this.where))
-  }
-
-  async #keep(kept: Kept): Promise<void> {
-    if (!kept.current && !kept.loose.length) await this.store.remove(this.where)
-    else await this.store.set(this.where, JSON.stringify(kept))
-  }
-
-  #loosen(pairing: Pairing, revoke: boolean): Promise<void> {
+  #commit(pairing: Pairing, round: number): Promise<boolean> {
     return this.#inTurn(async () => {
-      const kept = await this.#kept()
-      if (kept.current?.id === pairing.id || kept.loose.some(one => one.id === pairing.id)) return
-      await this.#keep({ ...kept, loose: [...kept.loose, { id: pairing.id, secret: pairing.secret, revoke }] })
-    })
-  }
-
-  #settle(pairing: Pairing): Promise<void> {
-    return this.#inTurn(async () => {
-      const kept = await this.#kept()
-      await this.#keep({ ...kept, loose: kept.loose.filter(one => one.id !== pairing.id) })
-    })
-  }
-
-  async #revoke(pairing: Pairing): Promise<void> {
-    await this.#loosen(pairing, true).catch(() => {})
-    try {
-      await this.alerts.unpair(pairing)
-    } catch {
-      return
-    }
-    await this.#settle(pairing).catch(() => {})
-  }
-
-  #commit(pairing: Pairing, round: number): Promise<Saved> {
-    return this.#inTurn(async () => {
-      if (round < this.#saved) return 'stale' as const
-      let before: Pairing | null
-      try {
-        const kept = await this.#kept()
-        before = kept.current
-        const loose = kept.loose.filter(one => one.id !== pairing.id)
-        await this.#keep({
-          current: pairing,
-          loose: before && before.id !== pairing.id ? [...loose, { id: before.id, secret: before.secret, revoke: true }] : loose,
-        })
-      } catch {
-        return 'failed' as const
-      }
+      if (round < this.#saved) return { saved: false, before: null }
+      const before = kept(await this.store.get(this.where))
+      await this.store.set(this.where, JSON.stringify(pairing))
       this.#saved = round
       this.#tell(pairing.id)
-      if (before && before.id !== pairing.id) void this.#unpairLoose(before)
-      return 'saved' as const
-    }).then(saved => {
-      if (saved !== 'saved') void this.#revoke(pairing)
-      else this.#adopt(pairing)
-      return saved
-    })
-  }
-
-  async #unpairLoose(pairing: Pairing): Promise<void> {
-    try {
-      await this.alerts.unpair(pairing)
-    } catch {
-      return
-    }
-    await this.#settle(pairing).catch(() => {})
+      return { saved: true, before: before?.id === pairing.id ? null : before }
+    }).then(
+      ({ saved, before }) => {
+        if (before) this.alerts.unpair(before).catch(() => {})
+        if (!saved) {
+          this.alerts.unpair(pairing).catch(() => {})
+          return false
+        }
+        this.#adopt(pairing)
+        return true
+      },
+      () => {
+        this.alerts.unpair(pairing).catch(() => {})
+        return false
+      },
+    )
   }
 
   #adopt(pairing: Pairing): void {
-    const life = this.#life
-    if (!life || this.paired?.id === pairing.id) return
-    if (this.shown.kind === 'waiting' && this.shown.code.pairing.id === pairing.id) return this.show(life, { kind: 'paired', pairing })
-    this.#attempt?.end()
-    this.#attempt = undefined
-    this.show(life, { kind: 'paired', pairing })
+    if (!this.#life || this.paired?.id === pairing.id) return
+    if (this.shown.kind !== 'waiting' || this.shown.code.pairing.id !== pairing.id) {
+      this.#attempt?.end()
+      this.#attempt = undefined
+    }
+    this.#show(this.#life, { kind: 'paired', pairing })
   }
 
-  #forget(pairing: Pairing): Promise<boolean> {
+  #forget(pairing: Pairing): Promise<void> {
     return this.#inTurn(async () => {
-      const kept = await this.#kept().catch(() => null)
-      if (kept && kept.current?.id !== pairing.id) return false
-      if (kept) await this.#keep({ ...kept, current: null }).catch(() => {})
+      const now = kept(await this.store.get(this.where).catch(() => null))
+      if (now && now.id !== pairing.id) return
+      await this.store.remove(this.where).catch(() => {})
       this.#tell(null)
-      return true
     })
   }
 
   async #abandon(code: PairingCode, round: number): Promise<void> {
-    const state = await this.alerts.drop(code.pairing).catch(() => null)
-    if (state === null) await this.#loosen(code.pairing, false).catch(() => {})
-    else if (state === 'paired') await this.#commit(code.pairing, round)
-  }
-
-  async #reconcile(kept: Kept): Promise<void> {
-    for (const { revoke, ...pairing } of kept.loose) {
-      if (revoke) {
-        await this.#unpairLoose(pairing)
-        continue
-      }
-      const state = await this.alerts.state(pairing).catch(() => null)
-      if (state === null) continue
-      if (state !== 'paired') {
-        await this.#settle(pairing).catch(() => {})
-        continue
-      }
-      const now = await this.#kept().catch(() => null)
-      if (now && !now.current) await this.#commit(pairing, this.#saved)
-      else await this.#unpairLoose(pairing)
-    }
+    if ((await this.alerts.drop(code.pairing).catch(() => null)) === 'paired') await this.#commit(code.pairing, round)
   }
 
   #waitFor(life: Lifetime, code: PairingCode, round: number): void {
-    this.show(life, { kind: 'waiting', code })
+    this.#show(life, { kind: 'waiting', code })
     let settled = false
     let checking = false
     life.own(() => {
@@ -310,13 +233,17 @@ class Place {
     const settle = () => {
       settled = true
       timer.cancel()
-      deadline.cancel()
     }
     const expire = () => {
       if (settled) return
       settle()
-      this.show(life, { kind: 'expired' })
+      this.#show(life, { kind: 'expired' })
       void this.#abandon(code, round).catch(() => {})
+    }
+    const deadline = () => {
+      const left = code.expiresAt - Date.now()
+      if (left <= 0) return expire()
+      life.timeout(deadline, Math.min(left, LONGEST_WAIT_MS))
     }
     const check = async () => {
       if (settled) return
@@ -333,25 +260,23 @@ class Place {
       }
       if (state === 'waiting' || settled) return
       settle()
-      if (state !== 'paired') return this.show(life, { kind: 'expired' })
-      const saved = await this.#commit(code.pairing, round)
-      if (saved === 'failed') this.show(life, { kind: 'failed' })
-      else if (saved === 'stale') void this.load()
+      if (state !== 'paired') return this.#show(life, { kind: 'expired' })
+      if (!(await this.#commit(code.pairing, round)) && this.shown.kind === 'waiting') this.#show(life, { kind: 'failed' })
     }
-    const timer = life.interval(() => void check(), CHECK_MS)
-    const deadline = life.timeout(expire, Math.max(0, code.expiresAt - Date.now()))
+    const timer = life.interval(() => void check(), this.alerts.checkMs ?? CHECK_MS)
+    deadline()
   }
 
   async ask(): Promise<void> {
     const life = this.#begin()
     if (!life) return
     const round = ++this.#rounds
-    this.show(life, { kind: 'asking' })
+    this.#show(life, { kind: 'asking' })
     let code: PairingCode
     try {
       code = await this.alerts.pair()
     } catch {
-      return this.show(life, { kind: 'failed' })
+      return this.#show(life, { kind: 'failed' })
     }
     if (life.ended) return void this.#abandon(code, round).catch(() => {})
     this.#waitFor(life, code, round)
@@ -360,33 +285,30 @@ class Place {
   async load(): Promise<void> {
     const life = this.#begin()
     if (!life) return
-    let kept: Kept
+    let pairing: Pairing | null
     try {
-      kept = await life.guard(this.#kept())
+      pairing = kept(await life.guard(this.store.get(this.where)))
     } catch {
-      return this.show(life, { kind: 'failed' })
+      return this.#show(life, { kind: 'failed' })
     }
-    void this.#reconcile(kept).catch(() => {})
-    const pairing = kept.current
     if (!pairing) return this.ask()
-    this.show(life, { kind: 'paired', pairing })
-    let state: PairingState | null = null
+    this.#show(life, { kind: 'paired', pairing })
+    let state: PairingState
     try {
       state = await life.guard(this.alerts.state(pairing, life))
     } catch {
       return
     }
-    if (state === 'paired') {
-      const still = await this.#inTurn(async () => {
-        const now = await this.#kept().catch(() => null)
-        if (now?.current?.id !== pairing.id) return false
-        this.#tell(pairing.id)
-        return true
-      })
-      if (!still && !life.ended) await this.load()
-      return
-    }
-    await this.#forget(pairing).catch(() => false)
+    const found = pairing
+    const still = await this.#inTurn(async () => {
+      if (kept(await this.store.get(this.where).catch(() => null))?.id !== found.id) return false
+      if (state === 'paired') this.#tell(found.id)
+      return true
+    })
+    if (life.ended) return
+    if (!still) return this.load()
+    if (state === 'paired') return
+    await this.#forget(found)
     if (!life.ended) await this.ask()
   }
 
@@ -400,40 +322,39 @@ class Place {
     } catch {
       if (life.ended) return
     }
-    if (this.paired?.id === pairing.id) this.show(life, { kind: 'paired', pairing, tested: sent })
+    if (this.paired?.id === pairing.id) this.#show(life, { kind: 'paired', pairing, tested: sent })
   }
 
   async unpair(pairing: Pairing, failed: string): Promise<void> {
-    const life = this.#life
-    if (!life || this.unpairing || this.paired?.id !== pairing.id) return
-    this.unpairing = true
+    if (this.unpairing || this.paired?.id !== pairing.id) return
+    this.unpairing = pairing
     this.#attempt?.end()
     try {
       await this.alerts.unpair(pairing)
     } catch {
-      this.unpairing = false
-      if (life.ended) return
-      throw new Error(failed)
+      this.unpairing = null
+      if (this.#life && this.paired?.id === pairing.id) throw new Error(failed)
+      return
     }
-    await this.#forget(pairing).catch(() => false)
-    this.unpairing = false
-    if (!life.ended && this.paired?.id === pairing.id) await this.ask()
+    await this.#forget(pairing)
+    this.unpairing = null
+    if (this.paired?.id === pairing.id) await this.ask()
   }
 }
 
 const PLACES = new WeakMap<Store, Map<string, Place>>()
 
-function placeOf(store: Store, where: string, alerts: Alerts, changed: (id: string | null) => unknown): Place {
+function placeOf(store: Store, where: string, first: Watcher): Place {
   const places = PLACES.get(store) ?? new Map<string, Place>()
   PLACES.set(store, places)
-  const place = places.get(where) ?? new Place(store, where, alerts, changed)
+  const place = places.get(where) ?? new Place(store, where, first)
   places.set(where, place)
   return place
 }
 
 export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = KEY, words: given }: AlertsScreenOptions): Screen {
   const words: AlertsWords = { ...WORDS, waiting: `Open ${alerts.phoneApp} on your phone and type`, ...given }
-  const place = placeOf(store, JSON.stringify([key, alerts.service]), alerts, changed)
+  const place = placeOf(store, JSON.stringify([key, alerts.service]), { redraw, alerts, changed })
 
   const newCode = action({
     id: 'new-code',
@@ -453,23 +374,30 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
     run: () => place.test(),
   })
 
+  let made = 0
   const unpairs = new Map<string, Action>()
+  const notPaired = action({
+    id: 'unpair',
+    say: words.unpair,
+    risk: 'confirm',
+    hint: words.unpairHint,
+    blocked: () => words.notPaired,
+    run: () => {},
+  })
   const unpairOf = (pairing: Pairing | null): Action => {
-    const id = pairing?.id ?? ''
-    const made =
-      unpairs.get(id) ??
-      action({
-        id: 'unpair',
-        say: words.unpair,
-        risk: 'confirm',
-        hint: words.unpairHint,
-        blocked: () => (!pairing || place.paired?.id !== pairing.id ? words.notPaired : place.unpairing ? words.unpairing : null),
-        run: async () => {
-          if (pairing) await place.unpair(pairing, words.unpairFailed)
-        },
-      })
-    unpairs.set(id, made)
-    return made
+    if (!pairing) return notPaired
+    const known = unpairs.get(pairing.id)
+    if (known) return known
+    const fresh = action({
+      id: `unpair-${++made}`,
+      say: words.unpair,
+      risk: 'confirm',
+      hint: words.unpairHint,
+      blocked: () => (place.paired?.id !== pairing.id ? words.notPaired : place.unpairing ? words.unpairing : null),
+      run: () => place.unpair(pairing, words.unpairFailed),
+    })
+    unpairs.set(pairing.id, fresh)
+    return fresh
   }
 
   const body = (shown: Shown): string => {
@@ -492,30 +420,30 @@ export function alertsScreen({ alerts, store, redraw, changed = () => {}, key = 
     actions: () => [newCode, test, unpairOf(place.paired)],
     view: () => text({ title: words.title, body: body(place.shown) }),
     context: () => words.context,
-    enter: life => {
-      place.alerts = alerts
-      place.changed = changed
-      place.watch(life, { redraw })
-    },
+    enter: life => place.watch(life, { redraw, alerts, changed }),
   }
 }
 
+let scripts = 0
+
 export function scriptedAlerts(states: readonly PairingState[]): Alerts {
+  const script = ++scripts
   const asked = new Map<string, number>()
   const revoked = new Set<string>()
   let made = 0
-  const at = (id: string) => states[Math.min(asked.get(id) ?? 0, states.length - 1)] ?? 'gone'
+  const at = (id: string) => (asked.has(id) ? (states[Math.min(asked.get(id)!, states.length - 1)] ?? 'gone') : 'gone')
   return {
-    service: 'scripted',
+    service: `scripted ${script}`,
     phoneApp: 'Earshot',
     async pair() {
-      const id = `pair_scripted_${++made}`
+      const id = `pair_scripted_${script}_${++made}`
+      asked.set(id, 0)
       return { pairing: { id, secret: 'scripted' }, code: '12345678', display: '1234 5678', expiresAt: Date.now() + 600_000 }
     },
     async state({ id }) {
-      if (revoked.has(id)) return 'gone'
+      if (revoked.has(id) || !asked.has(id)) return 'gone'
       const state = at(id)
-      asked.set(id, (asked.get(id) ?? 0) + 1)
+      asked.set(id, asked.get(id)! + 1)
       return state
     },
     async drop({ id }) {

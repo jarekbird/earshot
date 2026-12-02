@@ -692,77 +692,74 @@ first notification) and allowed it.
 
 - **Every app that adopts Earshot gets it at once.** The other way considered, a card drawn by whichever Earshot app
   is in front, pays off only once one wearer runs several Earshot apps.
-- **Pairing is a code.** The glasses app asks the service for a pairing and shows its eight digits; the wearer types
-  them into Earshot on the phone. The pairing's `id` is what the app's server sends alerts to, with the server key
-  the service gave the app, and it is all the app is told (`changed`); the pairing's `secret` stays with the screen
-  and the app's store, to ask after the pairing, test it and remove it. Two unlike apps use it alike: one that watches a price and one that runs a long job each open the screen once,
-  hand the `id` to their server, and their server alerts when its own work says so. What an alert says, and when, is
-  the app's: Earshot only pairs.
+- **Pairing is a code.** The glasses app asks the service for a pairing and shows its code; the wearer types it into
+  the phone app. The pairing's `id` is what the app's server sends alerts to, with the server key the service gave
+  the app, and it is all the app is told (`changed`); the pairing's `secret` stays with the screen and the app's
+  store, to ask after the pairing, test it and remove it. Two unlike apps use it alike: one that watches a price and
+  one that runs a long job each open the screen once, hand the `id` to their server, and their server alerts when
+  its own work says so. What an alert says, and when, is the app's: Earshot only pairs.
+- **The phone is where a pairing is seen and ended.** The phone app lists every app it is paired with, and the
+  wearer can remove any of them there. A phone has one pairing of each app: typing a new code of an app it is
+  paired with replaces the old pairing, at the service, in the same step. So a pairing the glasses lost track of,
+  through a failure they could not see the end of, is never hidden and never stays: the wearer sees it, and pairing
+  again ends it. The glasses do not keep a list of such pairings to settle later; that was built and taken out
+  (review of the slice, round 5), because each way of settling them raced with the screen.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
-  the name of its service, and the name of the phone app its codes are typed into, which the screen names. `drop` removes a pairing only while no phone has typed its code, in one step at the
-  service, so a code left behind can never take a pairing the phone just made with it. The screen keeps a pairing
-  under the app's key and that name, written apart so that no two of them read the same, so a pairing and its secret never reach another
-  service, and a demo with the stand-in never touches a real pairing.
-  `earshotCloud` (`src/cloud`, the third folder that may open a connection) is the hosted service's;
-  `scriptedAlerts` stands in for it in tests and demos (E4). The app names the service's address and its own public
-  id; Earshot holds neither. The secret travels in a header, and only to a service named with `https`, plain only
-  on the same device, with the address check the relay's transports use. A redirect is followed nowhere.
+  with the name of its service, the name of the phone app its codes are typed into (which the screen names), and
+  how often a code may be checked (`checkMs`, three seconds unless it says). A code may come with the form to show it
+  in (`display`). `drop` removes a pairing only while no phone has typed its code, in one step at the service, so a
+  code left behind can never take a pairing the phone just made with it. `earshotCloud` (`src/cloud`, the third
+  folder that may open a connection) is the hosted service's; `scriptedAlerts` stands in for it in tests and demos
+  (E4), as a service of its own each time, answering only for pairings it gave. The app names the service's address
+  and its own public id, which `earshotCloud` checks is one; Earshot holds neither. The secret travels in a header,
+  and only to a service named with `https`, plain only on the same device, with the address check the relay's
+  transports use. A redirect is followed nowhere.
 - **What the service answers is read in full or not at all (E14).** A state it does not name, a code that is not
-  eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, or a time that never
-  comes, is no answer: a check that gets one fails, and asking for a code that gets one fails. A pairing that could
-  not have come from the service, as one read back from a store, is sent nowhere. A request that cannot be made fails
-  with the transport's own words, and carries nothing of the failure, which may hold the secret.
-- **The screen** (`alertsScreen`) keeps the pairing in the app's store and tells the app (`changed`) when it pairs
-  and when it is gone. Its states:
+  eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, a time that never
+  comes, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
+  one read back from a store, is sent nowhere, and its state is `gone`. A request that cannot be made fails with the
+  transport's own words, and carries nothing of the failure, which may hold the secret. An answer the screen could
+  not read leaves what happened at the service unknown, so the screen acts on none: it removes nothing and tells the
+  app nothing.
+- **The screen** (`alertsScreen`) keeps the pairing in the app's store, under the app's key and the service's name
+  written apart, so a pairing and its secret never reach another service, and tells the app (`changed`) when it
+  pairs and when it is gone. Its states:
 
-  | State   | Shows                                  | Goes on to                                                |
-  | ------- | -------------------------------------- | --------------------------------------------------------- |
-  | asking  | Getting a code…                        | waiting with the code, or failed                          |
-  | waiting | Open Earshot on your phone and type it | paired, or expired when the service says the code ran out |
-  | paired  | Alerts from this app reach your phone  | asking, after Unpair or when the phone removed it         |
-  | expired | The code ran out                       | asking, on New code                                       |
-  | failed  | The alerts service did not answer      | asking, on New code                                       |
+  | State   | Shows                                  | Goes on to                                        |
+  | ------- | -------------------------------------- | ------------------------------------------------- |
+  | asking  | Getting a code…                        | waiting with the code, or failed                  |
+  | waiting | Open Earshot on your phone and type it | paired, or expired when the code's time has come  |
+  | paired  | Alerts from this app reach your phone  | asking, after Unpair or when the phone removed it |
+  | expired | The code ran out                       | asking, on New code                               |
+  | failed  | The alerts service did not answer      | asking, on New code                               |
 
-  A screen with a kept pairing opens on paired, tells the app its id again, and asks the service once whether the
-  pairing is still there. A check that fails while waiting is let go: the next one, three seconds on, may reach the
-  service. A code says it ran out at the very time the service gave, whether or not the service answers.
-
-- **Each step of the screen runs in a lifetime of its own (E7).** Asking for a code, waiting for it and checking a
-  kept pairing each end when the next begins, so a late answer about a pairing that was replaced touches nothing.
-  What the wearer has done is kept whatever the screen does next: a pairing the phone made is saved and given to the
-  app even when the screen was left before the screen saw it, and the app hears `null` only once the service has
-  removed a pairing. Each asking for a code is numbered. Writes to the store take turns, and a step that was left
-  behind writes only where it still owns the place: a pairing is saved unless one from a later asking has been
-  saved (that one is the wearer's newer choice, and the late one is unpaired), a pairing that replaces another in
-  the store unpairs the other, and a removal removes only the pairing it was for. A pairing whose end the service
-  could not be told of is kept in the store beside the current one, with what is to become of it: one to unpair (a
-  pairing replaced or found too late) is unpaired once the service answers again, and a code left behind that could
-  not be dropped is asked after then, and taken up if a phone typed it and nothing else is paired, else unpaired.
-  So the glasses never lose the secret of a pairing that may still be live. A kept pairing is told to the app
-  only once the service says it is paired, and only while the store still holds it. The app is told one change at a time, in the order they happened, and the
-  screen waits for what `changed` returns before the next; what it throws or rejects with is the app's, and changes
-  nothing of the pairing. A step that cannot read the service's answer changes nothing at the service (E14), and an
-  unpair counts only when the service says the pairing is removed.
-- **One state for each store and key.** Every alerts screen on the same store, key and service, a screen opened
-  over itself or a new one made at each opening, shows one state, kept in one place with one code and one set of
-  checks. Its work starts with the first showing and ends with the last (E7). So a showing under another shows what
-  happened over it when it comes back. A pairing that turns out to have been made, by a code left behind or one
-  that ran out, is shown at once, and a newer code nobody typed is dropped. A second Unpair waits for the first, and
-  Unpair is offered for the pairing on show: one offered for a pairing that has since been replaced runs nothing
-  (E5). Every input is an
-  action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
+  A screen with a kept pairing opens on paired and asks the service once whether the pairing is still there; only
+  when it says so is the app told the id again. A check that fails while waiting is let go: the next one may reach
+  the service. A code runs out at the very time the service gave, whether or not the service answers. Every input
+  is an action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
   nothing is paired, and Unpair asks first (E21).
 
-- **What the screen starts ends with it (E7).** Leaving it stops the checks and drops the code: a phone that typed
-  it keeps its pairing, and a code nobody typed cannot pair a phone after the wearer has gone. A code the service
-  gives only after the screen was left is dropped too; asking for one is not cut short, so its answer comes and can
-  be dropped. When the service cannot be reached, the code runs out there in ten minutes. A new code drops the one
-  before, and a code that ran out on the glasses is dropped as well, so a phone that typed it just in time keeps it.
-- **A failure says only the screen's own words.** An unpair the service refused fails with the screen's words and
-  nothing of the transport's error, which may hold the secret; once the screen is gone it says nothing.
+- **One state for each store and key.** Every alerts screen on the same store, key and service, a screen opened
+  over itself or a new one made at each opening, shows one state, with one code and one set of checks. Its work
+  starts with the first showing and ends with the last (E7), and the app is told through the screen on top. So a
+  showing under another shows what happened over it when it comes back. Asking for a code, waiting for it and
+  checking a kept pairing each end when the next begins. Writes to the store take turns, and each asking is
+  numbered: a pairing found late (a code left behind or run out, which the phone typed in time) is saved and shown
+  at once, unless one from a later asking was saved already, in which case it is unpaired; a newer code nobody typed
+  is then dropped. A pairing that replaces another in the store unpairs the other, and a removal removes only the
+  pairing it was for. The app is told one change at a time, in order, and the screen waits for what `changed`
+  returns before the next; what it throws or rejects with is the app's, and changes nothing of the pairing.
+- **Unpair is for the pairing on show.** It is offered under a name of that pairing alone, so a choice made for one,
+  by touch or by voice, runs on no other (E5). A second Unpair waits for the first, and an unpair that finishes after
+  the screen was left and opened again still brings it to a new code. One the service refused says only the screen's
+  own words, and nothing once the screen is gone.
+- **What the screen starts ends with it (E7).** Leaving it stops the checks and drops the code: a phone that typed it
+  keeps its pairing, and a code nobody typed cannot pair a phone after the wearer has gone. A code the service gives
+  only after the screen was left is dropped too; asking for one is not cut short, so its answer comes and can be
+  dropped. When the service cannot be reached, the code runs out there in ten minutes.
 - **The code is on the glasses**, so `trace` writes it to the console with each frame, as it writes what live speech
   heard: a trace writes all the glasses show, which is what the simulator tests read the code from. So it is for a
-  build for tests only, as the README says; the example's packed build writes no frames.
+  build for tests only, as the README says (Jarek, 2026-12-01).
 - **A test is fixed words.** The service pushes "Alerts from this app reach your phone." under the app's name, three
   a minute, so a glasses app with no server can check the way, and the test can say nothing else.
 - Not tried yet: the Even app's web view reaching the service (the service answers any page's first check, as the

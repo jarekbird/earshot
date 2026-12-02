@@ -81,6 +81,7 @@ const alerts: Alerts | undefined = scriptedStates
 const pairingNote = document.getElementById('pairing')!
 const paired = (id: string | null) => {
   pairingNote.textContent = id ? `Paired. A server sends this app's alerts to ${id}.` : 'Not paired.'
+  if (EARSHOT_TRACE) console.info(pairingNote.textContent)
 }
 
 const life = new Lifetime()

@@ -30,6 +30,7 @@ describe("the alerts service's address and the app's id there, as the example's 
   it('takes an https address and an app id, and no alerts at all when no address is given', () => {
     expect(cloud('https://alerts.example/', 'app_Trader-1')).toEqual({ host: 'https://alerts.example', app: 'app_Trader-1' })
     expect(cloud(undefined, undefined)).toEqual({ host: '', app: '' })
+    expect(cloud('https://alerts.example', `app_${'a'.repeat(64)}`).app).toHaveLength(68)
     expect(cloud('', 'app_unused')).toEqual({ host: '', app: '' })
   })
 
@@ -41,7 +42,7 @@ describe("the alerts service's address and the app's id there, as the example's 
     },
   )
 
-  it.each([undefined, '', 'build-marker', 'app_build marker'])(
+  it.each([undefined, '', 'build-marker', 'app_build marker', `app_${'a'.repeat(65)}`])(
     'refuses an address with the app id %j, since no pairing could be asked for',
     app => {
       expect(() => cloud('https://alerts.example', app)).toThrow('EARSHOT_CLOUD_APP is')

@@ -30,7 +30,7 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
     sealed: 'Alerts carry a pairing secret, so their service is named with https.',
   })
   const base = `${service.origin}${service.pathname.replace(/\/+$/, '')}`
-  if (!APP.test(app)) throw new Error("earshotCloud takes the app's public id: app_ and letters, digits, _ or -.")
+  if (!APP.test(app)) throw new Error("earshotCloud takes the app's public id: app_ and up to 64 letters, digits, _ or -.")
 
   const call = async (method: string, path: string, life: Lifetime | undefined, secret?: string, body?: unknown) => {
     const timeout = AbortSignal.timeout(TIMEOUT_MS)
