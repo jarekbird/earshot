@@ -611,6 +611,45 @@ it('says where to get the phone app in the words the app gave, with the phone ap
   expect(view?.kind === 'text' && view.body).toBe('Tape le code dans Earshot\n1234 5671\nPas encore Earshot ? Ouvre https://alerts.example')
 })
 
+it('keeps its own words for a word the app left undefined, so the code is still shown', async () => {
+  const { alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  const withAddress: Alerts = { ...alerts, pair: async life => ({ ...(await alerts.pair(life)), phoneAppAt: 'https://alerts.example' }) }
+  router.open(
+    alertsScreen({
+      alerts: withAddress,
+      store: createStore([memoryPlace()]),
+      redraw: () => {},
+      words: { noPhoneApp: undefined, title: undefined },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && [view.title, view.body]).toEqual([
+    'Alerts',
+    'Open Earshot on your phone and type\n1234 5671\nNo Earshot yet? On your phone, open https://alerts.example',
+  ])
+})
+
+it('says where to get the phone app in its own words when the app translated only the others, until it adds noPhoneApp', async () => {
+  const { alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  const withAddress: Alerts = { ...alerts, pair: async life => ({ ...(await alerts.pair(life)), phoneAppAt: 'https://alerts.example' }) }
+  router.open(
+    alertsScreen({
+      alerts: withAddress,
+      store: createStore([memoryPlace()]),
+      redraw: () => {},
+      words: { waiting: 'Tape le code dans Earshot' },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe(
+    'Tape le code dans Earshot\n1234 5671\nNo Earshot yet? On your phone, open https://alerts.example',
+  )
+})
+
 it('says a code ran out at the very time the service gave, between two checks', async () => {
   const { world, open, shown, settle } = start()
   world.shortLived = true

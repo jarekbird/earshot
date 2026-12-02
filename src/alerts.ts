@@ -391,7 +391,7 @@ function placeOf(store: Store, where: string, first: Watcher): Place {
 }
 
 export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words: given }: AlertsScreenOptions): Screen {
-  const words = { ...WORDS, ...given }
+  const words = { ...WORDS, ...Object.fromEntries(Object.entries(given ?? {}).filter(([, word]) => word !== undefined)) }
   const waiting = (phoneApp: string) => {
     const told = given?.waiting
     return typeof told === 'function' ? told(phoneApp) : (told ?? `Open ${phoneApp} on your phone and type`)

@@ -798,8 +798,9 @@ first notification) and allowed it.
   still sends the page's `Origin` to a service on another origin, as it must for any such request.
 - **What the service answers is read in full or not at all (E14).** A state it does not name, a code that is not
   eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, a time that never
-  comes, a phone app address that is not `https`, has a query, a fragment, a name or a password, or is over 64
-  characters as shown, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
+  comes, a phone app address that does not start `https://`, holds anything but letters, digits, `.`, `-`, a port, and a
+  path of those and `_`, `~`, `%` and `/` (so no query, fragment, name or password, and nothing the lens would draw
+  as another character), or is over 64 characters as shown, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
   one read back from a store, is sent nowhere, and its state is `gone`. A request that cannot be made fails with the
   transport's own words, and carries nothing of the failure, which may hold the secret. An answer the screen could
   not read leaves what happened at the service unknown, so the screen acts on none: it removes nothing and tells the

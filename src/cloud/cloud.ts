@@ -19,17 +19,18 @@ const LONGEST_ADDRESS = 64
 const usable = (id: unknown, secret: unknown): boolean =>
   typeof id === 'string' && ID.test(id) && typeof secret === 'string' && SECRET.test(secret)
 
+const SHOWN = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[\w.~%/-]*)?$/
+
 function typed(address: unknown): string | null {
-  if (typeof address !== 'string' || /[?#]/.test(address)) return null
+  if (typeof address !== 'string' || !SHOWN.test(address)) return null
   let url: URL
   try {
     url = new URL(address)
   } catch {
     return null
   }
-  if (url.protocol !== 'https:' || url.username || url.password) return null
   const at = `${url.origin}${url.pathname === '/' ? '' : url.pathname}`
-  return at.length <= LONGEST_ADDRESS ? at : null
+  return SHOWN.test(at) && at.length <= LONGEST_ADDRESS ? at : null
 }
 
 class Refused extends Error {

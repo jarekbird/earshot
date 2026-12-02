@@ -83,6 +83,10 @@ it('takes no phone app address that is not one a wearer can safely open from the
     'https://alerts.example/?from=glasses',
     'https://alerts.example/#start',
     'https://alerts.example/?',
+    'https:alerts.example/phone',
+    'https://alerts`test.example/',
+    'https://alerts.example/a(b)',
+    'https://alerts.example/a b',
     'not an address',
     `https://alerts.example/${'a'.repeat(42)}`,
   ]
