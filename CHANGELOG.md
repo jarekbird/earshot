@@ -6,6 +6,18 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.66 (2026-12-01)
+
+- Alerts: an app's server can reach its wearer while another app is in front. The app opens `alertsScreen`, which
+  shows a code to type into Earshot on the phone, checks until a phone has typed it, keeps the pairing in the app's
+  store and tells the app the pairing's id (`changed`); the server sends alerts to that id, and the phone shows each
+  as a notification, which the glasses show whatever is in front. The screen's menu has New code, Send a test alert
+  and Unpair. See the README's Alerts section.
+- `Alerts` is the transport, which an app can replace; `earshotCloud` is the hosted service's and `scriptedAlerts`
+  stands in for it in tests and demos. Rule E2 names `src/cloud` as the third folder that may open a connection.
+- The example app has an Alerts action when built with `EARSHOT_CLOUD` and `EARSHOT_CLOUD_APP`, or opened with
+  `#alerts=waiting|paired`.
+
 ## 0.0.65 (2026-11-28)
 
 - A swipe on a text counts from what the wearer has read. A swipe made before the glasses have drawn the last one
