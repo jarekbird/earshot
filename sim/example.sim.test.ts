@@ -108,6 +108,7 @@ describe('the example app in the real Even Hub simulator', () => {
       const asking = setInterval(async () => {
         if (!(await (await fetch('${SHARE_NOW}')).text())) return
         clearInterval(asking)
+        document.getElementById('report').click()
         document.getElementById('share').click()
       }, 200)
     </script>`
@@ -197,6 +198,7 @@ describe('the example app in the real Even Hub simulator', () => {
     shareNow = true
     onTestFinished(() => void (shareNow = false))
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
+    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
   })
 
@@ -365,6 +367,8 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('Listening')
     const heardSome = () => (sim.shown().some(line => /: [1-9]\d* s$/.test(line)) ? true : undefined)
     await sim.until('a second of sound to be counted', heardSome, 30_000)
+    expect((await sim.event('notes.mic')).d).toEqual({ open: true })
+    expect(sim.events().some(e => e.k === 'notes.break')).toBe(true)
     await sim.hold(1_200)
     await sim.shows('Earshot example')
   })

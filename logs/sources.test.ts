@@ -1,5 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingHttpHeaders } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest'
@@ -123,6 +124,25 @@ async function fakeR2(objects: Record<string, string>, options: { page?: number;
 }
 
 describe('an R2 bucket, through its S3 API', () => {
+  it('follows no redirect: what it reads comes from its own endpoint alone', async () => {
+    let elsewhere = 0
+    const other = createServer((_, response) => {
+      elsewhere++
+      response.end('<ListBucketResult></ListBucketResult>')
+    })
+    await new Promise<void>(done => other.listen(0, '127.0.0.1', done))
+    const otherPort = (other.address() as AddressInfo).port
+    const moving = createServer((_, response) => {
+      response.writeHead(302, { location: `http://127.0.0.1:${otherPort}/` })
+      response.end()
+    })
+    await new Promise<void>(done => moving.listen(0, '127.0.0.1', done))
+    onTestFinished(() => void (other.close(), moving.close()))
+    const endpoint = `http://127.0.0.1:${(moving.address() as AddressInfo).port}`
+    await expect(bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint }).keys('2026-12-01', '')).rejects.toThrow(/302/)
+    expect(elsewhere).toBe(0)
+  })
+
   it('is named with https, since what it sends is signed, but for one on this machine', () => {
     expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'http://r2.example' })).toThrow(/https/)
     expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'http://127.0.0.1:9000' })).not.toThrow()

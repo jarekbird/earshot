@@ -38,8 +38,16 @@ function world(voice?: VoiceOptions, failing = false) {
       throw new Error('it broke')
     },
   })
+  const risky = action({
+    id: 'risky',
+    say: 'Risky',
+    risk: 'confirm',
+    run: async () => {
+      throw new Error('it broke')
+    },
+  })
   const router = new Router({
-    home: { id: 'people', actions: () => (failing ? [open, fail] : [open]), view: () => list({ title: 'People', action: open }) },
+    home: { id: 'people', actions: () => (failing ? [open, fail, risky] : [open]), view: () => list({ title: 'People', action: open }) },
   })
   new Shell(life, glasses, router, voice ? { voice } : {})
   return { fake, log, ran }
@@ -138,9 +146,32 @@ describe('a hold in the log', () => {
     expect(of(log, 'voice.slow')[0].d).toEqual({ ms: 2_000 })
   })
 
-  it("names the screen on show in the glasses' events", async () => {
+  it("gives the depth of the screen on show in the glasses' events, never its id, which may be a target's", async () => {
     const { log } = world()
     await settle()
-    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ screen: 'people' })
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ depth: 1 })
+    expect(JSON.stringify(log.entries())).not.toContain('people')
+  })
+
+  it('keeps no word of the name of an error a transcriber throws', async () => {
+    const { fake, log } = world({
+      transcribe: async () => {
+        throw Object.assign(new Error('x'), { name: 'Private note' })
+      },
+    })
+    await settle()
+    await say(fake)
+    expect(of(log, 'voice.stt')[0].d).toMatchObject({ outcome: 'failed', err: 'other' })
+    expect(JSON.stringify(log.entries())).not.toContain('Private')
+  })
+
+  it('logs a voice command whose action asked first and failed after the tap', async () => {
+    const { fake, log } = world({ transcribe: async () => 'risky' }, true)
+    await settle()
+    await say(fake)
+    await settle()
+    fake.tap()
+    await settle()
+    expect(of(log, 'voice.failed')[0]?.d).toEqual({ err: 'Error' })
   })
 })

@@ -93,12 +93,16 @@ const paired = (id: string | null) => {
 }
 
 const kinds = {
-  'notes.open': kind<{ notes: number }>({ level: 'info', detail: true }),
-  'notes.add': kind<{ notes: number }>({ level: 'info' }),
-  'notes.relay': kind<{ host: Scrubbed }>({ level: 'info' }),
-  'notes.remove': kind<{ notes: number }>({ level: 'info' }),
+  'notes.open': kind<{ notes: number }>({ level: 'info', detail: true, fields: { notes: true } }),
+  'notes.add': kind<{ notes: number }>({ level: 'info', fields: { notes: true } }),
+  'notes.relay': kind<{ host: Scrubbed }>({ level: 'info', fields: { host: true } }),
+  'notes.remove': kind<{ notes: number }>({ level: 'info', fields: { notes: true } }),
+  'notes.mic': kind<{ open: boolean }>({ level: 'info', fields: { open: true } }),
+  'notes.break': kind<{ breaks: number }>({ level: 'info', fields: { breaks: true } }),
+  'notes.report': kind<{ events: number }>({ level: 'info', fields: { events: true } }),
   'notes.compact': kind<{ outcome: 'done' | 'failed' } & Partial<Failure>>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { outcome: true, err: true, msg: true },
   }),
 }
 
@@ -113,6 +117,13 @@ const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })
 const sharing = document.getElementById('share') as HTMLInputElement
 const shared = document.getElementById('shared')!
 let share: Share | undefined
+const reporting = document.getElementById('report') as HTMLButtonElement
+reporting.addEventListener('click', () => {
+  const events = log.bundle({ notes: notes.length }).split('\n').length - 1
+  log.add('notes.report', { events })
+  document.getElementById('reported')!.textContent = `${events} events`
+})
+life.own(glasses.onMic(open => log.changed('mic', 'notes.mic', { open })))
 sharing.disabled = !EARSHOT_RELAY
 sharing.addEventListener('change', () => {
   if (!sharing.checked) return void share?.forget()
@@ -227,7 +238,10 @@ const listen = action({
         life.own(
           glasses.listen(sound => {
             heard[sound.speaker] += sound.pcm.length
-            if (sound.gap) breaks++
+            if (sound.gap) {
+              breaks++
+              log.capped('breaks', { max: 5, windowMs: 60_000 }, 'notes.break', { breaks })
+            }
             say?.(sound)
             show()
           }),

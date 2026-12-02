@@ -3,7 +3,7 @@ import { createLog, kind, type LogEvent, type LogOptions, type Page } from './lo
 import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
-const kinds = { 'sync.pull': kind<{ n: number }>({ level: 'info' }) }
+const kinds = { 'sync.pull': kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
 
 interface Sent {
   install: string
@@ -232,6 +232,7 @@ describe('sharing the log with the developer', () => {
     await settle()
     const forgetting = first.forget()
     const second = log.share(transport)
+    log.add('sync.pull', { n: 1 })
     second.start()
     await forgetting
     await settle()
@@ -269,6 +270,43 @@ describe('sharing the log with the developer', () => {
     const times = sent.flatMap(s => s.events.map(e => e.t))
     expect(Math.min(...times)).toBeGreaterThan(Date.now() - 4 * 86_400_000)
     expect(sent.flatMap(s => s.events).some(e => e.k === 'sync.pull' && e.d.n === 2)).toBe(true)
+    log.end()
+  })
+
+  it('lets a replaced sender never send again, also after the log ends', async () => {
+    const old = relay()
+    const now = relay()
+    const log = make()
+    const first = log.share(old.transport)
+    const second = log.share(now.transport)
+    second.start()
+    first.start()
+    await settle()
+    log.end()
+    first.start()
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(old.sent).toEqual([])
+    expect(first.running).toBe(false)
+  })
+
+  it('after forget sends none of what was logged before, also what the relay may have taken without answering', async () => {
+    let answer = (_: number) => {}
+    const first = relay(() => new Promise<number>(done => (answer = done)))
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(first.transport)
+    share.start()
+    await settle()
+    expect(first.pulls()).toEqual([1])
+    const forgetting = share.forget()
+    answer(204)
+    await forgetting
+    const second = relay()
+    log.add('sync.pull', { n: 2 })
+    const again = log.share(second.transport)
+    again.start()
+    await settle()
+    expect(second.pulls()).toEqual([2])
     log.end()
   })
 

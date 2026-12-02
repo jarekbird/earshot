@@ -6,14 +6,15 @@ declare const scrubbed: unique symbol
 export type Scrubbed = string & { readonly [scrubbed]: true }
 
 type Less = [never, 0, 1, 2, 3]
+type Word<T> = string extends T ? false : {} extends Record<T & string, 1> ? false : true
 type Checked<T, D extends number = 4> = [D] extends [never]
   ? never
   : T extends Scrubbed
     ? T
     : T extends string
-      ? string extends T
-        ? never
-        : T
+      ? Word<T> extends true
+        ? T
+        : never
       : T extends number | boolean | null | undefined
         ? T
         : T extends readonly (infer U)[]
@@ -26,9 +27,25 @@ export type Level = 'info' | 'warn' | 'error'
 export type Preset = 'test' | 'development' | 'production'
 export type Detail = 'detail' | 'summary' | 'off'
 
+type AllKeys<T> = T extends unknown ? keyof T : never
+type At<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never
+type ShapeOf<V> =
+  NonNullable<V> extends readonly (infer E)[]
+    ? NonNullable<E> extends Scrubbed | string | number | boolean
+      ? true
+      : readonly [Shape<NonNullable<E>>]
+    : NonNullable<V> extends Scrubbed | string | number | boolean
+      ? true
+      : string extends keyof NonNullable<V>
+        ? true
+        : Shape<NonNullable<V>>
+type Shape<F> = { readonly [K in AllKeys<F>]-?: ShapeOf<At<F, K>> }
+type Part = true | readonly [Part] | { readonly [key: string]: Part }
+
 interface KindSpec<F> {
   readonly level: Level | ((d: F) => Level)
   readonly detail?: boolean | ((d: F) => boolean)
+  readonly fields: Shape<F>
 }
 
 declare const declared: unique symbol
@@ -42,18 +59,18 @@ export const kind = <F>(spec: KindSpec<F> & Plain<F>): Kind<F> => spec as unknow
 
 type Kinds = Record<string, Kind<never>>
 type FieldsOf<K> = K extends Kind<infer F> ? F : never
-type Extra<F, D> = D extends string | number | boolean | null | undefined
-  ? false
-  : D extends readonly (infer U)[]
-    ? NonNullable<F> extends readonly (infer V)[]
-      ? Extra<V, U>
-      : false
-    : D extends object
-      ? [Exclude<keyof D, keyof NonNullable<F>>] extends [never]
-        ? { [P in keyof D & keyof NonNullable<F>]: Extra<NonNullable<F>[P], D[P]> }[keyof D & keyof NonNullable<F>]
-        : true
-      : false
-type Exact<F, D> = [true] extends [Extra<F, D>] ? { readonly 'a field its kind does not declare': never } : unknown
+
+function project(value: unknown, part: Part | undefined): unknown {
+  if (value === undefined || part === undefined) return undefined
+  if (part === true || value === null || typeof value !== 'object') return JSON.parse(JSON.stringify(value) ?? 'null')
+  if (Array.isArray(part)) return Array.isArray(value) ? value.map(item => project(item, part[0])) : undefined
+  const out: Record<string, unknown> = {}
+  for (const key of Object.keys(part)) {
+    const kept = project((value as Record<string, unknown>)[key], (part as Record<string, Part>)[key])
+    if (kept !== undefined) out[key] = kept
+  }
+  return out
+}
 
 export interface Failure {
   err: Scrubbed
@@ -83,8 +100,25 @@ export function errorFields(error: unknown): Failure {
   return msg ? { err, msg } : { err }
 }
 
-export function failureOf(error: unknown): { err: Scrubbed; status?: number } {
-  const err = error instanceof Error ? scrub(error.name, 30) : ('unknown' as Scrubbed)
+const NAMES = [
+  'Error',
+  'TypeError',
+  'RangeError',
+  'SyntaxError',
+  'AbortError',
+  'TimeoutError',
+  'NetworkError',
+  'NotAllowedError',
+  'RelayError',
+  'SayError',
+  'StoreError',
+] as const
+type ErrorName = (typeof NAMES)[number] | 'other'
+const ERR = { err: true, status: true } as const
+
+export function failureOf(error: unknown): { err: ErrorName; status?: number } {
+  const name = error instanceof Error ? error.name : ''
+  const err: ErrorName = (NAMES as readonly string[]).includes(name) ? (name as ErrorName) : 'other'
   const status = (error as { status?: unknown } | null)?.status
   return typeof status === 'number' && Number.isInteger(status) ? { err, status } : { err }
 }
@@ -96,58 +130,93 @@ const SLOW_MS = 1_000
 type Lifecycle = 'app.boot' | 'app.foreground' | 'app.background' | 'app.exit'
 
 const EARSHOT = {
-  'app.boot': kind<{ v: Scrubbed; preset: Preset }>({ level: 'info' }),
-  'app.foreground': kind<{ via: 'glasses' | 'page' }>({ level: 'info' }),
-  'app.background': kind<{ via: 'glasses' | 'page' }>({ level: 'info' }),
+  'app.boot': kind<{ v: Scrubbed; preset: Preset }>({ level: 'info', fields: { v: true, preset: true } }),
+  'app.foreground': kind<{ via: 'glasses' | 'page' }>({ level: 'info', fields: { via: true } }),
+  'app.background': kind<{ via: 'glasses' | 'page' }>({ level: 'info', fields: { via: true } }),
   'app.exit': kind<{ why: 'unload' | 'leave' | 'abnormal' | 'system' | 'glasses' }>({
     level: d => (d.why === 'abnormal' ? 'warn' : 'info'),
+    fields: { why: true },
   }),
-  'app.stall': kind<{ ms: number }>({ level: 'warn' }),
-  'app.unclean': kind<{ last: Scrubbed; lastAt: number; aliveAt?: number }>({ level: 'warn' }),
-  'net.online': kind<{ type?: Scrubbed; eff?: Scrubbed; start?: boolean }>({ level: 'info' }),
-  'net.offline': kind<{ start?: boolean }>({ level: 'warn' }),
-  'net.change': kind<{ type?: Scrubbed; eff?: Scrubbed }>({ level: 'info' }),
-  'glasses.input': kind<{ kind: Acted; item?: number }>({ level: 'info', detail: true }),
-  'glasses.unread': kind<{ src: 'menu' | 'sys' | 'text' | 'list' | 'other' }>({ level: 'warn' }),
-  'glasses.burst': kind<{ n: number; spanMs: number; quietMs?: number }>({ level: 'warn' }),
+  'app.stall': kind<{ ms: number }>({ level: 'warn', fields: { ms: true } }),
+  'app.unclean': kind<{ last: Scrubbed; lastAt: number; aliveAt?: number }>({
+    level: 'warn',
+    fields: { last: true, lastAt: true, aliveAt: true },
+  }),
+  'net.online': kind<{ type?: Scrubbed; eff?: Scrubbed; start?: boolean }>({
+    level: 'info',
+    fields: { type: true, eff: true, start: true },
+  }),
+  'net.offline': kind<{ start?: boolean }>({ level: 'warn', fields: { start: true } }),
+  'net.change': kind<{ type?: Scrubbed; eff?: Scrubbed }>({ level: 'info', fields: { type: true, eff: true } }),
+  'glasses.input': kind<{ kind: Acted; item?: number }>({ level: 'info', detail: true, fields: { kind: true, item: true } }),
+  'glasses.unread': kind<{ src: 'menu' | 'sys' | 'text' | 'list' | 'other' }>({ level: 'warn', fields: { src: true } }),
+  'glasses.burst': kind<{ n: number; spanMs: number; quietMs?: number }>({
+    level: 'warn',
+    fields: { n: true, spanMs: true, quietMs: true },
+  }),
   'glasses.draw': kind<{
     op: DrawOp
     boxes: number
     ms: number
     ok: boolean
-    got: Scrubbed
+    got: 'true' | 'false' | 'null' | 'undefined' | 'number' | 'string' | 'object' | 'threw' | 'other'
+    code?: number
     changed?: { first: boolean; boxes: number; menu: boolean; pictures: boolean }
-    screen?: Scrubbed
+    depth?: number
   }>({
     level: d => (!d.ok || d.ms > SLOW_MS ? 'warn' : 'info'),
     detail: d => d.ok && d.ms <= SLOW_MS && (d.op === 'update' || d.op === 'picture'),
+    fields: {
+      op: true,
+      boxes: true,
+      ms: true,
+      ok: true,
+      got: true,
+      code: true,
+      changed: { first: true, boxes: true, menu: true, pictures: true },
+      depth: true,
+    },
   }),
-  'glasses.retry': kind<{ failures: number; inMs: number }>({ level: 'warn' }),
-  'glasses.hang': kind<{ op: DrawOp; ms: number; screen?: Scrubbed }>({ level: 'error' }),
-  'glasses.behind': kind<{ skipped: number; ms: number; screen?: Scrubbed }>({ level: 'warn' }),
-  'glasses.slow': kind<{ input: Acted; ms: number; askMs: number; waitMs: number; drawMs: number; screen?: Scrubbed }>({
+  'glasses.retry': kind<{ failures: number; inMs: number }>({ level: 'warn', fields: { failures: true, inMs: true } }),
+  'glasses.hang': kind<{ op: DrawOp; ms: number; depth?: number }>({ level: 'error', fields: { op: true, ms: true, depth: true } }),
+  'glasses.behind': kind<{ skipped: number; ms: number; depth?: number }>({
     level: 'warn',
+    fields: { skipped: true, ms: true, depth: true },
   }),
-  'glasses.draws': kind<{ n: number; failed: number; avgMs: number; slowestMs: number; windowMs: number }>({ level: 'info' }),
+  'glasses.slow': kind<{ input: Acted; ms: number; askMs: number; waitMs: number; drawMs: number; depth?: number }>({
+    level: 'warn',
+    fields: { input: true, ms: true, askMs: true, waitMs: true, drawMs: true, depth: true },
+  }),
+  'glasses.draws': kind<{ n: number; failed: number; avgMs: number; slowestMs: number; windowMs: number }>({
+    level: 'info',
+    fields: { n: true, failed: true, avgMs: true, slowestMs: true, windowMs: true },
+  }),
   'voice.hold': kind<{ outcome: 'recorded' | 'short' | 'silent' | 'noMic' | 'noVoice' | 'left'; seconds?: number }>({
     level: d => (d.outcome === 'noMic' ? 'warn' : 'info'),
+    fields: { outcome: true, seconds: true },
   }),
-  'voice.stt': kind<{ outcome: 'heard' | 'empty' | 'failed'; seconds: number; ms: number; status?: number; err?: Scrubbed }>({
+  'voice.stt': kind<{ outcome: 'heard' | 'empty' | 'failed'; seconds: number; ms: number; status?: number; err?: ErrorName }>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { outcome: true, seconds: true, ms: true, ...ERR },
   }),
-  'voice.nav': kind<{ outcome: 'answered' | 'failed'; options: number; ms: number; status?: number; err?: Scrubbed }>({
+  'voice.nav': kind<{ outcome: 'answered' | 'failed'; options: number; ms: number; status?: number; err?: ErrorName }>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { outcome: true, options: true, ms: true, ...ERR },
   }),
-  'voice.verdict': kind<{ kind: 'sure' | 'unsure' | 'handled' | 'none' | 'notMine'; agent: number }>({ level: 'info' }),
-  'voice.slow': kind<{ ms: number }>({ level: 'warn' }),
-  'voice.failed': kind<{ status?: number; err?: Scrubbed }>({ level: 'warn' }),
-  'log.kept': kind<{ kept: number; fresh: boolean }>({ level: 'info' }),
-  'log.dropped': kind<{ of: Scrubbed; n: number; windowMs: number }>({ level: 'info' }),
-  'log.counts': kind<{ windowMs: number; kinds: Record<string, number> }>({ level: 'info' }),
-  'log.unkept': kind<{ kept: boolean }>({ level: d => (d.kept ? 'info' : 'warn') }),
-  'log.slow': kind<{ ms: number; kb: number }>({ level: 'warn' }),
-  'log.share': kind<{ state: ShareState; status?: number; err?: Scrubbed }>({
+  'voice.verdict': kind<{ kind: 'sure' | 'unsure' | 'handled' | 'none' | 'notMine'; agent: number }>({
+    level: 'info',
+    fields: { kind: true, agent: true },
+  }),
+  'voice.slow': kind<{ ms: number }>({ level: 'warn', fields: { ms: true } }),
+  'voice.failed': kind<{ status?: number; err?: ErrorName }>({ level: 'warn', fields: ERR }),
+  'log.kept': kind<{ kept: number; fresh: boolean }>({ level: 'info', fields: { kept: true, fresh: true } }),
+  'log.dropped': kind<{ of: Scrubbed; n: number; windowMs: number }>({ level: 'info', fields: { of: true, n: true, windowMs: true } }),
+  'log.counts': kind<{ windowMs: number; kinds: Record<string, number> }>({ level: 'info', fields: { windowMs: true, kinds: true } }),
+  'log.unkept': kind<{ kept: boolean }>({ level: d => (d.kept ? 'info' : 'warn'), fields: { kept: true } }),
+  'log.slow': kind<{ ms: number; kb: number }>({ level: 'warn', fields: { ms: true, kb: true } }),
+  'log.share': kind<{ state: ShareState; status?: number; err?: ErrorName }>({
     level: d => (d.state === 'failing' || d.state === 'refused' ? 'warn' : 'info'),
+    fields: { state: true, ...ERR },
   }),
 }
 
@@ -197,9 +266,9 @@ export interface Log<K extends Kinds = {}> {
   readonly session: string
   readonly preset: Preset
   readonly loaded: Promise<void>
-  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D & Exact<Fields<K, N>, D>): void
-  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D & Exact<Fields<K, N>, D>): void
-  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D & Exact<Fields<K, N>, D>): void
+  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D): void
+  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D): void
+  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D): void
   entries(): readonly LogEvent[]
   bundle<H extends object = {}>(header?: H & Plain<H>): string
   share(transport: LogTransport): Share
@@ -223,6 +292,7 @@ const COUNTS_MS = 10 * 60_000
 const SLOW_WRITE_MS = 1_000
 const SEGMENT_KEY = 'earshot.log.'
 const ALIVE_KEY = 'earshot.log.alive'
+const RING_KEY = 'earshot.log.ring'
 const LIFECYCLE: readonly string[] = ['app.boot', 'app.foreground', 'app.background', 'app.exit'] satisfies Lifecycle[]
 const CLEAN_ENDS: readonly string[] = ['app.background', 'app.exit']
 
@@ -305,6 +375,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #dirty = new Map<number, string>()
   #openDirty = false
   #urgent = false
+  #closing = false
+  #ringDirty = false
   #writing = false
   #wroteAt = 0
   #aliveAt = 0
@@ -341,24 +413,25 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#life.interval(() => this.#counts(), COUNTS_MS)
   }
 
-  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D & Exact<Fields<K, N>, D>): void {
+  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D): void {
     this.#add(k, d as Record<string, unknown>)
   }
 
-  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D & Exact<Fields<K, N>, D>): void {
+  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D): void {
     if (this.preset !== 'production' || !this.#keeps(k, d as Record<string, unknown>)) return this.#add(k, d as Record<string, unknown>)
     const now = Date.now()
-    let w = this.#windows.get(key)
+    const window = `${k}\u0000${key}`
+    let w = this.#windows.get(window)
     if (w && now - w.start >= w.cap.windowMs) {
-      this.#closeWindow(key, w)
+      this.#closeWindow(window, w)
       w = undefined
     }
-    if (!w) this.#windows.set(key, (w = { start: now, n: 0, dropped: 0, cap, of: scrub(k, MAX_NAME) }))
+    if (!w) this.#windows.set(window, (w = { start: now, n: 0, dropped: 0, cap, of: scrub(k, MAX_NAME) }))
     if (w.n++ < cap.max) this.#add(k, d as Record<string, unknown>)
     else w.dropped++
   }
 
-  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D & Exact<Fields<K, N>, D>): void {
+  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D): void {
     const value = JSON.stringify(d)
     if (this.#last.get(`${k}|${key}`) === value) return
     this.#last.set(`${k}|${key}`, value)
@@ -378,7 +451,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   share(transport: LogTransport): Share {
     const said = (state: ShareState, status?: number, error?: unknown) =>
       this.#add('log.share', { state, ...(error === undefined ? {} : failureOf(error)), ...(status === undefined ? {} : { status }) })
-    this.#share?.stop()
+    this.#share?.retire()
     const share = new LogShare(
       transport,
       this.#store,
@@ -404,9 +477,9 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   end(): void {
-    this.#share?.stop()
-    this.#flush(true)
-    this.#life.end()
+    this.#share?.retire()
+    this.#closing = true
+    this.#tick()
   }
 
   #add(k: string, d: Record<string, unknown>, at = Date.now()): void {
@@ -421,7 +494,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
       return
     }
-    const own: Record<string, unknown> = JSON.parse(JSON.stringify(d))
+    const own = project(d, spec.fields as Part) as Record<string, unknown>
     const l = typeof spec.level === 'function' ? spec.level(own) : spec.level
     const line = JSON.stringify({ t: at, s: this.session, n: ++this.#seq, k, l, d: own })
     const event = frozen(JSON.parse(line)) as LogEvent
@@ -445,10 +518,14 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   async #load(): Promise<void> {
     const keys = Array.from({ length: this.#segments }, (_, i) => `${SEGMENT_KEY}${i}`)
-    const [read, alive] = await Promise.all([
+    const [read, alive, ring] = await Promise.all([
       Promise.all(keys.map(key => this.#store.get(key).catch(() => null))),
       this.#store.get(ALIVE_KEY).catch(() => null),
+      this.#store.get(RING_KEY).catch(() => null),
     ])
+    const was = Number(ring) || 0
+    for (let i = this.#segments; i < was; i++) this.#dirty.set(i, '')
+    this.#ringDirty = was !== this.#segments
     const cutoff = Date.now() - this.#maxMs
     const texts = read.map((text, i) => {
       if (!text) return text
@@ -484,7 +561,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       .filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e)))
       .sort(byTime)
       .slice(-this.#maxEvents)
-    this.#events = [...earlier, ...this.#events]
+    this.#events = [...earlier.map(frozen), ...this.#events]
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
     const last = earlier.at(-1)
     const state = last && earlier.findLast(e => e.s === last.s && LIFECYCLE.includes(e.k))
@@ -551,6 +628,11 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #tick(): void {
+    if (this.#closing) {
+      if (!this.#quiet() || this.#life.ended) return
+      this.#flush(true)
+      return this.#life.end()
+    }
     const now = Date.now()
     for (const [key, w] of this.#windows) if (now - w.start >= w.cap.windowMs) this.#closeWindow(key, w)
     if (this.#urgent || now - this.#wroteAt >= WRITE_MS || now - this.#aliveAt >= ALIVE_MS) this.#flush(false)
@@ -583,9 +665,12 @@ class EventLog<K extends Kinds> implements Log<K> {
     const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)
     const all = [...writes].map(([i, text]) => this.#store.set(`${SEGMENT_KEY}${i}`, text))
     all.push(this.#store.set(ALIVE_KEY, `${this.session}:${now}`))
+    const ringing = this.#ringDirty && writes.size > 0
+    if (ringing) all.push(this.#store.set(RING_KEY, String(this.#segments)))
     void Promise.all(all).then(
       () => {
         this.#writing = false
+        if (ringing) this.#ringDirty = false
         if (this.#urgent) this.#flush(false)
         const ms = Date.now() - now
         if (writes.size && ms > SLOW_WRITE_MS) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })

@@ -917,9 +917,12 @@ One line of JSON for each event:
   words, so it is for errors whose messages the app knows; Earshot's own events keep an error's name and status
   alone (`failureOf`). What the types allow is a list of what may go in, not a list of what to keep out: nothing new
   slips past it.
-- **The types hold every way in.** A kind is made only by `kind()`, which checks its fields; one written out by hand
-  does not compile. `add`, `capped` and `changed` take no field the kind does not declare, also from a variable of a
-  wider type. The log keeps its own frozen copy of each event, so what the app changes later changes nothing in it.
+- **The types hold every way in, and the copy holds the rest.** A kind is made only by `kind()`, which checks its
+  fields; one written out by hand does not compile, and a pattern ending in any text (`` `note:${string}` ``) is free
+  text too. A kind lists its `fields` (a nested object lists its own), and the types make the list whole. The log
+  copies the listed fields alone, so an object passed in that holds more, however it was typed, gives nothing more,
+  and keeps its own frozen copy of each event, from this launch or an earlier one. Earshot's own events give an
+  error's name only when it is one of a fixed list (`failureOf`), `other` otherwise: a name can be any text.
   A kind's name is `group.name` in letters, digits, `_` and `-`, at most 64 long, as the relay takes it; another is
   refused when the log is made.
 - **A kind is declared once, with its level.** Its group is the word before its first dot.
@@ -928,10 +931,11 @@ One line of JSON for each event:
   const kinds = {
     'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed' } & Partial<Failure>>({
       level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+      fields: { ms: true, outcome: true, err: true, msg: true },
     }),
-    'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true }),
+    'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true, fields: { waiting: true } }),
   }
-  const log = createLog({ version, store, preset: TEST_BUILD ? 'test' : 'production', kinds })
+  const log = createLog({ version, storage: bridge, preset: TEST_BUILD ? 'test' : 'production', kinds })
   const glasses = new Glasses(life, bridge, { log })
   log.add('sync.pull', { ms: 240, outcome: 'ok' })
   ```
@@ -979,8 +983,9 @@ another (E8).
 | `voice.`   | `hold` (recorded, short, silent, left, no microphone, no voice set up; seconds), `stt` (heard, empty, failed; seconds, ms, status), `nav` (answered or failed; how many options, ms, status), `verdict` (what the agent that took the words made of them: sure, unsure, handled, none, not mine, and which agent), `slow` (given up on after its time), `failed` (a command that failed otherwise)                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `log.`     | `kept` (the events found from earlier launches), `counts`, `dropped` (past a cap, of which kind and how many; never the key, which may be a target's), `slow` (a write of the log over a second), `unkept` (a write no place took, and when one takes it again), `share` (on, off, failing, refused)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
-A screen is named in `glasses.` events by its id, scrubbed. An app's screen ids are names in its code, never a
-user's data; the README says so.
+A screen is not named in `glasses.` events: its id is the app's, and may be a target's. They give `depth`, how deep
+the screen that asked for the frame is on the path, taken when the frame is asked for. A numeric answer of the bridge
+is kept as `code`; any other answer by its kind alone, and a throw as `threw`, never what was thrown.
 
 ### How much
 
@@ -1009,7 +1014,9 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   draw does. So the open segment is written only while no call to the glasses is waiting: when it has changed, at
   most every five seconds, and at once when the app goes to the background, after the draw on its way. When the page
   is going away (`pagehide`) it is written at once, draw or not: there is no later, and a draw for a page that is
-  leaving no longer matters.
+  leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends.
+- **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
+  longer uses.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
   thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
   session was last alive.
@@ -1032,9 +1039,11 @@ passed. Turned on, it waits for the log to load the earlier launches, makes a ra
 it with the last event sent under `earshot.log.share`. It sends every three minutes and when the phone is back
 online, in batches of at most 60 KB and 500 events, one batch at a time, and only events the relay takes: none older
 than four days less an hour, so an older one never gets a whole batch refused. Turned off it stops at once and
-aborts a batch on its way; `forget` also drops the id, and the next id starts after the last event the forgotten one
-sent, so it sends none of them again. Events of the same launch still share their session, so the two ids are told
-apart only across launches. A log has one sender: `log.share` again stops the last, and waits for its `forget`.
+aborts a batch on its way; `forget` also drops the id, and the next id starts after the last event logged when
+`forget` was called, so it sends none of what the forgotten id sent or might have, even unanswered. Events of the
+same launch still share their session, so the two ids are told apart only across launches. A log has one sender:
+`log.share` again retires the last for good, so it never starts again, and waits for its `forget`; `log.end`
+retires the one it has.
 `status` says when it last sent and whether it is retrying or refused, for the app to show. In `test` it never
 sends. Its timers and requests end with it. The relay is named with `https`, or plain `http` only on the same
 device, with or without a secret: the log leaves the phone.

@@ -105,6 +105,7 @@ export class LogShare implements Share {
   #life: Lifetime | null = null
   #sending: Promise<void> | null = null
   #stopped: Promise<void> | null = null
+  #retired = false
   readonly #writes = new Set<Promise<void>>()
   readonly #listeners = new Set<() => void>()
 
@@ -128,7 +129,7 @@ export class LogShare implements Share {
   }
 
   start(): void {
-    if (this.#life || this.never) return
+    if (this.#life || this.never || this.#retired) return
     const life = (this.#life = new Lifetime())
     this.source.said('on')
     life.interval(() => this.#send(life), this.everyMs)
@@ -147,19 +148,26 @@ export class LogShare implements Share {
     this.#changed()
   }
 
+  retire(): void {
+    this.#retired = true
+    this.stop()
+  }
+
   forget(): Promise<void> {
     this.stop()
-    const forgetting = this.#erase(this.forgetting.now).finally(() => {
+    const last = this.source.entries().at(-1)
+    const mark = last ? { t: last.t, s: last.s, n: last.n } : null
+    const forgetting = this.#erase(this.forgetting.now, mark).finally(() => {
       if (this.forgetting.now === forgetting) this.forgetting.now = null
     })
     this.forgetting.now = forgetting
     return forgetting
   }
 
-  async #erase(before: Promise<void> | null): Promise<void> {
+  async #erase(before: Promise<void> | null, mark: Mark | null): Promise<void> {
     await Promise.allSettled([before, this.#stopped, this.#sending])
     await Promise.allSettled(this.#writes)
-    const sent = parse(await this.store.get(KEY).catch(() => null))?.sent ?? null
+    const sent = mark ?? parse(await this.store.get(KEY).catch(() => null))?.sent ?? null
     await this.store.set(KEY, JSON.stringify({ sent }))
   }
 

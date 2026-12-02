@@ -23,7 +23,7 @@ import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
 import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
-import { failureOf, scrub } from '../log.js'
+import { failureOf } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
@@ -408,7 +408,7 @@ export class Shell {
     if (stale()) return
     this.#places.set(showing, Object.assign(place, reached))
     if (drew) this.#frames.drawing(showing, drew.view, last)
-    if (this.#logged) this.#logged.screen = scrub(screen.id, 40)
+    if (this.#logged) this.#logged.depth = this.#router.depth
     const frame = this.#glasses.draw({ boxes, pictures, menu })
     this.#pending = [...this.#pending.filter(asked => asked === progressOf(this.#glasses).sending || asked > frame), frame]
     if (this.#life.ended || !showings.onPath(showing)) return progressOf(this.#glasses).drop([frame])
@@ -1151,7 +1151,7 @@ export class Shell {
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
     if (asTold && !target) return this.notice(this.#words.gone)
     const still = () => showings.current === showing && showings.onPath(showing)
-    const ask = (row: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, row, pass, still, moves, turn)
+    const ask = (row: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, row, pass, still, moves, turn, said)
     if (whole && (!asTold || through) && (risk === 'safe' || (risk === 'voice' && !said))) {
       return this.#run(chosen, targetId, said, asTold && through ? { as: asTold, ask, through } : undefined)
     }
@@ -1166,6 +1166,7 @@ export class Shell {
     still: () => boolean,
     moves: number,
     turn: number,
+    voiced: boolean,
   ): void {
     const instead = pass && this.#voice?.instead
     const label = reading(() => chosen.say)
@@ -1180,9 +1181,9 @@ export class Shell {
     ]
     this.#show(asked.join('\n'))
     const shown: Told = (_, now) => reading(() => twice(() => now?.say === row && chosen.say === label)) === true
-    const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn)
+    const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced)
     this.#asking = {
-      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run })),
+      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run, voiced })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
     }
   }
@@ -1192,7 +1193,7 @@ export class Shell {
     chosen: Action,
     targetId?: string,
     said = false,
-    told?: { as: Told; ask: (row: string | undefined | typeof UNREAD) => void; through?: Unless; run?: Action['run'] },
+    told?: { as: Told; ask: (row: string | undefined | typeof UNREAD) => void; through?: Unless; run?: Action['run']; voiced?: boolean },
   ): Promise<void> {
     try {
       const moves = this.#moves
@@ -1221,7 +1222,7 @@ export class Shell {
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
       if (error instanceof LifetimeEnded) return
-      if (said) this.#logged?.log.add('voice.failed', failureOf(error))
+      if (said || told?.voiced) this.#logged?.log.add('voice.failed', failureOf(error))
       console.error(error)
       this.notice(this.#words.failed)
     }

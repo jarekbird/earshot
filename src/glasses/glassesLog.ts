@@ -1,5 +1,5 @@
 import type { Lifetime, Timer } from '../lifetime.js'
-import { scrub, type Log, type Scrubbed } from '../log.js'
+import type { Log } from '../log.js'
 import type { Frame } from './frame.js'
 import type { DrawOp, Drawing } from './glasses.js'
 import { OsEventTypeList } from '@evenrealities/even_hub_sdk'
@@ -32,10 +32,13 @@ function exitOf(event: GlassesEvent): 'abnormal' | 'system' | 'glasses' {
   return 'glasses'
 }
 
-function gotOf(got: unknown): Scrubbed {
-  if (got instanceof Error) return scrub(`threw ${got.name}`, 40)
-  if (got === null || typeof got === 'boolean' || typeof got === 'number' || got === undefined) return scrub(String(got), 20)
-  return scrub(typeof got, 20)
+type Got = 'true' | 'false' | 'null' | 'undefined' | 'number' | 'string' | 'object' | 'threw' | 'other'
+
+function gotOf(got: unknown): Got {
+  if (got instanceof Error) return 'threw'
+  if (got === true || got === false || got === null || got === undefined) return String(got) as Got
+  const type = typeof got
+  return type === 'number' || type === 'string' || type === 'object' ? type : 'other'
 }
 
 interface Changed {
@@ -43,6 +46,14 @@ interface Changed {
   boxes: number
   menu: boolean
   pictures: boolean
+}
+
+function outline(frame: Frame): Frame {
+  return {
+    boxes: frame.boxes.map(({ id, x, y, w, h }) => ({ id, x, y, w, h, text: '' })),
+    menu: (frame.menu ?? []).map(({ id }) => ({ id, name: '' })),
+    pictures: (frame.pictures ?? []).map(({ id, x, y, w, h }) => ({ id, x, y, w, h, key: '', data: new Uint8Array() })),
+  }
 }
 
 function changes(before: Frame | undefined, after: Frame): Changed {
@@ -65,8 +76,8 @@ function changes(before: Frame | undefined, after: Frame): Changed {
 }
 
 export class GlassesLog {
-  screen: Scrubbed | undefined
-  readonly #frames = new Map<number, { page: Frame; screen: Scrubbed | undefined }>()
+  depth: number | undefined
+  readonly #frames = new Map<number, { page: Frame; depth: number | undefined }>()
   readonly #calls = new Map<string, Timer>()
   #built: Frame | undefined
   #inputs: Pending[] = []
@@ -85,9 +96,9 @@ export class GlassesLog {
     life.interval(() => this.#summary(), DRAWS_MS)
   }
 
-  #where(frame: number): { screen?: Scrubbed } {
-    const screen = this.#frames.get(frame)?.screen
-    return screen === undefined ? {} : { screen }
+  #where(frame: number): { depth?: number } {
+    const depth = this.#frames.get(frame)?.depth
+    return depth === undefined ? {} : { depth }
   }
 
   input(input: Input, event: GlassesEvent): void {
@@ -138,7 +149,7 @@ export class GlassesLog {
     const now = this.now()
     switch (d.at) {
       case 'ask': {
-        this.#frames.set(d.frame, { page: d.page, screen: this.screen })
+        this.#frames.set(d.frame, { page: outline(d.page), depth: this.depth })
         for (const old of this.#frames.keys()) if (this.#frames.size > FRAMES_KEPT) this.#frames.delete(old)
         for (const input of this.#inputs) input.asked ??= { frame: d.frame, at: now }
         if (this.#waiting) this.#waiting.skipped++
@@ -194,6 +205,7 @@ export class GlassesLog {
       ms,
       ok,
       got: gotOf(got),
+      ...(typeof got === 'number' && Number.isFinite(got) ? { code: got } : {}),
       ...changed,
       ...this.#where(frame),
     })

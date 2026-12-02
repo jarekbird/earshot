@@ -551,8 +551,9 @@ import { createLog, errorFields, Glasses, kind, type Failure } from 'earshot'
 const kinds = {
   'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed' } & Partial<Failure>>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { ms: true, outcome: true, err: true, msg: true },
   }),
-  'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true }),
+  'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true, fields: { waiting: true } }),
 }
 const bridge = await waitForEvenAppBridge()
 const log = createLog({ version: '1.4.0', storage: bridge, kinds, preset: 'production' }) // 'development' in a dev build, 'test' in the simulator's
@@ -564,13 +565,13 @@ log.changed('server', 'sync.tick', { waiting: 3 }) // only when it differs from 
 log.capped('pulls', { max: 10, windowMs: 10_000 }, 'sync.pull', { ms: 40, outcome: 'ok' })
 ```
 
-- **A field cannot hold free text.** A field is a number, a boolean, `null`, a word from a fixed list, or text passed through `scrub` or `errorFields`, which cut tokens, ids, addresses and quotes out of it. A field typed `string` does not compile, a kind made without `kind()` does not compile, and neither does a field its kind does not declare, even in a variable. The log keeps its own frozen copy of each event. `errorFields` keeps the words of an error's message that are not quoted, so use it only for errors whose messages you know; Earshot's own events keep an error's name and status alone.
+- **A field cannot hold free text.** A field is a number, a boolean, `null`, a word from a fixed list, or text passed through `scrub` or `errorFields`, which cut tokens, ids, addresses and quotes out of it. A field typed `string`, or a pattern such as `` `note:${string}` ``, does not compile, and neither does a kind made without `kind()`. A kind lists its `fields`, every one of them (the types check the list), and the log copies those alone, so an object that holds more, however it was typed, gives nothing more. The log keeps its own frozen copy of each event, from this launch or an earlier one. `errorFields` keeps an error's name and the words of its message that are not quoted, so use it only for errors whose names and messages you know; Earshot's own events give an error's name only when it is one of a fixed list (`TypeError`, `AbortError`, `RelayError` and the like), `other` otherwise, and its status.
 - **A kind says its level**, `info`, `warn` or `error`, by itself or from its fields; a call never picks one. A kind's group is the word before its first dot, and an app's kinds cannot use Earshot's groups: `app`, `net`, `glasses`, `voice` and `log`.
-- **Presets.** `test` keeps the log in memory and writes each event to the console as `[earshot log] {…}`, which `earshot/sim` reads back; it never shares. `development` keeps every event in your store. `production`, the default, keeps the slow and the failed in full and counts the rest: a kind marked `detail` (a quick text update, each input) is counted every ten minutes as `log.counts` instead, and `capped` caps. Set a group to `detail`, `summary` or `off` with `groups`, and how much is kept with `maxEvents` (8,000) and `maxDays` (3).
+- **Presets.** `test` keeps the log in memory and writes each event to the console as `[earshot log] {…}`, which `earshot/sim` reads back; it never shares. `development` keeps every event in the Even app's storage. `production`, the default, keeps the slow and the failed in full and counts the rest: a kind marked `detail` (a quick text update, each input) is counted every ten minutes as `log.counts` instead, and `capped` caps. Set a group to `detail`, `summary` or `off` with `groups`, and how much is kept with `maxEvents` (8,000) and `maxDays` (3).
 - **It is kept in the Even app's storage, and only there**, so the log leaves the phone only when the wearer shares it, whatever your own store syncs. Pass `storage: null` to keep it in memory alone. It goes in segments of about 64 KB, written at most every five seconds and only while no call to the glasses waits, so it never holds up a draw. It is read back at the next launch, and what is older than `maxDays` is deleted then; a launch after a crash logs `app.unclean`.
 - **A report** is `log.bundle({ machines: 2, slowestMs: [1200, 900] })`: a line with the version and your header, whose fields are typed as an event's, then every event, as JSON lines. Where it goes is yours.
 - **A kind's name** is `group.name`, in letters, digits, `_` and `-`, at most 64 long, as the relay takes it.
-- **A screen's id is logged** with the glasses' events, so make it a name from your code, never a user's data. Box ids and the keys you pass to `capped` are not logged.
+- **No id of yours is logged by Earshot**: not a screen's (the glasses' events give how deep the screen is on the path instead), not a box's, not a key you pass to `capped`. Caps are counted for each kind apart, so your keys never use up Earshot's.
 
 What Earshot's own events hold, for your privacy text: when the app came to the front, went to the background or exited; the phone's network and its type; stalls of the app; the kind of each touchpad input and a menu item's number; how long each draw took, whether the glasses took it and how many boxes of a page changed; for each hold its length, whether speech-to-text and the navigator answered, how long they took and their status code, and what kind of answer the navigator gave. Never what was on the glasses, what was said, or what a target is.
 
@@ -736,4 +737,3 @@ npx earshot-logs --dir relay-logs --jsonl > logs.jsonl  # the events as JSON lin
 - `--since` takes minutes, hours or days (`30m`, `6h`, `2d`), a day unless you say. `--install` takes an id or its first characters, `--level` that level and worse (an event with no level, shown as `-`, only without `--level`), `--kind` the start of a kind: a group such as `voice.`, or one kind.
 - A bucket is read with an R2 API token that can read it, from `EARSHOT_LOGS_ACCESS_KEY_ID`, `EARSHOT_LOGS_SECRET_ACCESS_KEY` and `EARSHOT_LOGS_ENDPOINT` (`https://<account id>.r2.cloudflarestorage.com`). The tool prints none of them.
 - Anyone who finds the relay can post to it, so an event may be forged. A line that is not an event is skipped, and every control character is printed as its escape, so an event cannot print a second line or reach your terminal.
-- The same functions are in `earshot/logs`: `command`, `merge`, `folder`, `bucket`.

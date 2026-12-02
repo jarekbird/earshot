@@ -105,7 +105,7 @@ export function bucket({ name, keyId, secret, endpoint }: BucketOptions): Source
       .join('&')
     const sent = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD', 'x-amz-date': new Date().toISOString().replace(/[-:]|\.\d+/g, '') }
     const signature = authorization({ url, headers: { host: url.host, ...sent }, keyId, secret, region: 'auto' })
-    const response = await fetch(url, { headers: { ...sent, authorization: signature } })
+    const response = await fetch(url, { headers: { ...sent, authorization: signature }, redirect: 'manual' })
     if (!response.ok) {
       await response.body?.cancel()
       throw new Error(`The bucket answered ${response.status} for ${what}.`)

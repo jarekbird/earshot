@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Lifetime } from '../lifetime.js'
-import { createLog, type Log, type LogEvent, type Preset, type Scrubbed } from '../log.js'
+import { createLog, type Log, type LogEvent, type Preset } from '../log.js'
 import { fakeBridge } from './fake.js'
 import type { Box, Frame } from './frame.js'
 import { Glasses, logOf, REBUILD_GAP_MS } from './glasses.js'
@@ -39,7 +39,7 @@ describe("the glasses' draws in the log", () => {
     glasses.draw(frame(box('title', 'Threads'), box('body', 'Two', { y: 27 })))
     await settle()
     const draws = of(log, 'glasses.draw').map(e => e.d)
-    expect(draws[0]).toMatchObject({ op: 'create', ok: true, got: '0', changed: { first: true } })
+    expect(draws[0]).toMatchObject({ op: 'create', ok: true, got: 'number', code: 0, changed: { first: true } })
     expect(draws[1]).toMatchObject({ op: 'update', ok: true })
   })
 
@@ -64,22 +64,42 @@ describe("the glasses' draws in the log", () => {
     expect(JSON.stringify(log.entries())).not.toContain('sam')
   })
 
-  it('name the screen that asked for a draw, even when another asked after it', async () => {
+  it('give the depth of the screen that asked for a draw, even when another asked after it', async () => {
     const { log, fake, glasses } = setup()
     const logged = logOf(glasses)!
-    logged.screen = 'list' as Scrubbed
+    logged.depth = 1
     glasses.draw(frame(box('title', 'Threads')))
     await settle(REBUILD_GAP_MS)
     const release = slowUpdates(fake)
-    logged.screen = 'first' as Scrubbed
+    logged.depth = 2
     glasses.draw(frame(box('title', 'One')))
     await settle()
-    logged.screen = 'second' as Scrubbed
+    logged.depth = 3
     glasses.draw(frame(box('title', 'Two')))
     await settle(1_500)
     release()
     await settle()
-    expect(of(log, 'glasses.behind')[0].d).toMatchObject({ screen: 'first' })
+    expect(of(log, 'glasses.behind')[0].d).toMatchObject({ depth: 2 })
+  })
+
+  it('count the boxes of the frame as it was drawn, whatever the app changes in it later', async () => {
+    const { log, glasses } = setup()
+    const page = frame(box('title', 'Threads'), box('body', 'One', { y: 27 }))
+    glasses.draw(page)
+    page.boxes.length = 0
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ changed: { first: true, boxes: 2 } })
+  })
+
+  it('say only that a call threw, never the name of what it threw', async () => {
+    const { log, fake, glasses } = setup()
+    fake.bridge.createStartUpPageContainer = async () => {
+      throw Object.assign(new Error('x'), { name: 'Sam at the clinic' })
+    }
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle()
+    expect(of(log, 'glasses.draw')[0].d).toMatchObject({ ok: false, got: 'threw' })
+    expect(JSON.stringify(log.entries())).not.toContain('Sam')
   })
 
   it('log a refused page with what the glasses answered, and the wait before the next try', async () => {
@@ -87,7 +107,7 @@ describe("the glasses' draws in the log", () => {
     fake.refuse('create')
     glasses.draw(frame(box('title', 'Threads')))
     await settle()
-    expect(of(log, 'glasses.draw')[0]).toMatchObject({ l: 'warn', d: { op: 'create', ok: false, got: '1' } })
+    expect(of(log, 'glasses.draw')[0]).toMatchObject({ l: 'warn', d: { op: 'create', ok: false, got: 'number', code: 1 } })
     expect(of(log, 'glasses.retry')[0].d).toEqual({ failures: 1, inMs: 500 })
   })
 

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createLog,
   errorFields,
+  failureOf,
   kind,
   LOG_TAG,
   quietWhen,
@@ -17,9 +18,10 @@ import { createStore, evenPlace, type EvenStorage, type Store } from './store.js
 const kinds = {
   'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed'; err?: ReturnType<typeof scrub> }>({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { ms: true, outcome: true, err: true },
   }),
-  'sync.tick': kind<{ n: number }>({ level: 'info', detail: true }),
-  'sync.state': kind<{ on: boolean }>({ level: 'info' }),
+  'sync.tick': kind<{ n: number }>({ level: 'info', detail: true, fields: { n: true } }),
+  'sync.state': kind<{ on: boolean }>({ level: 'info', fields: { on: true } }),
 }
 
 function counted() {
@@ -87,23 +89,35 @@ describe('an event', () => {
 
   it('cannot hold free text: a plain string does not compile, a scrubbed one does', () => {
     // @ts-expect-error a field of type string could carry what the user said
-    kind<{ said: string }>({ level: 'info' })
+    kind<{ said: string }>({ level: 'info', fields: { said: true } })
     // @ts-expect-error nested free text too
-    kind<{ where: { title: string } }>({ level: 'info' })
-    kind<{ err: ReturnType<typeof scrub>; outcome: 'a' | 'b'; n: number; on: boolean; list: number[] }>({ level: 'info' })
+    kind<{ where: { title: string } }>({ level: 'info', fields: { where: { title: true } } })
+    // @ts-expect-error a pattern that ends in any text is free text too
+    kind<{ note: `note:${string}` }>({ level: 'info', fields: { note: true } })
+    kind<{ err: ReturnType<typeof scrub>; outcome: 'a' | 'b'; n: number; on: boolean; list: number[] }>({
+      level: 'info',
+      fields: { err: true, outcome: true, n: true, on: true, list: true },
+    })
+    kind<{ outcome: 'ok'; count: number } | { outcome: 'failed'; status: number }>({
+      level: 'info',
+      fields: { outcome: true, count: true, status: true },
+    })
+    // @ts-expect-error every field is listed, so none is copied by accident
+    kind<{ ms: number; outcome: 'ok' }>({ level: 'info', fields: { ms: true } })
   })
 
   it('cannot be declared but through kind(), so its fields are always checked', () => {
     // @ts-expect-error a kind written out by hand skips the check of its fields
-    const direct: Kind<{ text: string }> = { level: 'info' }
+    const direct: Kind<{ text: string }> = { level: 'info', fields: { text: true } }
     expect(direct).toBeDefined()
   })
 
-  it('takes no field its kind does not declare, even in a variable, and keeps its own frozen copy', async () => {
+  it('keeps only the fields its kind lists, whatever the object passed holds, and its own frozen copy', async () => {
     const log = make()
     const wide = { ms: 40, outcome: 'ok' as const, transcript: 'private note' }
-    // @ts-expect-error a field the kind does not declare could carry what the user said
-    if (wide.ms < 0) log.add('sync.pull', wide)
+    const narrowed: { ms: number; outcome: 'ok' } = wide
+    log.add('sync.pull', narrowed)
+    expect(JSON.stringify(log.entries())).not.toContain('private note')
     const given = { ms: 40, outcome: 'ok' as const }
     log.add('sync.pull', given)
     given.ms = 99
@@ -114,14 +128,14 @@ describe('an event', () => {
   })
 
   it('is refused a kind name the relay would not take', () => {
-    const long = { [`sync.${'x'.repeat(70)}`]: kind<{ n: number }>({ level: 'info' }) }
+    const long = { [`sync.${'x'.repeat(70)}`]: kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
     expect(() => createLog({ version: '1', storage: null, kinds: long, page: null })).toThrow(/at most 64/)
-    const spaced = { 'sync.has space': kind<{ n: number }>({ level: 'info' }) }
+    const spaced = { 'sync.has space': kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
     expect(() => createLog({ version: '1', storage: null, kinds: spaced, page: null })).toThrow(/group\.name/)
   })
 
   it("is refused a kind that uses one of Earshot's groups, so the app's events never pass for Earshot's", () => {
-    const taken = { 'glasses.draw': kind<{ n: number }>({ level: 'info' }) }
+    const taken = { 'glasses.draw': kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
     // @ts-expect-error the types refuse it as well
     expect(() => createLog({ version: '1', storage: null, kinds: taken, page: null })).toThrow(/glasses\./)
   })
@@ -131,6 +145,14 @@ describe('an event', () => {
     // @ts-expect-error not a kind
     expect(() => log.add('sync.nope', {})).toThrow(/sync\.nope/)
     log.end()
+  })
+})
+
+describe('failureOf', () => {
+  it("keeps an error's name only when it is one of a fixed list, since a name can be any text", () => {
+    const named = Object.assign(new Error('x'), { name: 'Private note about Sam' })
+    expect(failureOf(named)).toEqual({ err: 'other' })
+    expect(failureOf(Object.assign(new TypeError('Failed to fetch'), { status: 503 }))).toEqual({ err: 'TypeError', status: 503 })
   })
 })
 
@@ -221,6 +243,14 @@ describe('how much', () => {
     log.end()
   })
 
+  it("caps each kind apart, so an app's key never uses up Earshot's", () => {
+    const log = make({ preset: 'production' })
+    for (let i = 0; i < 3; i++) log.capped('draw', { max: 1, windowMs: 10_000 }, 'sync.pull', { ms: i, outcome: 'ok' })
+    log.capped('draw', { max: 1, windowMs: 10_000 }, 'sync.state', { on: true })
+    expect(log.entries().filter(e => e.k === 'sync.state')).toHaveLength(1)
+    log.end()
+  })
+
   it('in development leaves caps off, so a test sees every event', () => {
     const log = make()
     for (let i = 0; i < 5; i++) log.capped('pulls', { max: 2, windowMs: 10_000 }, 'sync.pull', { ms: i, outcome: 'ok' })
@@ -294,6 +324,50 @@ describe('kept across launches', () => {
     await second.loaded
     expect(kindsOf(second.entries())).not.toContain('app.unclean')
     second.end()
+  })
+
+  it('gives events from an earlier launch frozen too', async () => {
+    const first = make()
+    await first.loaded
+    first.add('sync.pull', { ms: 5, outcome: 'ok' })
+    first.end()
+    await settle()
+    const second = make()
+    await second.loaded
+    const restored = second.entries().find(e => e.k === 'sync.pull')!
+    expect(Object.isFrozen(restored) && Object.isFrozen(restored.d)).toBe(true)
+    second.end()
+  })
+
+  it('clears the segments a smaller ring no longer uses', async () => {
+    const first = make({ maxEvents: 1_000 })
+    await first.loaded
+    for (let i = 0; i < 2_000; i++) first.add('sync.pull', { ms: i, outcome: 'ok' })
+    first.end()
+    await settle()
+    expect(await store.get('earshot.log.3')).toContain('sync.pull')
+    const second = make({ maxEvents: 100 })
+    await second.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(await store.get('earshot.log.3')).toBe('')
+    second.end()
+  })
+
+  it('at its end writes once the glasses are quiet, not while a draw waits', async () => {
+    let busy = false
+    const log = make()
+    quietWhen(log, () => !busy)
+    await log.loaded
+    await vi.advanceTimersByTimeAsync(6_000)
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    busy = true
+    place.writes.length = 0
+    log.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(place.writes).toEqual([])
+    busy = false
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(place.writes.length).toBeGreaterThan(0)
   })
 
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {
