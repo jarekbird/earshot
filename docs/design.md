@@ -774,15 +774,14 @@ first notification) and allowed it.
   get it on the screen that shows the code, under the code: the service names its phone app's address with a code
   (`phoneAppAt`, its `https` URL), and the phone app walks the rest, from the Home Screen to the Even app's
   notification list. So an app adds the alerts screen and writes no setup steps of its own. The address comes from the
-  service, not from the app's build, so a new address for the phone app reaches every app without one rebuilding, as long as the service still
-  answers at the address each app was built with and gives the new phone app address there. The
+  service, not from the app's build, so a new address for the phone app reaches every app without one rebuilding, as long as the service still answers at the address each app was built with and gives the new phone app address there, and the app is on 0.0.68 or later: an older one does not read the address at all. The
   way considered to have no code at all, pairing by the Even user's id or the glasses' serial number that every app
   can read, is not taken: neither proves who asks, so anyone who knew a wearer's id could pair their own phone with it
   and receive that wearer's alerts.
 - **The address is shown whole, on a row of its own, as the browser opens it.** The screen checks it (`shownAddress`),
   whatever transport gave it, and shows it with its `https://` on its own line after the words that lead to it
   (`noPhoneApp`), so the browser opens it over `https` whatever it does with an address typed without one. It takes
-  only `https://`, a host of letters, digits and `-` with a dot in it and no port, and a path of those and `.`,
+  only `https://`, a host of letters, digits and `-` with a dot in it and no port but `https`'s own, `:443`, which it leaves out, and a path of those and `.`,
   `_`, `~` and `/`, that the browser keeps as written: no `%`, no `..`, no query, fragment, name or password. So the
   lens draws every letter as it is (it draws a backtick as an apostrophe, which turns a host into another), and
   `/phone` and `/phone/` stay two pages. No port, since a browser opens some ports not at all (`:25`). After `https://` it is at

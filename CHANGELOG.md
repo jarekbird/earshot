@@ -13,7 +13,7 @@ each version's commits say: they name what a version added, and may miss a chang
   its `https://` on a row of its own. Earshot's phone app walks the wearer through the rest, so an app needs no setup
   steps of its own for alerts. A code from an `Alerts` of the app's own may carry the address too, and `noPhoneApp` in
   `words` changes the words before it. The screen shows only an address that fits one row and that the lens draws as
-  the browser opens it: `https://`, a host with a dot and no port, a path of letters, digits and `-._~/`, at most
+  the browser opens it: `https://`, a host with a dot and no port but `:443`, a path of letters, digits and `-._~/`, at most
   32 characters after `https://`. `earshotCloud` refuses a code with any other address (E14).
 - A page of a text now holds only the rows that fit in the 999 bytes a text box takes, whole, and the wearer swipes to
   the rest. Before, a page of many bytes, as in a script of three bytes a letter, was cut where the bytes ran out, and

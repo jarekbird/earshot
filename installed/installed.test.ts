@@ -119,9 +119,12 @@ describe('Earshot as an app installs it', { timeout: 60_000 }, () => {
     expect(compile({ 'entries.ts': everyEntry }, ['node'])).toEqual([])
   })
 
-  it('lets an app that sets exactOptionalPropertyTypes leave a word of the alerts screen undefined, as the changelog says', () => {
-    const words =
-      "import type { AlertsScreenOptions } from 'earshot'\nexport const words: AlertsScreenOptions['words'] = { noPhoneApp: undefined, title: undefined }\n"
+  it('lets an app that sets exactOptionalPropertyTypes leave a word of the alerts screen undefined, as the changelog says, and set one later', () => {
+    const words = [
+      "import type { AlertsScreenOptions } from 'earshot'",
+      "export const words: NonNullable<AlertsScreenOptions['words']> = { noPhoneApp: undefined, title: undefined }",
+      "words.title = 'Notifications'",
+    ].join('\n')
     expect(compile({ 'words.ts': words }, [], { exactOptionalPropertyTypes: true })).toEqual([])
   })
 
