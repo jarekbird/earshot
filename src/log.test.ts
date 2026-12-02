@@ -475,8 +475,10 @@ describe('kept across launches', () => {
     const second = make()
     await loadedOf(second)
     const unclean = second.entries().find(e => e.k === 'app.unclean')
-    expect(unclean?.d).toMatchObject({ last: 'sync.pull' })
-    expect((unclean?.d as { aliveAt: number }).aliveAt).toBeGreaterThanOrEqual(alive - 30_000)
+    expect((unclean?.d as { aliveMinutesAgo: number }).aliveMinutesAgo).toBeLessThanOrEqual(
+      Math.ceil((Date.now() - alive + 30_000) / 60_000),
+    )
+    expect(JSON.stringify(unclean)).not.toContain('sync.pull')
     first.end()
     second.end()
   })
@@ -741,6 +743,23 @@ describe('kept across launches', () => {
     second.end()
   })
 
+  it('goes on in the segment it wrote last, by the order of its events, not their times', async () => {
+    const first = make({ maxEvents: 1_000 })
+    await loadedOf(first)
+    for (let i = 0; i < 1_100; i++) first.add('sync.pull', { ms: i, outcome: 'ok' })
+    vi.setSystemTime(Date.now() - 3_600_000)
+    first.add('sync.pull', { ms: 424_242, outcome: 'ok' })
+    first.end()
+    await settle()
+    const last = (await Promise.all([0, 1, 2, 3, 4].map(i => store.get(`earshot.log.${i}`)))).findIndex(text => text?.includes('424242'))
+    const second = make({ maxEvents: 1_000 })
+    await loadedOf(second)
+    second.add('sync.pull', { ms: 515_151, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(await store.get(`earshot.log.${last}`)).toContain('515151')
+    second.end()
+  })
+
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {
     const first = make({ maxDays: 1 })
     await loadedOf(first)
@@ -773,10 +792,11 @@ describe('kept across launches', () => {
   })
 
   it('writes nothing while a call to the glasses waits, and writes once they are quiet', async () => {
-    let busy = true
+    let busy = false
     const log = make()
     quietWhen(log, () => !busy)
     await loadedOf(log)
+    busy = true
     place.writes.length = 0
     log.add('sync.pull', { ms: 1, outcome: 'ok' })
     await vi.advanceTimersByTimeAsync(20_000)

@@ -149,6 +149,17 @@ describe('its log store, a folder', () => {
     expect(readdirSync(outside)).toEqual(['2026-10-31'])
   })
 
+  it('deletes and writes nothing when the log folder itself is a link', async () => {
+    const outside = folder()
+    mkdirSync(join(outside, 'd', '2026-10-31'), { recursive: true })
+    const linked = join(folder(), 'logs')
+    symlinkSync(outside, linked)
+    const { logs } = settings({ EARSHOT_RELAY_LOGS: linked })
+    await logs!.prune('2026-11-03')
+    expect(readdirSync(join(outside, 'd'))).toEqual(['2026-10-31'])
+    await expect(logs!.put(`d/2026-12-02/${INSTALL}/000000000-00000000.jsonl`, '{}\n')).rejects.toThrow(/link/)
+  })
+
   it('deletes nothing in a folder that holds no batches yet', async () => {
     await expect(settings({ EARSHOT_RELAY_LOGS: folder() }).logs!.prune('2026-11-03')).resolves.toBeUndefined()
   })

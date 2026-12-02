@@ -198,7 +198,7 @@ const EARSHOT = {
     fields: { why: ['unload', 'leave', 'abnormal', 'system', 'glasses'] },
   }),
   'app.stall': kind({ level: 'warn', fields: { ms: 'number' } }),
-  'app.unclean': kind({ level: 'warn', fields: { last: 'text', lastAt: 'number', 'aliveAt?': 'number' } }),
+  'app.unclean': kind({ level: 'warn', fields: { 'aliveMinutesAgo?': 'number' } }),
   'net.online': kind({ level: 'info', fields: { 'type?': 'text', 'eff?': 'text', 'start?': 'boolean' } }),
   'net.offline': kind({ level: 'warn', fields: { 'start?': 'boolean' } }),
   'net.change': kind({ level: 'info', fields: { 'type?': 'text', 'eff?': 'text' } }),
@@ -328,6 +328,24 @@ const SLOW_WRITE_MS = 1_000
 const SEGMENT_KEY = 'earshot.log.'
 const ALIVE_KEY = 'earshot.log.alive'
 const RING_KEY = 'earshot.log.ring'
+const SHARE_KEY = 'earshot.log.share'
+
+function sentOrders(text: string | null): number[] {
+  try {
+    const sent = (JSON.parse(text ?? 'null') as { sent?: unknown } | null)?.sent
+    return sent && typeof sent === 'object' ? Object.values(sent).filter((g): g is number => Number.isInteger(g)) : []
+  } catch {
+    return []
+  }
+}
+
+function quietPlace(place: ReturnType<typeof evenPlace>, quiet: () => Promise<void>): ReturnType<typeof evenPlace> {
+  return {
+    lasts: place.lasts,
+    read: async key => (await quiet(), place.read(key)),
+    write: async (key, text) => (await quiet(), place.write(key, text)),
+  }
+}
 const LIFECYCLE: readonly string[] = ['app.boot', 'app.foreground', 'app.background', 'app.exit'] satisfies Lifecycle[]
 const CLEAN_ENDS: readonly string[] = ['app.background', 'app.exit']
 
@@ -426,7 +444,6 @@ class EventLog<K extends Kinds> implements Log<K> {
   #closing = false
   #closingTries = 0
   #g = 0
-  #restored = 0
   #numbered = false
   #closed = false
   readonly #orders = new WeakMap<LogEvent, number>()
@@ -444,7 +461,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   constructor(options: LogOptions<K>) {
     this.preset = options.preset ?? 'production'
     this.#version = scrub(options.version, 40)
-    this.#store = createStore([options.storage ? evenPlace(options.storage) : memoryPlace()])
+    this.#store = createStore([options.storage ? quietPlace(evenPlace(options.storage), () => this.#whenQuiet()) : memoryPlace()])
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = line => console.info(line)
@@ -517,10 +534,8 @@ class EventLog<K extends Kinds> implements Log<K> {
         loaded: this.loaded,
         quiet: () => this.#whenQuiet(),
         order: (event: LogEvent) => this.#orders.get(event) ?? 0,
-        mark: () => {
-          const [numbered, g, seq] = [this.#numbered, this.#g, this.#seq]
-          return () => (numbered ? g : this.#restored + seq)
-        },
+        session: this.session,
+        seq: () => this.#seq,
       },
       this.#online,
       SHARE_EVERY_MS,
@@ -544,9 +559,9 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   end(): void {
-    this.#share?.retire()
     this.#closed = true
     this.#closing = true
+    this.#share?.retire()
     this.#tick()
   }
 
@@ -607,10 +622,11 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   async #load(): Promise<void> {
     const keys = Array.from({ length: this.#segments }, (_, i) => `${SEGMENT_KEY}${i}`)
-    const [read, alive, ring] = await Promise.all([
+    const [read, alive, ring, shared] = await Promise.all([
       Promise.all(keys.map(key => this.#store.get(key).catch(() => null))),
       this.#store.get(ALIVE_KEY).catch(() => null),
       this.#store.get(RING_KEY).catch(() => null),
+      this.#store.get(SHARE_KEY).catch(() => null),
     ])
     const was = Number(ring) || 0
     for (let i = this.#segments; i < was; i++) this.#dirty.set(i, '')
@@ -637,12 +653,15 @@ class EventLog<K extends Kinds> implements Log<K> {
     })
     const segments = texts.map(parseLines)
     const aliveG = Number((alive ?? '').split(':')[2])
-    this.#g = Math.max(Number.isInteger(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0))
-    this.#restored = this.#g
+    this.#g = Math.max(
+      Number.isInteger(aliveG) ? aliveG : 0,
+      ...segments.flat().map(e => (e as { g?: number }).g ?? 0),
+      ...sentOrders(shared),
+    )
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
-      const last = events.reduce((t, e) => Math.max(t, e.t), -Infinity)
+      const last = events.reduce((g, e) => Math.max(g, (e as { g?: number }).g ?? 0), -Infinity)
       if (last > newest) [newest, open] = [last, i]
     })
     await this.#boot(segments.flat(), alive)
@@ -681,8 +700,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const state = ofLast.findLast(e => LIFECYCLE.includes(e.k))
     if (last && !(state && CLEAN_ENDS.includes(state.k))) {
       const [s, at] = (alive ?? '').split(':')
-      const aliveAt = s === last.s ? Number(at) : NaN
-      this.#add('app.unclean', { last: scrub(last.k, 40), lastAt: last.t, ...(aliveAt > 0 ? { aliveAt } : {}) })
+      const ago = s === last.s && Number(at) > 0 ? Math.round((Date.now() - Number(at)) / 60_000) : NaN
+      this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }
   }
 

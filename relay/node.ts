@@ -42,6 +42,7 @@ function folderLogs(folder: string): LogStore {
       if (!KEY.test(key)) throw new Error('Not a key the relay makes.')
       const file = join(root, key)
       const parts = dirname(key).split('/')
+      if ((await lstat(root).catch(() => undefined))?.isSymbolicLink()) throw new Error('The log folder is a link.')
       for (let at = 1; at <= parts.length; at++) {
         const part = await lstat(join(root, ...parts.slice(0, at))).catch(() => undefined)
         if (part?.isSymbolicLink()) throw new Error('The log folder holds a link.')
@@ -56,6 +57,7 @@ function folderLogs(folder: string): LogStore {
       return admission
     },
     async prune(keepFrom) {
+      if ((await lstat(root).catch(() => undefined))?.isSymbolicLink()) return
       const under = await lstat(join(root, 'd')).catch(() => undefined)
       if (!under?.isDirectory()) return
       const days = await readdir(join(root, 'd')).catch(() => [])

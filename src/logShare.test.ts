@@ -14,6 +14,7 @@ function relay(answer: (sent: Sent) => number | Promise<number> = () => 204) {
   const sent: Sent[] = []
   const signals: AbortSignal[] = []
   const transport: LogTransport = {
+    destination: 'relay',
     send: async (install, lines, signal) => {
       signals.push(signal)
       const one = { install, events: lines.map(line => JSON.parse(line) as LogEvent) }
@@ -31,7 +32,7 @@ class FakePage extends EventTarget {
 }
 
 let store: Store
-let storage: EvenStorage & { delay: number }
+let storage: EvenStorage & { delay: number; items: Map<string, string> }
 let page: FakePage
 const settle = () => vi.advanceTimersByTimeAsync(0)
 const make = (options: Partial<LogOptions<typeof kinds>> = {}) => {
@@ -46,6 +47,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
   const items = new Map<string, string>()
   storage = {
+    items,
     delay: 0,
     getLocalStorage: async key => {
       if (storage.delay) await new Promise(done => setTimeout(done, storage.delay))
@@ -411,6 +413,7 @@ describe('sharing the log with the developer', () => {
     await loadedOf(second)
     let calls = 0
     const counted = {
+      destination: 'relay',
       send: (install: string, lines: readonly string[], signal: AbortSignal) =>
         calls++ === 0 ? transport.send(install, lines, signal) : Promise.resolve(429),
     }
@@ -573,7 +576,7 @@ describe('sharing the log with the developer', () => {
     const log = make()
     await loadedOf(log)
     for (let i = 0; i < 600; i++) log.add('sync.pull', { n: i })
-    const share = log.share({ send: async () => (calls++, 204) })
+    const share = log.share({ destination: 'relay', send: async () => (calls++, 204) })
     share.onChange(() => void share.forget())
     share.start()
     await settle()
@@ -594,6 +597,124 @@ describe('sharing the log with the developer', () => {
     log.share({ ...transport, destination: 'long' }).start()
     await settle()
     expect(pulls()).toEqual([1, 2])
+    log.end()
+  })
+
+  it('after forget sends nothing of an earlier launch, also with its segment and alive key unread and the clock set back', async () => {
+    const a = make()
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    vi.setSystemTime(Date.now() - 60_000)
+    const get = storage.getLocalStorage
+    storage.getLocalStorage = async key => {
+      if (key.startsWith('earshot.log.0') || key === 'earshot.log.alive') throw new Error('busy')
+      return get(key)
+    }
+    const b = make()
+    await loadedOf(b)
+    await b.share(relay().transport).forget()
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    storage.getLocalStorage = get
+    const { transport, pulls } = relay()
+    const c = make()
+    await loadedOf(c)
+    c.add('sync.pull', { n: 3 })
+    c.share(transport).start()
+    await settle()
+    expect(pulls()).toEqual([3])
+    c.end()
+  })
+
+  it('sends what a launch after a crash logs, also when sharing had got ahead of the last write of the log', async () => {
+    const { transport, pulls } = relay()
+    const a = make()
+    await loadedOf(a)
+    await vi.advanceTimersByTimeAsync(6_000)
+    for (let i = 0; i < 50; i++) a.add('sync.pull', { n: i })
+    a.share(transport).start()
+    await settle()
+    const crashed = new Map(storage.items)
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    storage.items.clear()
+    for (const [key, value] of crashed) storage.items.set(key, value)
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 777 })
+    b.share(transport).start()
+    await settle()
+    expect(pulls()).toContain(777)
+    b.end()
+  })
+
+  it('lets a status listener that starts sharing again during a forget send nothing under the old id', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    log.add('sync.pull', { n: 1 })
+    let once = true
+    share.onChange(() => {
+      if (once && share.status.sentAt === null) {
+        once = false
+        share.start()
+      }
+    })
+    const first = sent[0].install
+    await share.forget()
+    await settle()
+    expect(
+      sent
+        .filter(s => s.install === first)
+        .flatMap(s => s.events)
+        .some(e => e.k === 'sync.pull'),
+    ).toBe(false)
+    log.end()
+  })
+
+  it('takes any destination name, also one an object inherits', async () => {
+    const { transport, pulls } = relay()
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    log.share({ ...transport, destination: 'constructor' }).start()
+    await settle()
+    expect(pulls()).toEqual([1])
+    log.end()
+  })
+
+  it('lets nothing started from its stop notice send once the log ends', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    const first = log.share(transport)
+    first.onChange(() => {
+      if (!first.status.sentAt) log.share(transport).start()
+    })
+    first.start()
+    await settle()
+    const count = sent.length
+    log.add('sync.pull', { n: 1 })
+    log.end()
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(sent.length).toBe(count)
+  })
+
+  it('forgotten while it still loads, sends what it logs after, whatever loading kept', async () => {
+    storage.delay = 1_000
+    const { transport, pulls } = relay()
+    const log = make({ maxEvents: 4 })
+    for (let i = 0; i < 10; i++) log.add('sync.pull', { n: i })
+    const forgetting = log.share(transport).forget()
+    log.add('sync.pull', { n: 42 })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await forgetting
+    storage.delay = 0
+    log.share(transport).start()
+    await settle()
+    expect(pulls()).toEqual([42])
     log.end()
   })
 
@@ -623,7 +744,9 @@ describe('batches', () => {
     const events = [event(1, 30), event(2, 20), event(3, 10)]
     const order = (e: LogEvent) => e.n
     expect(unsent(events, order, 1, null).map(e => e.n)).toEqual([2, 3])
-    expect(unsent(events, order, 0, { g: 2, t: 0 }).map(e => e.n)).toEqual([3])
-    expect(unsent(events, order, 0, { g: 0, t: 20 }).map(e => e.n)).toEqual([1, 2])
+    expect(unsent(events, order, 0, { session: 'a', n: 2, after: [] }).map(e => e.n)).toEqual([3])
+    expect(
+      unsent([...events, { ...event(1), s: 'b' }, { ...event(1), s: 'c' }], order, 0, { session: 'a', n: 3, after: ['b'] }).map(e => e.s),
+    ).toEqual(['b'])
   })
 })
