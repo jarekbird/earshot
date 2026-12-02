@@ -296,7 +296,7 @@ export class Glasses {
           logged.drawing(drawing, threw)
         }
       : (watch ?? (() => {}))
-    if (options.log) quietWhen(options.log, () => this.#life.ended || (!this.#drawing && this.#holds === 0 && this.#waiting === 0))
+    if (options.log) quietWhen(options.log, () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0)))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0

@@ -423,7 +423,7 @@ The example's `wrangler.toml` binds both for the Worker. Create the bucket it na
 - It keeps each batch as JSON lines at `d/<day>/<install>/<time>-<nonce>.jsonl` in the folder or the bucket, the day in UTC. Each event is written again by the relay, one line each, so a batch cannot hold anything an event does not.
 - It answers with a status alone: 204 kept, 400 not a batch it keeps, 401 without the secret, 404 when it keeps no logs (or `EARSHOT_RELAY_CALLS` does not name `logs`), 413 over 64 KiB, 429 past a cap, 500 when the folder or bucket failed. Nothing reads logs back through the relay.
 - Each UTC day it takes at most 600 batches and 8 MiB from one install, and 5,000 batches and 50 MiB from all of them; past that, 429 until the next day. That is the most a stranger who finds the relay can make you keep. The Node server counts in memory, so a restart starts the day's counts again; a Worker counts in its Durable Object.
-- At the first batch of each day it deletes the days older than it keeps, from the folder or the bucket: no lifecycle rule is needed.
+- At the first batch of each day it deletes the days older than it keeps, from the folder or the bucket. A relay that gets no batches deletes nothing until one comes, so keep a lifecycle rule on the bucket (or a daily job on the folder) as well if the days kept must hold when nobody shares.
 
 What the relay does:
 

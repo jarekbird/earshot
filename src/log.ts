@@ -455,7 +455,9 @@ class EventLog<K extends Kinds> implements Log<K> {
   #away = false
   #wasAway = false
   #online: EventTarget | null = null
-  #share: LogShare | null = null
+  readonly #shares = new Set<LogShare>()
+  #retiring = false
+  #forcing = false
   readonly #forgetting: { now: Promise<void> | null; owed: string | null } = { now: null, owed: null }
 
   constructor(options: LogOptions<K>) {
@@ -524,7 +526,6 @@ class EventLog<K extends Kinds> implements Log<K> {
   share(transport: LogTransport): Share {
     const said = (state: ShareState, status?: number, error?: unknown) =>
       this.#add('log.share', { state, ...(error === undefined ? {} : failureOf(error)), ...(status === undefined ? {} : { status }) })
-    this.#share?.retire()
     const share = new LogShare(
       transport,
       this.#store,
@@ -536,20 +537,43 @@ class EventLog<K extends Kinds> implements Log<K> {
         order: (event: LogEvent) => this.#orders.get(event) ?? 0,
         session: this.session,
         seq: () => this.#seq,
+        lift: (g: number) => this.#lift(g),
       },
       this.#online,
       SHARE_EVERY_MS,
       this.preset === 'test',
       this.#forgetting,
     )
-    this.#share = share
-    if (this.#closing || this.#life.ended) share.retire()
+    const before = [...this.#shares]
+    this.#shares.add(share)
+    if (this.#closing || this.#life.ended || this.#retiring) share.retire()
+    this.#retiring = true
+    try {
+      for (const old of before) {
+        this.#shares.delete(old)
+        old.retire()
+      }
+    } finally {
+      this.#retiring = false
+    }
     return share
+  }
+
+  #lift(g: number): void {
+    if (g < this.#g) return
+    this.#g = g
+    for (const event of this.#events) if (event.s === this.session) this.#orders.set(event, ++this.#g)
+    this.#lines = this.#lines.map(line => {
+      const e = JSON.parse(line) as LogEvent
+      const mine = e.s === this.session && this.#events.find(kept => kept.n === e.n && kept.s === e.s)
+      return mine ? this.#stored(mine) : line
+    })
+    this.#openDirty = true
   }
 
   #whenQuiet(): Promise<void> {
     return new Promise(done => {
-      const check = () => (this.#quiet() || this.#life.ended ? done() : void setTimeout(check, QUIET_CHECK_MS))
+      const check = () => (this.#forcing || this.#quiet() || this.#life.ended ? done() : void setTimeout(check, QUIET_CHECK_MS))
       check()
     })
   }
@@ -561,12 +585,13 @@ class EventLog<K extends Kinds> implements Log<K> {
   end(): void {
     this.#closed = true
     this.#closing = true
-    this.#share?.retire()
+    this.#retiring = true
+    for (const share of this.#shares) share.retire()
     this.#tick()
   }
 
   #prepare(k: string, d: Record<string, unknown>): Prepared {
-    const spec = this.#kinds[k]
+    const spec = Object.hasOwn(this.#kinds, k) ? this.#kinds[k] : undefined
     if (!spec) throw new Error(`The log has no kind ${k}.`)
     const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
     const own = frozen(project(d, spec.fields) as Record<string, unknown>)
@@ -635,7 +660,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const texts = read.map((text, i) => {
       if (!text) return text
       const lines = parseLines(text).flatMap(e => {
-        const spec = this.#kinds[e.k]
+        const spec = Object.hasOwn(this.#kinds, e.k) ? this.#kinds[e.k] : undefined
         if (!spec || e.t < cutoff) return []
         const d = project(e.d, spec.fields) as Record<string, unknown>
         if (!whole(d, spec.fields)) return []
@@ -693,14 +718,13 @@ class EventLog<K extends Kinds> implements Log<K> {
     })
     this.#events = [...earlier, ...this.#events]
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
-    const [aliveSession] = (alive ?? '').split(':')
-    const newest = all.some(e => e.s === aliveSession) ? { s: aliveSession } : all.at(-1)
-    const ofLast = newest ? all.filter(e => e.s === newest.s).sort((a, b) => a.n - b.n) : []
-    const last = ofLast.at(-1)
+    const [aliveSession, aliveAt] = (alive ?? '').split(':')
+    const named = /^[0-9a-f]{8}$/.test(aliveSession ?? '') && aliveSession !== this.session
+    const session = named && aliveSession ? aliveSession : all.at(-1)?.s
+    const ofLast = session ? all.filter(e => e.s === session).sort((a, b) => a.n - b.n) : []
     const state = ofLast.findLast(e => LIFECYCLE.includes(e.k))
-    if (last && !(state && CLEAN_ENDS.includes(state.k))) {
-      const [s, at] = (alive ?? '').split(':')
-      const ago = s === last.s && Number(at) > 0 ? Math.round((Date.now() - Number(at)) / 60_000) : NaN
+    if (session && !(state && CLEAN_ENDS.includes(state.k))) {
+      const ago = session === aliveSession && Number(aliveAt) > 0 ? Math.round((Date.now() - Number(aliveAt)) / 60_000) : NaN
       this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }
   }
@@ -726,6 +750,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#wasAway = this.#away
     }, TICK_MS)
     life.listen(window, 'pagehide', () => {
+      this.#forcing = true
       this.#add('app.exit', { why: 'unload' })
       this.#flush(true)
     })

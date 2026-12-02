@@ -210,7 +210,7 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('Tap to confirm')
     await sim.input('tap')
     await sim.logged(/sharing: on/, 10_000)
-    await sim.logged(/shared: sent/, 20_000)
+    await sim.logged(/shared: sent, [1-9]\d* events kept/, 20_000)
     await sim.pick('Share logs')
     await sim.shows('Tap to confirm')
     await sim.input('tap')

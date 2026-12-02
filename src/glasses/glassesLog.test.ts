@@ -309,6 +309,38 @@ describe('what the glasses show stays out of the log', () => {
     expect(writes.length).toBeGreaterThan(0)
   })
 
+  it('writes its last not while a microphone close is still on its way at the end', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? '',
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const life = new Lifetime()
+    const glasses = new Glasses(life, fake.bridge, { log })
+    await loadedOf(log)
+    glasses.listen(() => {})
+    await settle()
+    const audio = fake.bridge.audioControl
+    let release = () => {}
+    fake.bridge.audioControl = (open, ...rest) =>
+      open ? audio(open, ...rest) : new Promise<boolean>(done => (release = () => void audio(open, ...rest).then(done)))
+    log.add('glasses.retry', { failures: 1, inMs: 1 })
+    life.end()
+    log.end()
+    writes.length = 0
+    await settle(3_000)
+    expect(writes).toEqual([])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+  })
+
   it('writes the log only while no call to the glasses waits', async () => {
     const writes: string[] = []
     const items = new Map<string, string>()

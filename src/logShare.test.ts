@@ -718,6 +718,82 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
+  it('lets no sender a status listener starts while another replaces it send after the log ends', async () => {
+    const a = relay()
+    const b = relay()
+    const c = relay()
+    const log = make()
+    const first = log.share(a.transport)
+    first.start()
+    await settle()
+    first.onChange(() => {
+      if (!first.status.sentAt) log.share(b.transport).start()
+    })
+    log.share(c.transport)
+    log.end()
+    log.add('sync.pull', { n: 1 })
+    page.dispatchEvent(new Event('online'))
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(b.sent).toEqual([])
+  })
+
+  it('forgets also when a status listener throws, and keeps it across a relaunch', async () => {
+    const { transport, pulls } = relay()
+    const log = make()
+    await loadedOf(log)
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    share.onChange(() => {
+      throw new Error('listener broke')
+    })
+    await share.forget()
+    log.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const next = relay()
+    const again = make()
+    await loadedOf(again)
+    again.share(next.transport).start()
+    await settle()
+    expect(next.pulls()).not.toContain(1)
+    expect(pulls()).toEqual([1])
+    again.end()
+  })
+
+  it('numbers this launch above what sharing sent, also when its first read of the share state failed', async () => {
+    const { transport, pulls } = relay()
+    const a = make()
+    await loadedOf(a)
+    await vi.advanceTimersByTimeAsync(6_000)
+    for (let i = 0; i < 50; i++) a.add('sync.pull', { n: i })
+    a.share(transport).start()
+    await settle()
+    const crashed = new Map(storage.items)
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    storage.items.clear()
+    for (const [key, value] of crashed) storage.items.set(key, value)
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 888 })
+    b.share(transport).start()
+    await settle()
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toContain(888)
+    b.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

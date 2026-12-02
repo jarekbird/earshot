@@ -1,5 +1,6 @@
 import { Lifetime, LifetimeEnded } from './lifetime.js'
 import type { LogEvent } from './log.js'
+import { serve } from './serve.js'
 import type { Store } from './store.js'
 
 export const SHARE_EVERY_MS = 3 * 60_000
@@ -33,6 +34,7 @@ interface ShareSource {
   order(event: LogEvent): number
   readonly session: string
   seq(): number
+  lift(g: number): void
   said(state: ShareState, status?: number, error?: unknown): void
   quiet(): Promise<void>
   readonly loaded: Promise<void>
@@ -174,11 +176,11 @@ export class LogShare implements Share {
     const gate = new Promise<void>(done => (release = done))
     this.forgetting.now = gate
     const sending = this.#sending
-    this.stop()
     const forgetting = this.#erase(before, sending, cutoff).finally(() => {
       release()
       if (this.forgetting.now === gate) this.forgetting.now = null
     })
+    this.stop()
     return forgetting
   }
 
@@ -193,7 +195,7 @@ export class LogShare implements Share {
   }
 
   #changed(): void {
-    for (const listen of this.#listeners) listen()
+    for (const listen of [...this.#listeners]) serve(listen, 'log share')
   }
 
   #send(life: Lifetime): void {
@@ -222,6 +224,7 @@ export class LogShare implements Share {
       }
       const found = parse(await life.guard(this.store.get(KEY)))
       kept = found ? { install: found.install, sent: found.sent, forgot: found.forgot } : { install: newInstall(), sent: {}, forgot: null }
+      this.source.lift(Math.max(0, ...Object.values(kept.sent)))
       const forgot = kept.forgot
       const joining = forgot && this.source.session !== forgot.session && !forgot.after.includes(this.source.session)
       if (joining) kept = { ...kept, forgot: { ...forgot, after: [...forgot.after, this.source.session] } }

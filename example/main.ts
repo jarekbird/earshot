@@ -136,8 +136,9 @@ sharing.addEventListener('change', () => {
   share = log.share(relayLogs({ host: EARSHOT_RELAY, ...(secret.value ? { secret: secret.value } : {}) }))
   share.onChange(() => {
     const { sentAt, problem } = share?.status ?? { sentAt: null, problem: null }
-    shared.textContent = problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''
-    if (EARSHOT_TRACE) console.info(`shared: ${problem ?? (sentAt ? 'sent' : 'on')}`)
+    const kept = log.entries().length
+    shared.textContent = `${problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''} ${kept} events kept`
+    if (EARSHOT_TRACE) console.info(`shared: ${problem ?? (sentAt ? 'sent' : 'on')}, ${kept} events kept`)
   })
   share.start()
 })

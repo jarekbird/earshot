@@ -760,6 +760,50 @@ describe('kept across launches', () => {
     second.end()
   })
 
+  it('writes at once as the page goes away, even while a call to the glasses waits', async () => {
+    let busy = false
+    const log = make()
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    busy = true
+    log.add('sync.pull', { ms: 909, outcome: 'ok' })
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    await settle()
+    expect(await store.get('earshot.log.0')).toContain('app.exit')
+    log.end()
+  })
+
+  it('still loads when a stored event names a kind an object inherits', async () => {
+    const first = make()
+    await loadedOf(first)
+    first.add('sync.pull', { ms: 3, outcome: 'ok' })
+    first.end()
+    await settle()
+    const text = await store.get('earshot.log.0')
+    await store.set(
+      'earshot.log.0',
+      `${text}\n${JSON.stringify({ t: Date.now(), s: 'aaaa0000', n: 1, k: 'constructor', l: 'info', d: {} })}`,
+    )
+    const second = make()
+    await loadedOf(second)
+    expect(second.entries().some(e => e.k === 'sync.pull' && e.d.ms === 3)).toBe(true)
+    second.end()
+  })
+
+  it('says a launch ended uncleanly when the alive key names it and none of its events could be kept', async () => {
+    const first = make()
+    await loadedOf(first)
+    page.dispatchEvent(new Event('pagehide'))
+    first.end()
+    await settle()
+    await store.set('earshot.log.alive', `abcdef12:${Date.now()}:999`)
+    const second = make()
+    await loadedOf(second)
+    expect(kindsOf(second.entries())).toContain('app.unclean')
+    second.end()
+  })
+
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {
     const first = make({ maxDays: 1 })
     await loadedOf(first)

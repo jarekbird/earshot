@@ -1113,8 +1113,9 @@ lists: no new host.
   least one, or no relay is made. The counts say when a batch is the first of a new UTC day; the relay then has the
   store delete every day before the first it keeps, today counted as one, and one more day, on both hosts: a batch
   admitted just before midnight and written just after then does not bring back a day already deleted. The Worker lists the
-  days under `d/` in its bucket and deletes their batches, so the relay keeps its days itself and R2's lifecycle
-  rule is not needed. Because the counts say it, a Worker, which makes a relay on every request, still deletes once
+  days under `d/` in its bucket and deletes their batches, so the relay keeps its days itself while batches come; a
+  relay nobody sends to deletes nothing until one does, which a lifecycle rule on the bucket, or a daily job on the
+  folder, covers. Because the counts say it, a Worker, which makes a relay on every request, still deletes once
   a day. If the deleting fails the batch is kept all the same; the next day's deletes every day before it.
 - A day's counts that are told of a day before their own count it toward their own, so a request made just before
   midnight and counted just after it does not start the day again.
