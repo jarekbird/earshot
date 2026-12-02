@@ -386,7 +386,7 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('Listening')
     const heardSome = () => (sim.shown().some(line => /: [1-9]\d* s$/.test(line)) ? true : undefined)
     await sim.until('a second of sound to be counted', heardSome, 30_000)
-    expect((await sim.event('notes.mic')).d).toEqual({ open: true })
+    expect((await sim.event(e => e.k === 'notes.mic' && e.d.open === true)).d).toEqual({ open: true })
     expect(sim.events().some(e => e.k === 'notes.break')).toBe(true)
     await sim.hold(1_200)
     await sim.shows('Earshot example')

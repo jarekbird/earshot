@@ -420,7 +420,7 @@ export class Glasses {
     this.#frame = asked
     this.#number = number
     this.#left = false
-    this.#watch({ at: 'ask', frame: number, page: asked })
+    this.#watch({ at: 'ask', frame: number, page: plainFrame(asked) })
     if (number === this.#number) this.#place()
     return number
   }

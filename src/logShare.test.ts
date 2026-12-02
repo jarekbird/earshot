@@ -1174,6 +1174,97 @@ describe('sharing the log with the developer', () => {
     b.end()
   })
 
+  it('lets a log ended before it loaded finish before the next one on its storage, so a later forget covers what it logged', async () => {
+    let busy = true
+    const a = make()
+    quietWhen(a, () => !busy)
+    a.add('sync.pull', { n: 1 })
+    a.end()
+    const b = make({ share: relay().transport })
+    void b.sharing(true)
+    await settle()
+    const off = b.sharing(false)
+    await vi.advanceTimersByTimeAsync(1_000)
+    busy = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    await off
+    b.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([])
+    c.end()
+  })
+
+  it('sends nothing logged before a forget when the share state it finds lacks a field its writer always writes', async () => {
+    const a = make({ share: relay(never).transport })
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    void a.sharing(true)
+    await settle()
+    await a.sharing(false)
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    storage.items.set('earshot.log.share', JSON.stringify({ earshot: 1, at: Date.now(), value: '{"sent":{}}' }))
+    const { transport, pulls } = relay()
+    const b = make({ share: transport })
+    await loadedOf(b)
+    void b.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([])
+    b.end()
+  })
+
+  it('keeps a batch the relay turned away for its secret, and sends it again once the relay takes it', async () => {
+    let answer = 401
+    const { transport, pulls } = relay(() => answer)
+    const log = make({ share: transport })
+    await loadedOf(log)
+    log.add('sync.pull', { n: 1 })
+    void log.sharing(true)
+    await settle()
+    expect(log.shareStatus.problem).toBe('retrying')
+    answer = 204
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1, 1])
+    log.end()
+  })
+
+  it('joins a forget from a launch with no transport also when its first read of the share state failed', async () => {
+    const a = make({ share: relay().transport })
+    await loadedOf(a)
+    void a.sharing(true)
+    await settle()
+    await a.sharing(false)
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 2 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([2])
+    c.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

@@ -88,24 +88,32 @@ function newInstall(): string {
   return [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join('')
 }
 
+const plain = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value)
+
 function parse(text: string | null): Kept | null {
   if (!text) return { install: null, sent: {}, forgot: null }
+  let o: unknown
   try {
-    const o = JSON.parse(text) as { install?: unknown; sent?: unknown; forgot?: unknown } | null
-    if (!o || typeof o !== 'object' || Array.isArray(o)) return null
-    const sent: Record<string, number> = {}
-    if (o.sent && typeof o.sent === 'object')
-      for (const [to, g] of Object.entries(o.sent as Record<string, unknown>))
-        if (number(g)) Object.defineProperty(sent, to, { value: g, enumerable: true, writable: true })
-    const f = o.forgot as Partial<Cutoff> | null | undefined
-    const after = Array.isArray(f?.after) ? f.after.filter((s): s is string => typeof s === 'string') : []
-    const forgot = f && typeof f.session === 'string' && number(f.n) ? { session: f.session, n: f.n, after } : null
-    if (f != null && !forgot) return null
-    const install = typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install) ? o.install : null
-    return { install, sent, forgot }
+    o = JSON.parse(text)
   } catch {
     return null
   }
+  if (!plain(o) || !Object.hasOwn(o, 'sent') || !Object.hasOwn(o, 'forgot') || !plain(o.sent)) return null
+  const sent: Record<string, number> = {}
+  for (const [to, g] of Object.entries(o.sent)) {
+    if (!number(g)) return null
+    Object.defineProperty(sent, to, { value: g, enumerable: true, writable: true })
+  }
+  const f = o.forgot
+  let forgot: Cutoff | null = null
+  if (f !== null) {
+    if (!plain(f) || typeof f.session !== 'string' || !number(f.n) || !Array.isArray(f.after)) return null
+    if (!f.after.every((s): s is string => typeof s === 'string')) return null
+    forgot = { session: f.session, n: f.n, after: [...f.after] }
+  }
+  if (Object.hasOwn(o, 'install') && !(typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install))) return null
+  const install = typeof o.install === 'string' ? o.install : null
+  return { install, sent, forgot }
 }
 
 const sentTo = (kept: Kept, to: string) => (Object.hasOwn(kept.sent, to) ? kept.sent[to] : 0)
@@ -115,6 +123,7 @@ const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
 
 export class LogShare {
   #saving = 0
+  #reading = false
   #owed = false
   #status: ShareStatus = { on: false, sentAt: null, problem: null }
   #life: Lifetime | null = null
@@ -155,7 +164,7 @@ export class LogShare {
   }
 
   get busy(): boolean {
-    return this.#busy || this.#saving > 0
+    return this.#busy || this.#saving > 0 || this.#reading
   }
 
   boot(text: string | null, stored: ReadonlySet<string> | null): void {
@@ -163,7 +172,19 @@ export class LogShare {
   }
 
   retry(): void {
-    if (!this.#ended && this.#dirty && this.#saving === 0 && this.#state) this.#save().catch(() => {})
+    if (this.#ended || this.#saving > 0 || this.#reading) return
+    if (this.#state) return void (this.#dirty && this.#save().catch(() => {}))
+    this.#reading = true
+    this.store
+      .get(KEY)
+      .then(
+        text => void (this.#adopt(text, null) && this.#save().catch(() => {})),
+        () => {},
+      )
+      .finally(() => {
+        this.#reading = false
+        this.source.idle()
+      })
   }
 
   end(): void {
@@ -335,7 +356,7 @@ export class LogShare {
       }
       if (life.ended) return
       const took = status >= 200 && status < 300
-      if (!took && !(status >= 400 && status < 500 && status !== 429)) return this.#failed(status)
+      if (!took && status !== 400 && status !== 413) return this.#failed(status)
       const lines = new Set(batch)
       for (const e of pending) if (lines.has(JSON.stringify(e))) acked.add(order(e))
       let reached = sentTo(this.#state!, to)

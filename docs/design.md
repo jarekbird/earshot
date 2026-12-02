@@ -1077,8 +1077,9 @@ load the earlier launches; know the shared state, read once a launch (a read tha
 an install id if it has none, and add this launch to the allowlist if a forget left it out; save what it knows if it
 is not saved; then send batch after batch, saving each destination's number before the next. A save that fails
 makes it `retrying`, and nothing is sent until what it knows is saved. A 2xx sets `sentAt` and clears the problem;
-no answer in thirty seconds, a throw, or any answer but a 2xx or a 4xx other than 429 make it `retrying` with the batch
-kept; another 4xx makes it `refused`, and the batch is passed. `log.share` logs `failing` once for each run of failures and `refused` for each
+no answer in thirty seconds, a throw, or any answer but a 2xx, 400 or 413 make it `retrying` with the batch kept, so
+a secret the relay turned away (401) loses nothing once it is set right; a 400 or 413, a batch the relay will never
+take, makes it `refused`, and the batch is passed. `log.share` logs `failing` once for each run of failures and `refused` for each
 refused batch.
 
 - **What was sent is one number for each destination.** The log gives every event an order number, counted across
@@ -1106,13 +1107,14 @@ refused batch.
   launch that read every segment keeps on the list only the sessions the storage still holds. A forget is kept
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
   it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
-  all there is: a phone whose storage refuses writes keeps no log either. A launch whose join could not be written
-  writes it again with the log's next write. A state that is there but cannot be read as one is taken as a forget
+  all there is: a phone whose storage refuses writes keeps no log either. A launch whose join could not be read or written
+  tries again with the log's next write. A state that is there but cannot be read as one, or lacks a field its
+  writer always writes, is taken as a forget
   made before this launch: only this launch and later ones are sent. Turning off restored at a launch while its join
   is still being written forgets nothing: only a kept install id or an owed forget is something to forget.
-- **One log on a storage at a time.** A log made on the storage of a log that was ended but still writes its last
-  touches the storage only once that one is done, so neither its segments nor a forget it saves are written over by
-  the older one. A log dropped without `end` is a page that crashed: the next does not wait for it.
+- **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still
+  writes its last, touches the storage only once that one is done, so neither its segments nor a forget it saves are
+  written over by the older one. A log dropped without `end` is a page that crashed: the next does not wait for it.
 - An event in a segment that could not be read while a later one went to the same destination is not sent when it
   is read again: a destination's number has passed it. That loses an event; it never sends one twice or after a
   forget.

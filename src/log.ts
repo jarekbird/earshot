@@ -572,7 +572,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #idle(): void {
     const unwritten = this.#openDirty || this.#dirty.size > 0
-    if (this.#closed && !this.#writing && this.#using.calls === 0 && !this.#share?.busy && (this.#life.ended || !unwritten))
+    if (this.#closed && this.#ready && !this.#writing && this.#using.calls === 0 && !this.#share?.busy && (this.#life.ended || !unwritten))
       this.#finished()
   }
 
@@ -735,6 +735,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#orders.set(event, ++this.#g)
       this.#append(this.#stored(event))
     }
+    this.#idle()
   }
 
   async #boot(kept: LogEvent[], alive: string | null): Promise<void> {
