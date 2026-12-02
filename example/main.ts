@@ -7,6 +7,7 @@ import {
   createStore,
   earshotCloud,
   errorFields,
+  failureFields,
   evenPlace,
   fluxLive,
   Glasses,
@@ -35,11 +36,9 @@ import {
   type Agent,
   type Alerts,
   type Audio,
-  type Failure,
   type LiveState,
   type NavigatorModel,
   type PairingState,
-  type Scrubbed,
   type Share,
   type Speaker,
 } from 'earshot'
@@ -93,16 +92,16 @@ const paired = (id: string | null) => {
 }
 
 const kinds = {
-  'notes.open': kind<{ notes: number }>({ level: 'info', detail: true, fields: { notes: true } }),
-  'notes.add': kind<{ notes: number }>({ level: 'info', fields: { notes: true } }),
-  'notes.relay': kind<{ host: Scrubbed }>({ level: 'info', fields: { host: true } }),
-  'notes.remove': kind<{ notes: number }>({ level: 'info', fields: { notes: true } }),
-  'notes.mic': kind<{ open: boolean }>({ level: 'info', fields: { open: true } }),
-  'notes.break': kind<{ breaks: number }>({ level: 'info', fields: { breaks: true } }),
-  'notes.report': kind<{ events: number }>({ level: 'info', fields: { events: true } }),
-  'notes.compact': kind<{ outcome: 'done' | 'failed' } & Partial<Failure>>({
+  'notes.open': kind({ level: 'info', detail: true, fields: { notes: 'number' } }),
+  'notes.add': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.relay': kind({ level: 'info', fields: { host: 'text' } }),
+  'notes.remove': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.mic': kind({ level: 'info', fields: { open: 'boolean' } }),
+  'notes.break': kind({ level: 'info', fields: { breaks: 'number' } }),
+  'notes.report': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.compact': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
-    fields: { outcome: true, err: true, msg: true },
+    fields: { outcome: ['done', 'failed'], ...failureFields },
   }),
 }
 
@@ -119,14 +118,19 @@ const shared = document.getElementById('shared')!
 let share: Share | undefined
 const reporting = document.getElementById('report') as HTMLButtonElement
 reporting.addEventListener('click', () => {
-  const events = log.bundle({ notes: notes.length }).split('\n').length - 1
-  log.add('notes.report', { events })
-  document.getElementById('reported')!.textContent = `${events} events`
+  log.add('notes.report', { notes: notes.length })
+  const report = log.bundle()
+  const saved = document.getElementById('reported') as HTMLAnchorElement
+  saved.href = URL.createObjectURL(new Blob([report], { type: 'application/x-ndjson' }))
+  saved.download = 'earshot-example-report.jsonl'
+  saved.textContent = 'Save the report'
+  if (EARSHOT_TRACE) console.info(`report: ${report.split('\n')[0]} ${report.split('\n').at(-1)}`)
 })
 life.own(glasses.onMic(open => log.changed('mic', 'notes.mic', { open })))
 sharing.disabled = !EARSHOT_RELAY
 sharing.addEventListener('change', () => {
-  if (!sharing.checked) return void share?.forget()
+  if (!sharing.checked)
+    return void share?.forget().catch(() => (shared.textContent = '(still forgetting: it will finish before sharing again)'))
   share = log.share(relayLogs({ host: EARSHOT_RELAY, ...(secret.value ? { secret: secret.value } : {}) }))
   share.onChange(() => {
     const { sentAt, problem } = share?.status ?? { sentAt: null, problem: null }

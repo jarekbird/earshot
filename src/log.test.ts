@@ -16,12 +16,12 @@ import {
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
 const kinds = {
-  'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed'; err?: ReturnType<typeof scrub> }>({
+  'sync.pull': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
-    fields: { ms: true, outcome: true, err: true },
+    fields: { ms: 'number', outcome: ['ok', 'failed'], 'err?': 'text' },
   }),
-  'sync.tick': kind<{ n: number }>({ level: 'info', detail: true, fields: { n: true } }),
-  'sync.state': kind<{ on: boolean }>({ level: 'info', fields: { on: true } }),
+  'sync.tick': kind({ level: 'info', detail: true, fields: { n: 'number' } }),
+  'sync.state': kind({ level: 'info', fields: { on: 'boolean' } }),
 }
 
 function counted() {
@@ -87,37 +87,55 @@ describe('an event', () => {
     log.end()
   })
 
-  it('cannot hold free text: a plain string does not compile, a scrubbed one does', () => {
-    // @ts-expect-error a field of type string could carry what the user said
-    kind<{ said: string }>({ level: 'info', fields: { said: true } })
-    // @ts-expect-error nested free text too
-    kind<{ where: { title: string } }>({ level: 'info', fields: { where: { title: true } } })
-    // @ts-expect-error a pattern that ends in any text is free text too
-    kind<{ note: `note:${string}` }>({ level: 'info', fields: { note: true } })
-    kind<{ err: ReturnType<typeof scrub>; outcome: 'a' | 'b'; n: number; on: boolean; list: number[] }>({
-      level: 'info',
-      fields: { err: true, outcome: true, n: true, on: true, list: true },
+  it('takes for each field one of the types its schema names, and none that could hold anything', () => {
+    // @ts-expect-error a field is number, boolean, text, a list of words, { each } or fields: never any object
+    expect(() => kind({ level: 'info', fields: { payload: 'object' } })).toThrow(/A field is/)
+    // @ts-expect-error nor true, which said nothing of what the field holds
+    expect(() => kind({ level: 'info', fields: { payload: true } })).toThrow(/A field is/)
+    expect(() => kind({ level: 'info', fields: { payload: 'object' as 'text' } })).toThrow(/A field is/)
+    expect(() => kind({ level: 'info', fields: { 'has space': 'number' } })).toThrow(/field name/)
+    expect(() => kind({ level: 'info', fields: { each: 'number' } })).toThrow(/field name/)
+    expect(() => kind({ level: 'info', fields: { a: { b: { c: { d: { e: 'number' } } } } } })).toThrow(/deep/)
+    const log = createLog({
+      version: '1',
+      storage: null,
+      page: null,
+      preset: 'development',
+      kinds: {
+        'trip.splits': kind({
+          level: 'info',
+          fields: { splits: { each: { each: 'number' } }, outcome: ['ok', 'failed'], 'note?': 'text' },
+        }),
+      },
     })
-    kind<{ outcome: 'ok'; count: number } | { outcome: 'failed'; status: number }>({
-      level: 'info',
-      fields: { outcome: true, count: true, status: true },
-    })
-    // @ts-expect-error every field is listed, so none is copied by accident
-    kind<{ ms: number; outcome: 'ok' }>({ level: 'info', fields: { ms: true } })
+    // @ts-expect-error a plain string where text is declared: pass it through scrub
+    log.add('trip.splits', { splits: [], outcome: 'ok', note: 'call Sam' })
+    // @ts-expect-error a word the list does not hold
+    log.add('trip.splits', { splits: [], outcome: 'maybe' })
+    log.add('trip.splits', { splits: [[1, 2], [3]], outcome: 'ok' })
+    expect(log.entries().at(-1)?.d).toEqual({ splits: [[1, 2], [3]], outcome: 'ok' })
+    log.end()
+  })
+
+  it('checks each value against the schema when it logs, whatever the types were told', () => {
+    const log = make()
+    const wide = { ms: 40, outcome: 'ok' as const, transcript: 'private note', err: 'Call Sam abcdefghijklmnopqrstu' }
+    const narrowed: { ms: number; outcome: 'ok' } = wide
+    log.add('sync.pull', narrowed as never)
+    expect(log.entries().at(-1)?.d).toEqual({ ms: 40, outcome: 'ok', err: 'Call Sam …' })
+    log.add('sync.pull', { ms: 'forty', outcome: 'perhaps' } as never)
+    expect(log.entries().at(-1)?.d).toEqual({})
+    log.end()
   })
 
   it('cannot be declared but through kind(), so its fields are always checked', () => {
     // @ts-expect-error a kind written out by hand skips the check of its fields
-    const direct: Kind<{ text: string }> = { level: 'info', fields: { text: true } }
+    const direct: Kind<{ text: 'text' }> = { level: 'info', fields: { text: 'text' } }
     expect(direct).toBeDefined()
   })
 
-  it('keeps only the fields its kind lists, whatever the object passed holds, and its own frozen copy', async () => {
+  it('keeps its own frozen copy of each event', async () => {
     const log = make()
-    const wide = { ms: 40, outcome: 'ok' as const, transcript: 'private note' }
-    const narrowed: { ms: number; outcome: 'ok' } = wide
-    log.add('sync.pull', narrowed)
-    expect(JSON.stringify(log.entries())).not.toContain('private note')
     const given = { ms: 40, outcome: 'ok' as const }
     log.add('sync.pull', given)
     given.ms = 99
@@ -127,15 +145,31 @@ describe('an event', () => {
     log.end()
   })
 
+  it('leaves out an event too large to keep or send, and says so', () => {
+    const log = createLog({
+      version: '1',
+      storage: null,
+      page: null,
+      preset: 'development',
+      kinds: {
+        'trip.samples': kind({ level: 'info', fields: { samples: { each: 'number' } } }),
+      },
+    })
+    log.add('trip.samples', { samples: Array.from({ length: 20_000 }, () => 1000) })
+    expect(log.entries().some(e => e.k === 'trip.samples')).toBe(false)
+    expect(log.entries().at(-1)).toMatchObject({ k: 'log.large', d: { of: 'trip.samples' } })
+    log.end()
+  })
+
   it('is refused a kind name the relay would not take', () => {
-    const long = { [`sync.${'x'.repeat(70)}`]: kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
+    const long = { [`sync.${'x'.repeat(70)}`]: kind({ level: 'info', fields: { n: 'number' } }) }
     expect(() => createLog({ version: '1', storage: null, kinds: long, page: null })).toThrow(/at most 64/)
-    const spaced = { 'sync.has space': kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
+    const spaced = { 'sync.has space': kind({ level: 'info', fields: { n: 'number' } }) }
     expect(() => createLog({ version: '1', storage: null, kinds: spaced, page: null })).toThrow(/group\.name/)
   })
 
   it("is refused a kind that uses one of Earshot's groups, so the app's events never pass for Earshot's", () => {
-    const taken = { 'glasses.draw': kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
+    const taken = { 'glasses.draw': kind({ level: 'info', fields: { n: 'number' } }) }
     // @ts-expect-error the types refuse it as well
     expect(() => createLog({ version: '1', storage: null, kinds: taken, page: null })).toThrow(/glasses\./)
   })
@@ -176,7 +210,7 @@ describe('presets', () => {
     expect(kindsOf(log.entries())).not.toContain('sync.tick')
     await vi.advanceTimersByTimeAsync(10 * 60_000)
     const counts = log.entries().find(e => e.k === 'log.counts')
-    expect(counts?.d).toEqual({ windowMs: 600_000, kinds: { 'sync.tick': 2 } })
+    expect(counts?.d).toEqual({ windowMs: 600_000, kinds: [{ of: 'sync.tick', n: 2 }] })
     log.end()
   })
 
@@ -267,6 +301,14 @@ describe('how much', () => {
         .filter(e => e.k === 'sync.state')
         .map(e => e.d),
     ).toEqual([{ on: true }, { on: false }, { on: true }])
+    log.end()
+  })
+
+  it('compares only the fields it keeps, so what the kind does not list never makes a change', () => {
+    const log = make()
+    log.changed('link', 'sync.state', { on: true, sampledAt: 1 } as never)
+    log.changed('link', 'sync.state', { on: true, sampledAt: 2 } as never)
+    expect(log.entries().filter(e => e.k === 'sync.state')).toHaveLength(1)
     log.end()
   })
 
@@ -368,6 +410,18 @@ describe('kept across launches', () => {
     busy = false
     await vi.advanceTimersByTimeAsync(1_000)
     expect(place.writes.length).toBeGreaterThan(0)
+  })
+
+  it('ended while it still loads, writes what it logged once it has loaded', async () => {
+    let release = () => {}
+    const reading = new Promise<void>(done => (release = done))
+    const slow: EvenStorage = { ...place, getLocalStorage: async key => (await reading, place.getLocalStorage(key)) }
+    const log = make({ storage: slow })
+    log.add('sync.pull', { ms: 321, outcome: 'ok' })
+    log.end()
+    release()
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(await store.get('earshot.log.0')).toContain('"ms":321')
   })
 
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {
@@ -496,11 +550,11 @@ describe('the phone', () => {
 })
 
 describe('a report', () => {
-  it('takes in its header what an event may hold, and no free text', async () => {
+  it("takes nothing of the app's in its header: what the app adds goes in an event of its own", () => {
     const log = make()
-    expect(JSON.parse(log.bundle({ stepMs: [120, 180], outcome: 'ok' as const }).split('\n')[0]).stepMs).toEqual([120, 180])
-    // @ts-expect-error free text in the header
-    log.bundle({ said: 'call Sam' as string })
+    // @ts-expect-error a header could carry fields no schema checked
+    log.bundle({ machines: 2 })
+    expect(Object.keys(JSON.parse(log.bundle().split('\n')[0])).sort()).toEqual(['k', 'preset', 't', 'v'])
     log.end()
   })
 
@@ -509,10 +563,10 @@ describe('a report', () => {
     await log.loaded
     log.add('sync.pull', { ms: 3, outcome: 'ok' })
     const lines = log
-      .bundle({ machines: 2 })
+      .bundle()
       .split('\n')
       .map(line => JSON.parse(line))
-    expect(lines[0]).toMatchObject({ k: 'log.report', v: '1.2.3', preset: 'development', machines: 2 })
+    expect(lines[0]).toMatchObject({ k: 'log.report', v: '1.2.3', preset: 'development' })
     expect(lines.slice(1).map(e => e.k)).toEqual(kindsOf(log.entries()))
     log.end()
   })

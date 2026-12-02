@@ -5,14 +5,12 @@ import type { Store } from './store.js'
 export const SHARE_EVERY_MS = 3 * 60_000
 export const BATCH_BYTES = 60_000
 export const SEND_MS = 30_000
-const HOUR_MS = 3_600_000
-const PAST_MS = 4 * 24 * HOUR_MS - HOUR_MS
-const AHEAD_MS = 24 * HOUR_MS - HOUR_MS
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
 
 export interface LogTransport {
   send(install: string, lines: readonly string[], signal: AbortSignal): Promise<number>
+  readonly takes?: { readonly pastMs: number; readonly aheadMs: number }
 }
 
 export interface ShareStatus {
@@ -21,10 +19,8 @@ export interface ShareStatus {
 }
 
 export interface Share {
-  readonly running: boolean
   readonly status: ShareStatus
   start(): void
-  stop(): void
   forget(): Promise<void>
   onChange(listen: () => void): () => void
 }
@@ -37,27 +33,31 @@ interface ShareSource {
   readonly loaded: Promise<void>
 }
 
-interface Mark {
-  t: number
-  s: string
-  n: number
-}
+type Floor = Record<string, number>
 
 interface Kept {
   install: string
-  sent: Mark | null
+  sent: Floor
 }
 
 interface Forgetting {
   now: Promise<void> | null
+  owed: string | null
 }
 
-const same = (e: LogEvent, mark: Mark) => e.t === mark.t && e.s === mark.s && e.n === mark.n
+export function unsent(events: readonly LogEvent[], sent: Floor): LogEvent[] {
+  return events.filter(e => !(Object.hasOwn(sent, e.s) && sent[e.s] >= e.n))
+}
 
-export function unsent(events: readonly LogEvent[], sent: Mark | null): LogEvent[] {
-  if (!sent) return [...events]
-  const at = events.findIndex(e => same(e, sent))
-  return at >= 0 ? events.slice(at + 1) : events.filter(e => e.t > sent.t)
+function floorOf(events: readonly LogEvent[], from: Floor = {}): Floor {
+  const floor: Floor = { ...from }
+  for (const e of events) if (!(Object.hasOwn(floor, e.s) && floor[e.s] >= e.n)) floor[e.s] = e.n
+  return floor
+}
+
+const within = (floor: Floor, events: readonly LogEvent[]): Floor => {
+  const live = new Set(events.map(e => e.s))
+  return Object.fromEntries(Object.entries(floor).filter(([session]) => live.has(session)))
 }
 
 export function batches(events: readonly LogEvent[], maxBytes = BATCH_BYTES, maxEvents = BATCH_EVENTS): string[][] {
@@ -87,10 +87,11 @@ function newInstall(): string {
 
 function parse(text: string | null): (Kept & { fresh: boolean }) | null {
   try {
-    const o = JSON.parse(text ?? 'null') as Partial<Kept> | null
-    if (!o) return null
-    const s = o.sent
-    const sent = s && typeof s.t === 'number' && typeof s.s === 'string' && typeof s.n === 'number' ? { t: s.t, s: s.s, n: s.n } : null
+    const o = JSON.parse(text ?? 'null') as { install?: unknown; sent?: unknown } | null
+    if (!o || typeof o !== 'object') return null
+    const given = o.sent && typeof o.sent === 'object' ? (o.sent as Record<string, unknown>) : {}
+    const sent: Floor = {}
+    for (const [session, n] of Object.entries(given)) if (typeof n === 'number' && Number.isInteger(n)) sent[session] = n
     const kept = typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install)
     return { install: kept ? (o.install as string) : newInstall(), sent, fresh: !kept }
   } catch {
@@ -98,7 +99,8 @@ function parse(text: string | null): (Kept & { fresh: boolean }) | null {
   }
 }
 
-const sendable = (now: number) => (e: LogEvent) => e.t >= now - PAST_MS && e.t <= now + AHEAD_MS
+const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
+  !transport.takes || (e.t >= now - transport.takes.pastMs && e.t <= now + transport.takes.aheadMs)
 
 export class LogShare implements Share {
   status: ShareStatus = { sentAt: null, problem: null }
@@ -155,20 +157,22 @@ export class LogShare implements Share {
 
   forget(): Promise<void> {
     this.stop()
-    const last = this.source.entries().at(-1)
-    const mark = last ? { t: last.t, s: last.s, n: last.n } : null
-    const forgetting = this.#erase(this.forgetting.now, mark).finally(() => {
+    const seen = floorOf(this.source.entries())
+    const forgetting = this.#erase(this.forgetting.now, seen).finally(() => {
       if (this.forgetting.now === forgetting) this.forgetting.now = null
     })
     this.forgetting.now = forgetting
     return forgetting
   }
 
-  async #erase(before: Promise<void> | null, mark: Mark | null): Promise<void> {
+  async #erase(before: Promise<void> | null, seen: Floor): Promise<void> {
     await Promise.allSettled([before, this.#stopped, this.#sending])
     await Promise.allSettled(this.#writes)
-    const sent = mark ?? parse(await this.store.get(KEY).catch(() => null))?.sent ?? null
-    await this.store.set(KEY, JSON.stringify({ sent }))
+    const stored = parse(await this.store.get(KEY).catch(() => null))?.sent ?? {}
+    const text = JSON.stringify({ sent: within(floorOf([], { ...stored, ...seen }), this.source.entries()) })
+    this.forgetting.owed = text
+    await this.store.set(KEY, text)
+    if (this.forgetting.owed === text) this.forgetting.owed = null
   }
 
   #changed(): void {
@@ -189,10 +193,20 @@ export class LogShare implements Share {
 
   async #round(life: Lifetime): Promise<void> {
     await life.guard(Promise.allSettled([this.forgetting.now, this.source.loaded]))
+    const owed = this.forgetting.owed
+    if (owed !== null) {
+      try {
+        await life.guard(this.store.set(KEY, owed))
+      } catch (error) {
+        if (!life.ended) this.#failed(undefined, error)
+        return
+      }
+      if (this.forgetting.owed === owed) this.forgetting.owed = null
+    }
     const found = parse(await life.guard(this.store.get(KEY)))
-    let kept: Kept = found ? { install: found.install, sent: found.sent } : { install: newInstall(), sent: null }
+    let kept: Kept = found ? { install: found.install, sent: found.sent } : { install: newInstall(), sent: {} }
     if (!found || found.fresh) await life.guard(this.#save(kept))
-    for (const batch of batches(unsent(this.source.entries(), kept.sent).filter(sendable(Date.now())))) {
+    for (const batch of batches(unsent(this.source.entries(), kept.sent).filter(takenBy(this.transport, Date.now())))) {
       const control = new AbortController()
       const timer = life.timeout(() => control.abort(), SEND_MS)
       const stop = life.own(() => control.abort())
@@ -212,8 +226,8 @@ export class LogShare implements Share {
         stop()
       }
       if (status === 429 || status >= 500) return this.#failed(status)
-      const last = JSON.parse(batch[batch.length - 1]) as LogEvent
-      kept = { ...kept, sent: { t: last.t, s: last.s, n: last.n } }
+      const sent = batch.map(line => JSON.parse(line) as LogEvent)
+      kept = { ...kept, sent: within(floorOf(sent, kept.sent), this.source.entries()) }
       await life.guard(this.#save(kept))
       if (status >= 200 && status < 300) {
         this.status = { sentAt: Date.now(), problem: null }

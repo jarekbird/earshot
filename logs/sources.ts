@@ -93,7 +93,8 @@ const ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"'
 const unescape = (text: string) => text.replace(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name])
 
 export function bucket({ name, keyId, secret, endpoint }: BucketOptions): Source {
-  const { protocol, hostname } = new URL(endpoint)
+  const { protocol, hostname, username, password } = new URL(endpoint)
+  if (username || password) throw new Error("The bucket's endpoint is named without a name or password: the keys go in their own settings.")
   const here = hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname)
   if (protocol !== 'https:' && !(protocol === 'http:' && here))
     throw new Error("The bucket's endpoint is named with https: its requests are signed.")
@@ -105,7 +106,12 @@ export function bucket({ name, keyId, secret, endpoint }: BucketOptions): Source
       .join('&')
     const sent = { 'x-amz-content-sha256': 'UNSIGNED-PAYLOAD', 'x-amz-date': new Date().toISOString().replace(/[-:]|\.\d+/g, '') }
     const signature = authorization({ url, headers: { host: url.host, ...sent }, keyId, secret, region: 'auto' })
-    const response = await fetch(url, { headers: { ...sent, authorization: signature }, redirect: 'manual' })
+    let response: Response
+    try {
+      response = await fetch(url, { headers: { ...sent, authorization: signature }, redirect: 'manual' })
+    } catch {
+      throw new Error(`The bucket could not be reached for ${what}.`)
+    }
     if (!response.ok) {
       await response.body?.cancel()
       throw new Error(`The bucket answered ${response.status} for ${what}.`)

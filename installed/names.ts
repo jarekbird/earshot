@@ -22,6 +22,7 @@ export const NAMES: Record<string, string> = {
   store: `declare const store: ${E}.Store`,
   log: `declare const log: ${E}.Log`,
   error: 'declare const error: unknown',
+  showStatus: 'declare function showStatus(status: unknown): void',
   pcm: 'declare const pcm: Uint8Array',
   meter: `declare const meter: { add(pcm: Uint8Array, speaker: ${E}.Speaker): void }`,
   listScreen: `declare const listScreen: ${E}.Screen`,

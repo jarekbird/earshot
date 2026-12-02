@@ -3,7 +3,7 @@ import { createLog, kind, type LogEvent, type LogOptions, type Page } from './lo
 import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
-const kinds = { 'sync.pull': kind<{ n: number }>({ level: 'info', fields: { n: true } }) }
+const kinds = { 'sync.pull': kind({ level: 'info', fields: { n: 'number' } }) }
 
 interface Sent {
   install: string
@@ -159,11 +159,11 @@ describe('sharing the log with the developer', () => {
     share.start()
     await settle()
     const first = sent[0].install
-    share.stop()
+    const forgetting = share.forget()
     log.add('sync.pull', { n: 1 })
     await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
     expect(sent).toHaveLength(1)
-    await share.forget()
+    await forgetting
     share.start()
     await settle()
     expect(sent.at(-1)!.install).not.toBe(first)
@@ -199,12 +199,9 @@ describe('sharing the log with the developer', () => {
     const share = log.share(transport)
     share.start()
     await settle()
-    share.stop()
+    void share.forget()
     expect(signals[0].aborted).toBe(true)
-    share.start()
-    await settle()
-    await share.forget()
-    expect(signals[1].aborted).toBe(true)
+    log.end()
     log.end()
   })
 
@@ -236,7 +233,6 @@ describe('sharing the log with the developer', () => {
     second.start()
     await forgetting
     await settle()
-    expect(first.running).toBe(false)
     expect(sent.at(-1)!.install).not.toBe(sent[0].install)
     log.end()
   })
@@ -258,8 +254,21 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
+  it('sends a transport only events of the age it says it takes, and every event to one that says nothing', async () => {
+    const plain = relay()
+    const old = make({ maxDays: 7 })
+    await old.loaded
+    old.add('sync.pull', { n: 1 })
+    vi.setSystemTime(Date.now() + 5 * 86_400_000)
+    old.share(plain.transport).start()
+    await settle()
+    expect(plain.pulls()).toEqual([1])
+    old.end()
+  })
+
   it('sends no event older than the relay takes, so the relay does not refuse the batch it is in', async () => {
-    const { transport, sent } = relay()
+    const { transport: given, sent } = relay()
+    const transport = { ...given, takes: { pastMs: 4 * 86_400_000 - 3_600_000, aheadMs: 86_400_000 } }
     const log = make({ maxDays: 7 })
     await log.loaded
     log.add('sync.pull', { n: 1 })
@@ -286,7 +295,59 @@ describe('sharing the log with the developer', () => {
     first.start()
     await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
     expect(old.sent).toEqual([])
-    expect(first.running).toBe(false)
+  })
+
+  it('makes no sender that can send once the log has ended', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    log.end()
+    log.share(transport).start()
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS * 2)
+    expect(sent).toEqual([])
+  })
+
+  it('sends nothing under the old id when the forget could not be saved, until it is', async () => {
+    const { transport, sent } = relay()
+    const log = make()
+    log.add('sync.pull', { n: 1 })
+    const share = log.share(transport)
+    share.start()
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async () => false
+    await expect(share.forget()).rejects.toThrow()
+    storage.setLocalStorage = set
+    const again = log.share(transport)
+    log.add('sync.pull', { n: 2 })
+    again.start()
+    await settle()
+    expect(new Set(sent.map(s => s.install)).size).toBe(2)
+    expect(
+      sent
+        .at(-1)!
+        .events.filter(e => e.k === 'sync.pull')
+        .map(e => e.d.n),
+    ).toEqual([2])
+    log.end()
+  })
+
+  it('sends again none of what it sent, also when the clock went back before the next launch', async () => {
+    const { transport, pulls } = relay()
+    const first = make()
+    await first.loaded
+    first.add('sync.pull', { n: 1 })
+    first.share(transport).start()
+    await settle()
+    vi.setSystemTime(Date.now() - 5 * 60_000)
+    first.add('sync.pull', { n: 2 })
+    first.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const second = make()
+    await second.loaded
+    second.share(transport).start()
+    await settle()
+    expect(pulls()).toEqual([1, 2])
+    second.end()
   })
 
   it('after forget sends none of what was logged before, also what the relay may have taken without answering', async () => {
@@ -331,10 +392,9 @@ describe('batches', () => {
     expect(out.flat()).toHaveLength(2_000)
   })
 
-  it('pick up after the last event sent, or after its time once it has aged out', () => {
-    const events = [event(1), event(2), event(3)]
-    expect(unsent(events, { t: 2, s: 'a', n: 2 }).map(e => e.n)).toEqual([3])
-    expect(unsent(events.slice(1), { t: 1, s: 'a', n: 1 }).map(e => e.n)).toEqual([2, 3])
-    expect(unsent(events, null)).toHaveLength(3)
+  it('pick up after the last event sent of each session, whatever the times say', () => {
+    const events = [event(1), event(2), event(3, 0), { ...event(1), s: 'b' }]
+    expect(unsent(events, { a: 2 }).map(e => `${e.s}${e.n}`)).toEqual(['a3', 'b1'])
+    expect(unsent(events, {})).toHaveLength(4)
   })
 })

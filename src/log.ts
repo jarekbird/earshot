@@ -5,69 +5,100 @@ import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } fro
 declare const scrubbed: unique symbol
 export type Scrubbed = string & { readonly [scrubbed]: true }
 
-type Less = [never, 0, 1, 2, 3]
-type Word<T> = string extends T ? false : {} extends Record<T & string, 1> ? false : true
-type Checked<T, D extends number = 4> = [D] extends [never]
-  ? never
-  : T extends Scrubbed
-    ? T
-    : T extends string
-      ? Word<T> extends true
-        ? T
-        : never
-      : T extends number | boolean | null | undefined
-        ? T
-        : T extends readonly (infer U)[]
-          ? readonly Checked<U, Less[D]>[]
-          : T extends object
-            ? { [K in keyof T]: Checked<T[K], Less[D]> }
-            : never
-
 export type Level = 'info' | 'warn' | 'error'
 export type Preset = 'test' | 'development' | 'production'
 export type Detail = 'detail' | 'summary' | 'off'
 
-type AllKeys<T> = T extends unknown ? keyof T : never
-type At<T, K> = T extends unknown ? (K extends keyof T ? T[K] : never) : never
-type ShapeOf<V> =
-  NonNullable<V> extends readonly (infer E)[]
-    ? NonNullable<E> extends Scrubbed | string | number | boolean
-      ? true
-      : readonly [Shape<NonNullable<E>>]
-    : NonNullable<V> extends Scrubbed | string | number | boolean
-      ? true
-      : string extends keyof NonNullable<V>
-        ? true
-        : Shape<NonNullable<V>>
-type Shape<F> = { readonly [K in AllKeys<F>]-?: ShapeOf<At<F, K>> }
-type Part = true | readonly [Part] | { readonly [key: string]: Part }
-
-interface KindSpec<F> {
-  readonly level: Level | ((d: F) => Level)
-  readonly detail?: boolean | ((d: F) => boolean)
-  readonly fields: Shape<F>
-}
+type Leaf = 'number' | 'boolean' | 'text' | readonly string[] | { readonly each: Leaf } | Schema
+type Schema = { readonly [field: string]: Leaf }
+type Value<L> = L extends 'number'
+  ? number
+  : L extends 'boolean'
+    ? boolean
+    : L extends 'text'
+      ? Scrubbed
+      : L extends readonly (infer W extends string)[]
+        ? W
+        : L extends { readonly each: infer E }
+          ? readonly Value<E>[]
+          : L extends Schema
+            ? FieldsFrom<L>
+            : never
+type Flat<T> = { [K in keyof T]: T[K] } & {}
+type Named<K> = K extends `${infer N}?` ? N : never
+type FieldsFrom<S> = Flat<
+  { -readonly [K in keyof S as K extends `${string}?` ? never : K]: Value<S[K]> } & {
+    -readonly [K in keyof S as Named<K>]?: Value<S[K]>
+  }
+>
 
 declare const declared: unique symbol
-export interface Kind<F> extends KindSpec<F> {
-  readonly [declared]: (d: F) => void
+export interface Kind<S extends Schema> {
+  readonly level: Level | ((d: FieldsFrom<S>) => Level)
+  readonly detail?: boolean | ((d: FieldsFrom<S>) => boolean)
+  readonly fields: S
+  readonly [declared]: true
 }
 
-type Plain<F> = [F] extends [Checked<F>] ? unknown : { readonly 'a field holds no free text: pass it through scrub': never }
+const FIELD = /^[A-Za-z][A-Za-z0-9_]{0,31}\??$/
+const WORD = /^[A-Za-z0-9_.-]{1,40}$/
+const MAX_DEPTH = 3
 
-export const kind = <F>(spec: KindSpec<F> & Plain<F>): Kind<F> => spec as unknown as Kind<F>
+const isEach = (leaf: object): leaf is { each: Leaf } => Object.keys(leaf).length === 1 && 'each' in leaf
 
-type Kinds = Record<string, Kind<never>>
-type FieldsOf<K> = K extends Kind<infer F> ? F : never
+function checkLeaf(leaf: unknown, depth: number): void {
+  if (leaf === 'number' || leaf === 'boolean' || leaf === 'text') return
+  if (Array.isArray(leaf)) {
+    if (!leaf.length || !leaf.every(word => typeof word === 'string' && WORD.test(word)))
+      throw new Error('A list of words holds plain words: letters, digits, _, . and -.')
+    return
+  }
+  if (!leaf || typeof leaf !== 'object') throw new Error('A field is number, boolean, text, a list of words, { each } or fields.')
+  if (depth >= MAX_DEPTH) throw new Error(`Fields nest ${MAX_DEPTH} deep at most.`)
+  if (isEach(leaf)) return checkLeaf(leaf.each, depth + 1)
+  checkSchema(leaf, depth + 1)
+}
 
-function project(value: unknown, part: Part | undefined): unknown {
-  if (value === undefined || part === undefined) return undefined
-  if (part === true || value === null || typeof value !== 'object') return JSON.parse(JSON.stringify(value) ?? 'null')
-  if (Array.isArray(part)) return Array.isArray(value) ? value.map(item => project(item, part[0])) : undefined
+function checkSchema(schema: object, depth: number): void {
+  for (const [field, leaf] of Object.entries(schema)) {
+    if (!FIELD.test(field) || field.replace('?', '') === 'each') throw new Error(`Not a field name: ${field}.`)
+    checkLeaf(leaf, depth)
+  }
+}
+
+export function kind<const S extends Schema>(spec: {
+  level: Level | ((d: FieldsFrom<S>) => Level)
+  detail?: boolean | ((d: FieldsFrom<S>) => boolean)
+  fields: S
+}): Kind<S> {
+  checkSchema(spec.fields, 0)
+  return Object.freeze({ ...spec, fields: JSON.parse(JSON.stringify(spec.fields)) }) as unknown as Kind<S>
+}
+
+type Kinds = Record<string, { readonly fields: Schema; readonly [declared]: true }>
+interface AnyKind {
+  readonly level: Level | ((d: Record<string, unknown>) => Level)
+  readonly detail?: boolean | ((d: Record<string, unknown>) => boolean)
+  readonly fields: Schema
+}
+type FieldsOf<K> = K extends Kind<infer S> ? FieldsFrom<S> : never
+
+function project(value: unknown, leaf: Leaf): unknown {
+  if (leaf === 'number') return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+  if (leaf === 'boolean') return typeof value === 'boolean' ? value : undefined
+  if (leaf === 'text') return typeof value === 'string' ? scrub(value, 120) : undefined
+  if (Array.isArray(leaf)) return typeof value === 'string' && leaf.includes(value) ? value : undefined
+  if (!value || typeof value !== 'object') return undefined
+  if (isEach(leaf as object)) {
+    if (!Array.isArray(value)) return undefined
+    return value.map(item => project(item, (leaf as { each: Leaf }).each)).filter(item => item !== undefined)
+  }
+  if (Array.isArray(value)) return undefined
   const out: Record<string, unknown> = {}
-  for (const key of Object.keys(part)) {
-    const kept = project((value as Record<string, unknown>)[key], (part as Record<string, Part>)[key])
-    if (kept !== undefined) out[key] = kept
+  for (const [field, part] of Object.entries(leaf as Schema)) {
+    const name = field.replace('?', '')
+    const kept = project((value as Record<string, unknown>)[name], part)
+    if (kept !== undefined) out[name] = kept
   }
   return out
 }
@@ -76,6 +107,8 @@ export interface Failure {
   err: Scrubbed
   msg?: Scrubbed
 }
+
+export const failureFields = { 'err?': 'text', 'msg?': 'text' } as const
 
 const LONG_RUN = /[A-Za-z0-9_\-+/=]{16,}/g
 
@@ -112,111 +145,91 @@ const NAMES = [
   'RelayError',
   'SayError',
   'StoreError',
+  'other',
 ] as const
-type ErrorName = (typeof NAMES)[number] | 'other'
-const ERR = { err: true, status: true } as const
+type ErrorName = (typeof NAMES)[number]
+const ERR = { 'err?': NAMES, 'status?': 'number' } as const
 
 export function failureOf(error: unknown): { err: ErrorName; status?: number } {
   const name = error instanceof Error ? error.name : ''
-  const err: ErrorName = (NAMES as readonly string[]).includes(name) ? (name as ErrorName) : 'other'
+  const err: ErrorName = (NAMES as readonly string[]).includes(name) && name !== 'other' ? (name as ErrorName) : 'other'
   const status = (error as { status?: unknown } | null)?.status
   return typeof status === 'number' && Number.isInteger(status) ? { err, status } : { err }
 }
 
-type DrawOp = 'create' | 'rebuild' | 'update' | 'picture'
-type Acted = 'tap' | 'double' | 'up' | 'down' | 'hold' | 'release' | 'menu'
+const OPS = ['create', 'rebuild', 'update', 'picture'] as const
+const ACTED = ['tap', 'double', 'up', 'down', 'hold', 'release', 'menu'] as const
+const GOT = ['true', 'false', 'null', 'undefined', 'number', 'string', 'object', 'threw', 'other'] as const
+const STATES = ['on', 'off', 'failing', 'refused'] as const satisfies readonly ShareState[]
 const SLOW_MS = 1_000
 
 type Lifecycle = 'app.boot' | 'app.foreground' | 'app.background' | 'app.exit'
 
 const EARSHOT = {
-  'app.boot': kind<{ v: Scrubbed; preset: Preset }>({ level: 'info', fields: { v: true, preset: true } }),
-  'app.foreground': kind<{ via: 'glasses' | 'page' }>({ level: 'info', fields: { via: true } }),
-  'app.background': kind<{ via: 'glasses' | 'page' }>({ level: 'info', fields: { via: true } }),
-  'app.exit': kind<{ why: 'unload' | 'leave' | 'abnormal' | 'system' | 'glasses' }>({
+  'app.boot': kind({ level: 'info', fields: { v: 'text', preset: ['test', 'development', 'production'] } }),
+  'app.foreground': kind({ level: 'info', fields: { via: ['glasses', 'page'] } }),
+  'app.background': kind({ level: 'info', fields: { via: ['glasses', 'page'] } }),
+  'app.exit': kind({
     level: d => (d.why === 'abnormal' ? 'warn' : 'info'),
-    fields: { why: true },
+    fields: { why: ['unload', 'leave', 'abnormal', 'system', 'glasses'] },
   }),
-  'app.stall': kind<{ ms: number }>({ level: 'warn', fields: { ms: true } }),
-  'app.unclean': kind<{ last: Scrubbed; lastAt: number; aliveAt?: number }>({
-    level: 'warn',
-    fields: { last: true, lastAt: true, aliveAt: true },
-  }),
-  'net.online': kind<{ type?: Scrubbed; eff?: Scrubbed; start?: boolean }>({
-    level: 'info',
-    fields: { type: true, eff: true, start: true },
-  }),
-  'net.offline': kind<{ start?: boolean }>({ level: 'warn', fields: { start: true } }),
-  'net.change': kind<{ type?: Scrubbed; eff?: Scrubbed }>({ level: 'info', fields: { type: true, eff: true } }),
-  'glasses.input': kind<{ kind: Acted; item?: number }>({ level: 'info', detail: true, fields: { kind: true, item: true } }),
-  'glasses.unread': kind<{ src: 'menu' | 'sys' | 'text' | 'list' | 'other' }>({ level: 'warn', fields: { src: true } }),
-  'glasses.burst': kind<{ n: number; spanMs: number; quietMs?: number }>({
-    level: 'warn',
-    fields: { n: true, spanMs: true, quietMs: true },
-  }),
-  'glasses.draw': kind<{
-    op: DrawOp
-    boxes: number
-    ms: number
-    ok: boolean
-    got: 'true' | 'false' | 'null' | 'undefined' | 'number' | 'string' | 'object' | 'threw' | 'other'
-    code?: number
-    changed?: { first: boolean; boxes: number; menu: boolean; pictures: boolean }
-    depth?: number
-  }>({
+  'app.stall': kind({ level: 'warn', fields: { ms: 'number' } }),
+  'app.unclean': kind({ level: 'warn', fields: { last: 'text', lastAt: 'number', 'aliveAt?': 'number' } }),
+  'net.online': kind({ level: 'info', fields: { 'type?': 'text', 'eff?': 'text', 'start?': 'boolean' } }),
+  'net.offline': kind({ level: 'warn', fields: { 'start?': 'boolean' } }),
+  'net.change': kind({ level: 'info', fields: { 'type?': 'text', 'eff?': 'text' } }),
+  'glasses.input': kind({ level: 'info', detail: true, fields: { kind: ACTED, 'item?': 'number' } }),
+  'glasses.unread': kind({ level: 'warn', fields: { src: ['menu', 'sys', 'text', 'list', 'other'] } }),
+  'glasses.burst': kind({ level: 'warn', fields: { n: 'number', spanMs: 'number', 'quietMs?': 'number' } }),
+  'glasses.draw': kind({
     level: d => (!d.ok || d.ms > SLOW_MS ? 'warn' : 'info'),
     detail: d => d.ok && d.ms <= SLOW_MS && (d.op === 'update' || d.op === 'picture'),
     fields: {
-      op: true,
-      boxes: true,
-      ms: true,
-      ok: true,
-      got: true,
-      code: true,
-      changed: { first: true, boxes: true, menu: true, pictures: true },
-      depth: true,
+      op: OPS,
+      boxes: 'number',
+      ms: 'number',
+      ok: 'boolean',
+      got: GOT,
+      'code?': 'number',
+      'changed?': { first: 'boolean', boxes: 'number', menu: 'boolean', pictures: 'boolean' },
+      'depth?': 'number',
     },
   }),
-  'glasses.retry': kind<{ failures: number; inMs: number }>({ level: 'warn', fields: { failures: true, inMs: true } }),
-  'glasses.hang': kind<{ op: DrawOp; ms: number; depth?: number }>({ level: 'error', fields: { op: true, ms: true, depth: true } }),
-  'glasses.behind': kind<{ skipped: number; ms: number; depth?: number }>({
+  'glasses.retry': kind({ level: 'warn', fields: { failures: 'number', inMs: 'number' } }),
+  'glasses.hang': kind({ level: 'error', fields: { op: OPS, ms: 'number', 'depth?': 'number' } }),
+  'glasses.behind': kind({ level: 'warn', fields: { skipped: 'number', ms: 'number', 'depth?': 'number' } }),
+  'glasses.slow': kind({
     level: 'warn',
-    fields: { skipped: true, ms: true, depth: true },
+    fields: { input: ACTED, ms: 'number', askMs: 'number', waitMs: 'number', drawMs: 'number', 'depth?': 'number' },
   }),
-  'glasses.slow': kind<{ input: Acted; ms: number; askMs: number; waitMs: number; drawMs: number; depth?: number }>({
-    level: 'warn',
-    fields: { input: true, ms: true, askMs: true, waitMs: true, drawMs: true, depth: true },
-  }),
-  'glasses.draws': kind<{ n: number; failed: number; avgMs: number; slowestMs: number; windowMs: number }>({
+  'glasses.draws': kind({
     level: 'info',
-    fields: { n: true, failed: true, avgMs: true, slowestMs: true, windowMs: true },
+    fields: { n: 'number', failed: 'number', avgMs: 'number', slowestMs: 'number', windowMs: 'number' },
   }),
-  'voice.hold': kind<{ outcome: 'recorded' | 'short' | 'silent' | 'noMic' | 'noVoice' | 'left'; seconds?: number }>({
+  'voice.hold': kind({
     level: d => (d.outcome === 'noMic' ? 'warn' : 'info'),
-    fields: { outcome: true, seconds: true },
+    fields: { outcome: ['recorded', 'short', 'silent', 'noMic', 'noVoice', 'left'], 'seconds?': 'number' },
   }),
-  'voice.stt': kind<{ outcome: 'heard' | 'empty' | 'failed'; seconds: number; ms: number; status?: number; err?: ErrorName }>({
+  'voice.stt': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
-    fields: { outcome: true, seconds: true, ms: true, ...ERR },
+    fields: { outcome: ['heard', 'empty', 'failed'], seconds: 'number', ms: 'number', ...ERR },
   }),
-  'voice.nav': kind<{ outcome: 'answered' | 'failed'; options: number; ms: number; status?: number; err?: ErrorName }>({
+  'voice.nav': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
-    fields: { outcome: true, options: true, ms: true, ...ERR },
+    fields: { outcome: ['answered', 'failed'], options: 'number', ms: 'number', ...ERR },
   }),
-  'voice.verdict': kind<{ kind: 'sure' | 'unsure' | 'handled' | 'none' | 'notMine'; agent: number }>({
-    level: 'info',
-    fields: { kind: true, agent: true },
-  }),
-  'voice.slow': kind<{ ms: number }>({ level: 'warn', fields: { ms: true } }),
-  'voice.failed': kind<{ status?: number; err?: ErrorName }>({ level: 'warn', fields: ERR }),
-  'log.kept': kind<{ kept: number; fresh: boolean }>({ level: 'info', fields: { kept: true, fresh: true } }),
-  'log.dropped': kind<{ of: Scrubbed; n: number; windowMs: number }>({ level: 'info', fields: { of: true, n: true, windowMs: true } }),
-  'log.counts': kind<{ windowMs: number; kinds: Record<string, number> }>({ level: 'info', fields: { windowMs: true, kinds: true } }),
-  'log.unkept': kind<{ kept: boolean }>({ level: d => (d.kept ? 'info' : 'warn'), fields: { kept: true } }),
-  'log.slow': kind<{ ms: number; kb: number }>({ level: 'warn', fields: { ms: true, kb: true } }),
-  'log.share': kind<{ state: ShareState; status?: number; err?: ErrorName }>({
+  'voice.verdict': kind({ level: 'info', fields: { kind: ['sure', 'unsure', 'handled', 'none', 'notMine'], agent: 'number' } }),
+  'voice.slow': kind({ level: 'warn', fields: { ms: 'number' } }),
+  'voice.failed': kind({ level: 'warn', fields: ERR }),
+  'log.kept': kind({ level: 'info', fields: { kept: 'number', fresh: 'boolean' } }),
+  'log.dropped': kind({ level: 'info', fields: { of: 'text', n: 'number', windowMs: 'number' } }),
+  'log.counts': kind({ level: 'info', fields: { windowMs: 'number', kinds: { each: { of: 'text', n: 'number' } } } }),
+  'log.large': kind({ level: 'warn', fields: { of: 'text', chars: 'number' } }),
+  'log.unkept': kind({ level: d => (d.kept ? 'info' : 'warn'), fields: { kept: 'boolean' } }),
+  'log.slow': kind({ level: 'warn', fields: { ms: 'number', kb: 'number' } }),
+  'log.share': kind({
     level: d => (d.state === 'failing' || d.state === 'refused' ? 'warn' : 'info'),
-    fields: { state: true, ...ERR },
+    fields: { state: STATES, ...ERR },
   }),
 }
 
@@ -266,11 +279,11 @@ export interface Log<K extends Kinds = {}> {
   readonly session: string
   readonly preset: Preset
   readonly loaded: Promise<void>
-  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D): void
-  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D): void
-  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D): void
+  add<N extends Name<K>>(k: N, d: Fields<K, N>): void
+  capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: Fields<K, N>): void
+  changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void
   entries(): readonly LogEvent[]
-  bundle<H extends object = {}>(header?: H & Plain<H>): string
+  bundle(): string
   share(transport: LogTransport): Share
   end(): void
 }
@@ -280,6 +293,7 @@ const MAX_NAME = 64
 
 export const LOG_TAG = '[earshot log]'
 export const SEGMENT_CHARS = 64_000
+const MAX_EVENT_CHARS = 4_000
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -357,7 +371,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #life = new Lifetime()
   readonly #version: Scrubbed
   readonly #store: Store
-  readonly #kinds: Record<string, Kind<Record<string, unknown>>>
+  readonly #kinds: Record<string, AnyKind>
   readonly #groups: Partial<Record<string, Detail>>
   readonly #maxEvents: number
   readonly #maxMs: number
@@ -386,7 +400,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #online: EventTarget | null = null
   readonly #shareEveryMs: number
   #share: LogShare | null = null
-  readonly #forgetting: { now: Promise<void> | null } = { now: null }
+  readonly #forgetting: { now: Promise<void> | null; owed: string | null } = { now: null, owed: null }
 
   constructor(options: LogOptions<K>) {
     this.preset = options.preset ?? 'production'
@@ -403,7 +417,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const unnamed = Object.keys(own).filter(k => !NAME.test(k) || k.length > MAX_NAME)
     if (unnamed.length)
       throw new Error(`A kind is named group.name, in letters, digits, _ and -, at most ${MAX_NAME} long: ${unnamed.join(', ')}.`)
-    this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, Kind<Record<string, unknown>>>
+    this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, AnyKind>
     if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
     this.#groups = options.groups ?? {}
     this.#add('app.boot', { v: this.#version, preset: this.preset })
@@ -413,11 +427,11 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#life.interval(() => this.#counts(), COUNTS_MS)
   }
 
-  add<N extends Name<K>, D extends Fields<K, N>>(k: N, d: D): void {
+  add<N extends Name<K>>(k: N, d: Fields<K, N>): void {
     this.#add(k, d as Record<string, unknown>)
   }
 
-  capped<N extends Name<K>, D extends Fields<K, N>>(key: string, cap: Cap, k: N, d: D): void {
+  capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: Fields<K, N>): void {
     if (this.preset !== 'production' || !this.#keeps(k, d as Record<string, unknown>)) return this.#add(k, d as Record<string, unknown>)
     const now = Date.now()
     const window = `${k}\u0000${key}`
@@ -431,8 +445,9 @@ class EventLog<K extends Kinds> implements Log<K> {
     else w.dropped++
   }
 
-  changed<N extends Name<K>, D extends Fields<K, N>>(key: string, k: N, d: D): void {
-    const value = JSON.stringify(d)
+  changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void {
+    const spec = this.#kinds[k]
+    const value = JSON.stringify(spec ? project(d, spec.fields) : d)
     if (this.#last.get(`${k}|${key}`) === value) return
     this.#last.set(`${k}|${key}`, value)
     this.#add(k, d as Record<string, unknown>)
@@ -443,8 +458,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#events
   }
 
-  bundle<H extends object = {}>(header?: H & Plain<H>): string {
-    const head = { ...JSON.parse(JSON.stringify(header ?? {})), k: 'log.report', t: Date.now(), v: this.#version, preset: this.preset }
+  bundle(): string {
+    const head = { k: 'log.report', t: Date.now(), v: this.#version, preset: this.preset }
     return [head, ...this.entries()].map(e => JSON.stringify(e)).join('\n')
   }
 
@@ -462,6 +477,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#forgetting,
     )
     this.#share = share
+    if (this.#closing || this.#life.ended) share.retire()
     return share
   }
 
@@ -485,23 +501,26 @@ class EventLog<K extends Kinds> implements Log<K> {
   #add(k: string, d: Record<string, unknown>, at = Date.now()): void {
     const spec = this.#kinds[k]
     if (!spec) throw new Error(`The log has no kind ${k}.`)
-    if (k === 'app.background') this.#away = this.#wasAway = true
     if (k === 'app.foreground') this.#away = false
+    if (k === 'app.background') this.#away = this.#wasAway = true
     const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
     if (group === 'off') return
-    const detail = typeof spec.detail === 'function' ? spec.detail(d) : spec.detail
+    const own = project(d, spec.fields) as Record<string, unknown>
+    const detail = typeof spec.detail === 'function' ? spec.detail(own) : spec.detail
     if (detail && group !== 'detail') {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
       return
     }
-    const own = project(d, spec.fields as Part) as Record<string, unknown>
     const l = typeof spec.level === 'function' ? spec.level(own) : spec.level
+    const fields = JSON.stringify(own)
+    if (fields.length > MAX_EVENT_CHARS) return this.#add('log.large', { of: scrub(k, MAX_NAME), chars: fields.length })
     const line = JSON.stringify({ t: at, s: this.session, n: ++this.#seq, k, l, d: own })
     const event = frozen(JSON.parse(line)) as LogEvent
     this.#events.push(event)
     if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
     if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
     else if (this.#ready) this.#append(line)
+    if (k === 'app.background') this.#soon()
   }
 
   #append(line: string): void {
@@ -600,7 +619,6 @@ class EventLog<K extends Kinds> implements Log<K> {
       const hidden = document.visibilityState === 'hidden'
       if (hidden) this.#wasAway = true
       this.#add(hidden ? 'app.background' : 'app.foreground', { via: 'page' })
-      if (hidden) this.#soon()
     })
     life.listen(window, 'online', () => this.#add('net.online', link()))
     life.listen(window, 'offline', () => {
@@ -617,7 +635,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #counts(): void {
     if (!this.#held.size) return
-    const kinds = Object.fromEntries(this.#held)
+    const kinds = [...this.#held].map(([of, n]) => ({ of: scrub(of, MAX_NAME), n }))
     this.#held.clear()
     this.#add('log.counts', { windowMs: COUNTS_MS, kinds })
   }
@@ -629,7 +647,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #tick(): void {
     if (this.#closing) {
-      if (!this.#quiet() || this.#life.ended) return
+      if ((this.preset !== 'test' && !this.#ready) || !this.#quiet() || this.#life.ended) return
       this.#flush(true)
       return this.#life.end()
     }

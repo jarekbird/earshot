@@ -91,6 +91,16 @@ describe("the glasses' draws in the log", () => {
     expect(of(log, 'glasses.draw')[0].d).toMatchObject({ changed: { first: true, boxes: 2 } })
   })
 
+  it('tell a call that threw a number from one that answered it', async () => {
+    const { log, fake, glasses } = setup()
+    fake.bridge.createStartUpPageContainer = () => Promise.reject(42)
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle()
+    const d = of(log, 'glasses.draw')[0].d
+    expect(d).toMatchObject({ ok: false, got: 'threw' })
+    expect(d).not.toHaveProperty('code')
+  })
+
   it('say only that a call threw, never the name of what it threw', async () => {
     const { log, fake, glasses } = setup()
     fake.bridge.createStartUpPageContainer = async () => {
@@ -203,6 +213,29 @@ describe('what the glasses show stays out of the log', () => {
     fake.pick('Call the bank')
     const all = JSON.stringify(log.entries())
     expect(all).not.toMatch(/Sam|clinic|bank/)
+  })
+
+  it('writes at once when the glasses say the app went to the background', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? '',
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+      page: null,
+    })
+    new Glasses(life, fake.bridge, { log })
+    await log.loaded
+    await settle(6_000)
+    writes.length = 0
+    fake.background()
+    await settle()
+    expect(writes).toContain('earshot.log.0')
   })
 
   it('writes the log only while no call to the glasses waits', async () => {

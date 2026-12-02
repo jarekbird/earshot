@@ -143,6 +143,12 @@ describe('an R2 bucket, through its S3 API', () => {
     expect(elsewhere).toBe(0)
   })
 
+  it('takes no name or password in its endpoint, which an error could print', () => {
+    expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'https://user:hunter2@r2.example' })).toThrow(
+      /without a name or password/,
+    )
+  })
+
   it('is named with https, since what it sends is signed, but for one on this machine', () => {
     expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'http://r2.example' })).toThrow(/https/)
     expect(() => bucket({ name: 'b', keyId: 'K', secret: 'S', endpoint: 'http://127.0.0.1:9000' })).not.toThrow()

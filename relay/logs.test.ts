@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { relayLogs } from '../src/openrouter/logs.js'
-import { count, LOG_CAPS, relay, relayOptions, type CountStorage, type LogStore, type RelayOptions } from './relay.js'
+import { LOG_CAPS } from './logs.js'
+import { count, relay, relayOptions, type CountStorage, type LogStore, type RelayOptions } from './relay.js'
 
 const NOW = Date.parse('2026-12-02T14:03:07.250Z')
 const DAY_MS = 86_400_000

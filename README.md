@@ -546,14 +546,14 @@ A record of what happened on the glasses, for when a wearer says something went 
 
 ```ts
 import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
-import { createLog, errorFields, Glasses, kind, type Failure } from 'earshot'
+import { createLog, errorFields, failureFields, Glasses, kind } from 'earshot'
 
 const kinds = {
-  'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed' } & Partial<Failure>>({
+  'sync.pull': kind({
     level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
-    fields: { ms: true, outcome: true, err: true, msg: true },
+    fields: { ms: 'number', outcome: ['ok', 'failed'], 'items?': { each: 'number' }, ...failureFields },
   }),
-  'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true, fields: { waiting: true } }),
+  'sync.tick': kind({ level: 'info', detail: true, fields: { waiting: 'number' } }),
 }
 const bridge = await waitForEvenAppBridge()
 const log = createLog({ version: '1.4.0', storage: bridge, kinds, preset: 'production' }) // 'development' in a dev build, 'test' in the simulator's
@@ -565,11 +565,11 @@ log.changed('server', 'sync.tick', { waiting: 3 }) // only when it differs from 
 log.capped('pulls', { max: 10, windowMs: 10_000 }, 'sync.pull', { ms: 40, outcome: 'ok' })
 ```
 
-- **A field cannot hold free text.** A field is a number, a boolean, `null`, a word from a fixed list, or text passed through `scrub` or `errorFields`, which cut tokens, ids, addresses and quotes out of it. A field typed `string`, or a pattern such as `` `note:${string}` ``, does not compile, and neither does a kind made without `kind()`. A kind lists its `fields`, every one of them (the types check the list), and the log copies those alone, so an object that holds more, however it was typed, gives nothing more. The log keeps its own frozen copy of each event, from this launch or an earlier one. `errorFields` keeps an error's name and the words of its message that are not quoted, so use it only for errors whose names and messages you know; Earshot's own events give an error's name only when it is one of a fixed list (`TypeError`, `AbortError`, `RelayError` and the like), `other` otherwise, and its status.
+- **A kind's fields are a schema**, and the types of `add` come from it. A field is `'number'`, `'boolean'`, `'text'`, a list of words (`['ok', 'failed']`), `{ each: … }` for a list, or fields of its own, three deep at most; a name ending in `?` may be left out. There is no field that takes any object, and no map, whose keys could be anything. When an event is logged, each value is checked against its field and anything else is left out, so an object that holds more, however it was typed, gives nothing more; `text` must be passed through `scrub` or `errorFields` (the types say so) and is scrubbed again. An event over 4,000 characters is left out, and `log.large` says which kind. The log keeps its own frozen copy of each event, from this launch or an earlier one. A kind made without `kind()` does not compile. `errorFields` keeps an error's name and the words of its message that are not quoted, so use it only for errors whose names and messages you know; Earshot's own events give an error's name only when it is one of a fixed list (`TypeError`, `AbortError`, `RelayError` and the like), `other` otherwise, and its status.
 - **A kind says its level**, `info`, `warn` or `error`, by itself or from its fields; a call never picks one. A kind's group is the word before its first dot, and an app's kinds cannot use Earshot's groups: `app`, `net`, `glasses`, `voice` and `log`.
 - **Presets.** `test` keeps the log in memory and writes each event to the console as `[earshot log] {…}`, which `earshot/sim` reads back; it never shares. `development` keeps every event in the Even app's storage. `production`, the default, keeps the slow and the failed in full and counts the rest: a kind marked `detail` (a quick text update, each input) is counted every ten minutes as `log.counts` instead, and `capped` caps. Set a group to `detail`, `summary` or `off` with `groups`, and how much is kept with `maxEvents` (8,000) and `maxDays` (3).
 - **It is kept in the Even app's storage, and only there**, so the log leaves the phone only when the wearer shares it, whatever your own store syncs. Pass `storage: null` to keep it in memory alone. It goes in segments of about 64 KB, written at most every five seconds and only while no call to the glasses waits, so it never holds up a draw. It is read back at the next launch, and what is older than `maxDays` is deleted then; a launch after a crash logs `app.unclean`.
-- **A report** is `log.bundle({ machines: 2, slowestMs: [1200, 900] })`: a line with the version and your header, whose fields are typed as an event's, then every event, as JSON lines. Where it goes is yours.
+- **A report** is `log.bundle()`: a line with the version and the preset, then every event, as JSON lines. Log what the report should say of your app as an event of your own first. Where it goes is yours.
 - **A kind's name** is `group.name`, in letters, digits, `_` and `-`, at most 64 long, as the relay takes it.
 - **No id of yours is logged by Earshot**: not a screen's (the glasses' events give how deep the screen is on the path instead), not a box's, not a key you pass to `capped`. Caps are counted for each kind apart, so your keys never use up Earshot's.
 
@@ -586,9 +586,10 @@ const share = log.share(relayLogs({ host: 'https://relay.example.com', secret })
 share.start() // when they turn it on
 share.forget() // when they turn it off: stops at once, also a batch on its way, and drops the install id
 share.status // { sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show
+share.onChange(() => showStatus(share.status))
 ```
 
-It makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A log has one sender: sharing again stops the last one. It sends nothing older than the relay takes (four days). A batch the relay could not take is sent again; one it refused is passed. After `forget`, a new install id sends none of what the forgotten one sent, though events of the same launch still share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on.
+It makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A log has one sender: sharing again stops the last one. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. A batch the relay could not take is sent again; one it refused is passed. After `forget`, a new install id sends nothing that was logged before it, whatever the clock did; if the forget could not be saved, nothing is sent until it is. Events of the same launch still share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on.
 
 ## Alerts
 

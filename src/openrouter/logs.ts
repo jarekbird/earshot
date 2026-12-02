@@ -8,6 +8,8 @@ export interface RelayLogsOptions {
 }
 
 const INSTALL = /^[0-9a-f]{32}$/
+const HOUR_MS = 3_600_000
+const TAKES = { pastMs: 4 * 24 * HOUR_MS - HOUR_MS, aheadMs: 24 * HOUR_MS - HOUR_MS }
 const UNREACHED = 'The relay could not be reached.'
 
 function sealed(host: string): string {
@@ -21,6 +23,7 @@ function sealed(host: string): string {
 export function relayLogs({ host, secret, fetch: fetcher }: RelayLogsOptions): LogTransport {
   const base = sealed(host)
   return {
+    takes: TAKES,
     async send(install, lines, signal) {
       if (!INSTALL.test(install)) throw new Error('An install is 32 lowercase hex digits.')
       const events: unknown[] = lines.map(line => JSON.parse(line))

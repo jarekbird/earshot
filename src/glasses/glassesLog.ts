@@ -176,7 +176,7 @@ export class GlassesLog {
         const key = `${d.frame}:${d.op}:${d.box ?? ''}`
         this.#calls.get(key)?.cancel()
         this.#calls.delete(key)
-        this.#answered(d.frame, d.op, d.boxes, d.ms, d.ok, d.got)
+        this.#answered(d.frame, d.op, d.boxes, d.ms, d.ok, d.got, d.threw === true)
         return
       }
       case 'retry':
@@ -188,7 +188,7 @@ export class GlassesLog {
     }
   }
 
-  #answered(frame: number, op: DrawOp, boxes: number, ms: number, ok: boolean, got: unknown): void {
+  #answered(frame: number, op: DrawOp, boxes: number, ms: number, ok: boolean, got: unknown, threw: boolean): void {
     const w = this.#draws
     if (!w.n) w.start = this.now()
     w.n++
@@ -204,8 +204,8 @@ export class GlassesLog {
       boxes,
       ms,
       ok,
-      got: gotOf(got),
-      ...(typeof got === 'number' && Number.isFinite(got) ? { code: got } : {}),
+      got: threw ? 'threw' : gotOf(got),
+      ...(!threw && typeof got === 'number' && Number.isFinite(got) ? { code: got } : {}),
       ...changed,
       ...this.#where(frame),
     })

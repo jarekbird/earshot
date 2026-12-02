@@ -59,7 +59,7 @@ export type Drawing =
   | { at: 'wait'; frame: number; inMs?: number }
   | { at: 'begin'; frame: number; rebuild: boolean }
   | { at: 'call'; frame: number; op: DrawOp; box?: string }
-  | { at: 'answer'; frame: number; op: DrawOp; box?: string; boxes: number; ms: number; ok: boolean; got: unknown }
+  | { at: 'answer'; frame: number; op: DrawOp; box?: string; boxes: number; ms: number; ok: boolean; got: unknown; threw?: true }
   | { at: 'retry'; frame: number; failures: number; inMs: number }
   | { at: 'end'; frame: number; drawn: boolean }
 
@@ -615,14 +615,16 @@ export class Glasses {
     }
     this.#intact = false
     let got: unknown
+    let threw = false
     try {
       got = await call()
     } catch (error) {
       got = error
+      threw = true
     }
-    const ok = got === accepted
+    const ok = !threw && got === accepted
     if (ok && !this.#life.ended) taken?.()
-    this.#watch({ at: 'answer', frame, op, ...named, boxes, ms: this.#now() - started, ok, got })
+    this.#watch({ at: 'answer', frame, op, ...named, boxes, ms: this.#now() - started, ok, got, ...(threw ? { threw } : {}) })
     return ok
   }
 

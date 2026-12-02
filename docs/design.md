@@ -909,31 +909,32 @@ One line of JSON for each event:
 
 - `t` the phone's time, `s` the session (random, new at each launch), `n` its number in the session, `k` the kind,
   `l` its level, `d` its fields. `s:n` names an event: copies of a log are merged by it.
-- **A field holds no content, by its type.** A field is a number, a boolean, `null`, a word from a fixed list (a
-  literal union), `Scrubbed`, or a list or an object of those, four deep at most. A plain `string` does not compile.
-  `Scrubbed` is what `scrub(text, max)` and `errorFields(error)` return: `scrub` cuts any run of sixteen or more
-  letters, digits and symbols, as a token or an id is, and every character outside a short plain set; `errorFields`
-  gives an error's name and its message without addresses, quoted text or what follows a quote, but keeps its other
-  words, so it is for errors whose messages the app knows; Earshot's own events keep an error's name and status
-  alone (`failureOf`). What the types allow is a list of what may go in, not a list of what to keep out: nothing new
-  slips past it.
-- **The types hold every way in, and the copy holds the rest.** A kind is made only by `kind()`, which checks its
-  fields; one written out by hand does not compile, and a pattern ending in any text (`` `note:${string}` ``) is free
-  text too. A kind lists its `fields` (a nested object lists its own), and the types make the list whole. The log
-  copies the listed fields alone, so an object passed in that holds more, however it was typed, gives nothing more,
-  and keeps its own frozen copy of each event, from this launch or an earlier one. Earshot's own events give an
-  error's name only when it is one of a fixed list (`failureOf`), `other` otherwise: a name can be any text.
-  A kind's name is `group.name` in letters, digits, `_` and `-`, at most 64 long, as the relay takes it; another is
-  refused when the log is made.
+- **A kind's fields are a schema, checked when the kind is made and again for each event.** A field is
+  `'number'`, `'boolean'`, `'text'`, a list of words (`['ok', 'failed']`), `{ each: … }` for a list, or fields of
+  its own, three deep at most; a field whose name ends in `?` may be left out. There is no field for any object and
+  no map, since a map's keys, like a dictionary's, could be anything. The TypeScript type of an event comes from the
+  schema, so the schema is the one place a field is declared. When an event is logged each value is checked against
+  its field: a number that is not finite, a word not on its list, a value of the wrong kind or a field the schema does
+  not name is left out, so an object that holds more, however it was typed, gives nothing more. `text` takes
+  `Scrubbed`, what `scrub(text, max)` and `errorFields(error)` return, and is scrubbed again as it is logged. `scrub`
+  cuts any run of sixteen or more letters, digits and symbols, as a token or an id is, and every character outside a
+  short plain set; `errorFields` gives an error's name and its message without addresses, quoted text or what follows
+  a quote, but keeps its other words, so it is for errors whose names and messages the app knows. Earshot's own
+  events give an error's name only when it is one of a fixed list (`failureOf`), `other` otherwise, since a name can
+  be any text, and its status. An event over 4,000 characters is left out, and `log.large` names its kind: one that
+  large would fill a segment and could not be sent.
+- **A kind is made only by `kind()`**, which checks its schema: one written out by hand does not compile. A kind's
+  name is `group.name` in letters, digits, `_` and `-`, at most 64 long, as the relay takes it; another is refused
+  when the log is made. The log keeps its own frozen copy of each event, from this launch or an earlier one.
 - **A kind is declared once, with its level.** Its group is the word before its first dot.
 
   ```ts
   const kinds = {
-    'sync.pull': kind<{ ms: number; outcome: 'ok' | 'failed' } & Partial<Failure>>({
+    'sync.pull': kind({
       level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
-      fields: { ms: true, outcome: true, err: true, msg: true },
+      fields: { ms: 'number', outcome: ['ok', 'failed'], ...failureFields },
     }),
-    'sync.tick': kind<{ waiting: number }>({ level: 'info', detail: true, fields: { waiting: true } }),
+    'sync.tick': kind({ level: 'info', detail: true, fields: { waiting: 'number' } }),
   }
   const log = createLog({ version, storage: bridge, preset: TEST_BUILD ? 'test' : 'production', kinds })
   const glasses = new Glasses(life, bridge, { log })
@@ -1024,29 +1025,34 @@ phone only when the wearer shares it. Not the web view's either, which may be em
 
 ### A report
 
-`log.bundle(header)` is the whole log as JSON lines, after one line of `log.report` with the version, the preset and
-the app's header, whose fields are typed as an event's. Where a report goes is the app's: a thread on the user's own
+`log.bundle()` is the whole log as JSON lines, after one line of `log.report` with the version and the preset. It
+takes nothing of the app's: what a report should say of the app, the app logs as an event of its own first, through
+its schema. Where a report goes is the app's: a thread on the user's own
 server, a mail, its own service. Earshot sends no report.
 
 ### Sharing with the developer
 
-Off until the wearer turns it on, in the app. `log.share(relayLogs({ host, secret? }))` gives `start`, `stop`,
-`forget` and `status`. The switch is the app's to draw: an action on the glasses (E3, E9), a setting on the phone.
+Off until the wearer turns it on, in the app. `log.share(relayLogs({ host, secret? }))` gives `start`, `forget`,
+`status` and `onChange`. The switch is the app's to draw: an action on the glasses (E3, E9), a setting on the phone.
 
-States: **off**; **on**, sending the events after the last one sent, then waiting; **retrying** after no answer, a
-429 or a 5xx, with the batch kept; **refused**, when the relay turned a batch down for good (another 4xx), which is
-passed. Turned on, it waits for the log to load the earlier launches, makes a random 128-bit install id and keeps
-it with the last event sent under `earshot.log.share`. It sends every three minutes and when the phone is back
-online, in batches of at most 60 KB and 500 events, one batch at a time, and only events the relay takes: none older
-than four days less an hour, so an older one never gets a whole batch refused. Turned off it stops at once and
-aborts a batch on its way; `forget` also drops the id, and the next id starts after the last event logged when
-`forget` was called, so it sends none of what the forgotten id sent or might have, even unanswered. Events of the
-same launch still share their session, so the two ids are told apart only across launches. A log has one sender:
-`log.share` again retires the last for good, so it never starts again, and waits for its `forget`; `log.end`
-retires the one it has.
-`status` says when it last sent and whether it is retrying or refused, for the app to show. In `test` it never
-sends. Its timers and requests end with it. The relay is named with `https`, or plain `http` only on the same
-device, with or without a secret: the log leaves the phone.
+States: **off**; **on**, sending the events not yet sent, then waiting; **retrying** after no answer, a 429 or a
+5xx, with the batch kept; **refused**, when the relay turned a batch down for good (another 4xx), which is passed.
+Turned on, it waits for the log to load the earlier launches, makes a random 128-bit install id and keeps it under
+`earshot.log.share` with, for each session, the number of the last event of it sent: that, not the time, is what
+was sent, so a clock set back sends nothing twice. It sends every three minutes and when the phone is back online,
+in batches of at most 60 KB and 500 events, one batch at a time. A transport may say the age of events it takes
+(`takes`); `relayLogs` takes what the relay does, four days back less an hour and a day ahead, so an older event
+never gets a whole batch refused, and a transport that says nothing is sent every event.
+
+`forget` stops it at once, aborting a batch on its way, and drops the id; the next id starts after every event
+logged when `forget` was called, so it sends none of what the forgotten id sent or might have, even unanswered.
+When that cannot be saved, the log keeps it owed and saves it before anything is sent; until it can, nothing is.
+Events of the same launch still share their session, so the two ids are told apart only across launches. A log has
+one sender: `log.share` again retires the last for good, so it never starts again, and waits for its `forget`;
+`log.end` retires the one it has, and a sender made after it never starts. `status` says when it last sent and
+whether it is retrying or refused, for the app to show. In `test` it never sends. Its timers and requests end with
+it. The relay is named with `https`, or plain `http` only on the same device, with or without a secret: the log
+leaves the phone.
 
 The install id is all that ties batches together. It holds nothing about the wearer, and the relay keeps no
 address.
