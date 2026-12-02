@@ -204,7 +204,16 @@ const alerting = alerts
         say: 'Alerts',
         risk: 'safe',
         hint: 'Pairs the phone, so alerts from a server reach the glasses whatever is in front',
-        run: () => router.open(alertsScreen({ alerts, store, redraw: () => shell.redraw(), changed: paired })),
+        run: () =>
+          router.open(
+            alertsScreen({
+              alerts,
+              store,
+              redraw: () => shell.redraw(),
+              changed: paired,
+              words: { noPhoneApp: phoneApp => `First time? Get ${phoneApp} at` },
+            }),
+          ),
       }),
     ]
   : []

@@ -1,4 +1,4 @@
-import type { Alerts, Pairing, PairingState } from '../alerts.js'
+import { shownAddress, type Alerts, type Pairing, type PairingState } from '../alerts.js'
 import type { Lifetime } from '../lifetime.js'
 import { relayAddress } from '../relayAddress.js'
 
@@ -15,23 +15,8 @@ const UNREACHED = 'The alerts service could not be reached.'
 const ID = /^[\w-]{1,128}$/
 const APP = /^app_[\w-]{1,64}$/
 const SECRET = /^[\x21-\x7e]{1,1024}$/
-const LONGEST_ADDRESS = 64
 const usable = (id: unknown, secret: unknown): boolean =>
   typeof id === 'string' && ID.test(id) && typeof secret === 'string' && SECRET.test(secret)
-
-const SHOWN = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?(?:\/[\w.~%/-]*)?$/
-
-function typed(address: unknown): string | null {
-  if (typeof address !== 'string' || !SHOWN.test(address)) return null
-  let url: URL
-  try {
-    url = new URL(address)
-  } catch {
-    return null
-  }
-  const at = `${url.origin}${url.pathname === '/' ? '' : url.pathname}`
-  return SHOWN.test(at) && at.length <= LONGEST_ADDRESS ? at : null
-}
 
 class Refused extends Error {
   constructor(readonly status: number) {
@@ -88,21 +73,20 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
     phoneApp: 'Earshot',
     async pair(life) {
       const { id, secret, code, expiresAt, phoneAppAt } = await call('POST', '/v1/pairings', life, undefined, { app })
-      const at = phoneAppAt === undefined ? undefined : typed(phoneAppAt)
       if (
         !usable(id, secret) ||
         typeof code !== 'string' ||
         !/^\d{8}$/.test(code) ||
         typeof expiresAt !== 'number' ||
         !Number.isFinite(expiresAt) ||
-        at === null
+        (phoneAppAt !== undefined && shownAddress(phoneAppAt) === null)
       )
         throw new Error(UNREAD)
       return {
         pairing: { id: id as string, secret: secret as string },
         code,
         display: `${code.slice(0, 4)} ${code.slice(4)}`,
-        ...(at === undefined ? {} : { phoneAppAt: at }),
+        ...(phoneAppAt === undefined ? {} : { phoneAppAt: phoneAppAt as string }),
         expiresAt,
       }
     },

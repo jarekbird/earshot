@@ -9,15 +9,15 @@ each version's commits say: they name what a version added, and may miss a chang
 ## 0.0.68 (2026-12-02)
 
 - The alerts screen tells a wearer who has no phone app yet where to get it, under the code, when the service gives
-  its phone app's address with the code: "No Earshot yet? On your phone, open" and the address, with its `https://`.
-  Earshot's phone app walks the wearer through the rest, so an app needs no setup steps of its own for alerts. A code
-  from an `Alerts` of the app's own may carry that address too (`phoneAppAt`, as shown to the wearer), and
-  `noPhoneApp` in `words` changes the line. `earshotCloud` refuses a code whose address does not start `https://`,
-  holds anything but letters, digits, `.`, `-`, a port and a path of those and `_`, `~`, `%` and `/`, or is over 64
-  characters as shown (E14).
-- **An app must** add `noPhoneApp`, a function of the phone app's name and its address, to a whole `AlertsWords`
-  it declares. An app that translates the alerts screen must add it too, or the new line shows in English under
-  its own words. A word passed as `undefined` now keeps Earshot's own, as an absent one does.
+  its phone app's address with the code (`phoneAppAt`): "No Earshot yet? On your phone, open", and the address on a
+  row of its own, without `https://`. Earshot's phone app walks the wearer through the rest, so an app needs no setup
+  steps of its own for alerts. A code from an `Alerts` of the app's own may carry the address too, and `noPhoneApp` in
+  `words` changes the words before it. The screen shows only an address that fits one row and that the lens draws as
+  the browser opens it: `https://`, a host with a dot, a path of letters, digits and `-._~/`, no port, at most 36
+  characters without `https://`. `earshotCloud` refuses a code with any other address (E14).
+- **An app must** add `noPhoneApp`, the words before the address or a function of the phone app's name, to a whole
+  `AlertsWords` it declares. An app that translates the alerts screen must add it too, or those words show in English
+  under its own. A word passed as `undefined` now keeps Earshot's own, as an absent one does.
 
 ## 0.0.67 (2026-12-01)
 

@@ -1,5 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { alertsScreen, CHECK_MS, scriptedAlerts, type Alerts, type Pairing, type PairingState } from './alerts.js'
+import {
+  alertsScreen,
+  CHECK_MS,
+  LONGEST_ADDRESS,
+  scriptedAlerts,
+  shownAddress,
+  type Alerts,
+  type Pairing,
+  type PairingState,
+} from './alerts.js'
+import { SCREEN_WIDTH } from './glasses/limits.js'
+import { cleanText, wrapText } from './glasses/text.js'
 import { Router } from './router.js'
 import { createStore, memoryPlace, type Store } from './store.js'
 
@@ -590,7 +601,7 @@ it('tells a wearer who has no phone app yet where to get it, at the address the 
   await vi.advanceTimersByTimeAsync(0)
   const view = router.current.view?.()
   expect(view?.kind === 'text' && view.body).toBe(
-    'Open Earshot on your phone and type\n1234 5671\nNo Earshot yet? On your phone, open https://alerts.example/phone/',
+    'Open Earshot on your phone and type\n1234 5671\nNo Earshot yet? On your phone, open\nalerts.example/phone/',
   )
 })
 
@@ -603,12 +614,12 @@ it('says where to get the phone app in the words the app gave, with the phone ap
       alerts: withAddress,
       store: createStore([memoryPlace()]),
       redraw: () => {},
-      words: { waiting: 'Tape le code dans Earshot', noPhoneApp: (phoneApp, at) => `Pas encore ${phoneApp} ? Ouvre ${at}` },
+      words: { waiting: 'Tape le code dans Earshot', noPhoneApp: phoneApp => `Pas encore ${phoneApp} ? Ouvre` },
     }),
   )
   await vi.advanceTimersByTimeAsync(0)
   const view = router.current.view?.()
-  expect(view?.kind === 'text' && view.body).toBe('Tape le code dans Earshot\n1234 5671\nPas encore Earshot ? Ouvre https://alerts.example')
+  expect(view?.kind === 'text' && view.body).toBe('Tape le code dans Earshot\n1234 5671\nPas encore Earshot ? Ouvre\nalerts.example')
 })
 
 it('keeps its own words for a word the app left undefined, so the code is still shown', async () => {
@@ -627,7 +638,7 @@ it('keeps its own words for a word the app left undefined, so the code is still 
   const view = router.current.view?.()
   expect(view?.kind === 'text' && [view.title, view.body]).toEqual([
     'Alerts',
-    'Open Earshot on your phone and type\n1234 5671\nNo Earshot yet? On your phone, open https://alerts.example',
+    'Open Earshot on your phone and type\n1234 5671\nNo Earshot yet? On your phone, open\nalerts.example',
   ])
 })
 
@@ -646,8 +657,57 @@ it('says where to get the phone app in its own words when the app translated onl
   await vi.advanceTimersByTimeAsync(0)
   const view = router.current.view?.()
   expect(view?.kind === 'text' && view.body).toBe(
-    'Tape le code dans Earshot\n1234 5671\nNo Earshot yet? On your phone, open https://alerts.example',
+    'Tape le code dans Earshot\n1234 5671\nNo Earshot yet? On your phone, open\nalerts.example',
   )
+})
+
+it('shows no address that the lens would draw as another, or that opens other than it reads, whatever transport gave it', async () => {
+  for (const phoneAppAt of [
+    'https://setup`test.example/',
+    'https://phone.example/a/%2e%2E/phone/',
+    'https://phone.example/a/../phone/',
+    'https://tel:1234/',
+    'https://localhost/',
+    'http://phone.example/',
+    'https:phone.example/app',
+  ]) {
+    const { alerts } = service()
+    const router = new Router({ home: { id: 'home' } })
+    router.open(
+      alertsScreen({
+        alerts: { ...alerts, pair: async life => ({ ...(await alerts.pair(life)), phoneAppAt }) },
+        store: createStore([memoryPlace()]),
+        redraw: () => {},
+      }),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    const view = router.current.view?.()
+    expect(view?.kind === 'text' && view.body).toBe('Open Earshot on your phone and type\n1234 5671')
+  }
+})
+
+it('shows any address it takes whole on one row of the lens, even in its widest letters, so no notice leaves a part of it', () => {
+  const widest = `${'m'.repeat(LONGEST_ADDRESS - 4)}.com`
+  expect(shownAddress(`https://${widest}`)).toBe(widest)
+  expect(wrapText(cleanText(widest), SCREEN_WIDTH)).toEqual([widest])
+  expect(shownAddress(`https://m${widest}`)).toBeNull()
+  expect(shownAddress(`https://phone.example/${'W'.repeat(LONGEST_ADDRESS - 14)}`)).toBe(`phone.example/${'W'.repeat(22)}`)
+  expect(wrapText(`phone.example/${'W'.repeat(22)}`, SCREEN_WIDTH)).toHaveLength(1)
+})
+
+it('gives an address with a hyphen a row of its own, so the lens does not break it there', async () => {
+  const { alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  router.open(
+    alertsScreen({
+      alerts: { ...alerts, pair: async life => ({ ...(await alerts.pair(life)), phoneAppAt: 'https://earshot-cloud.example-host.dev/' }) },
+      store: createStore([memoryPlace()]),
+      redraw: () => {},
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(wrapText(cleanText(view?.kind === 'text' ? view.body : ''), SCREEN_WIDTH)).toContain('earshot-cloud.example-host.dev')
 })
 
 it('says a code ran out at the very time the service gave, between two checks', async () => {
