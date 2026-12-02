@@ -1015,10 +1015,13 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   the kind no longer lists and an event older than `maxDays` leave the storage, not only the log. A segment that
   cannot be read is left out.
 - **Never in a draw's way.** The Even app answers one call at a time, and a write of the log goes through it as a
-  draw does. So the open segment is written only while no call to the glasses is waiting: when it has changed, at
+  draw does. So the open segment is written only while no call to the glasses is waiting (a draw, a microphone open or
+  close, a shutdown): when it has changed, at
   most every five seconds, and at once when the app goes to the background, after the draw on its way. When the page
   is going away (`pagehide`) it is written at once, draw or not: there is no later, and a draw for a page that is
-  leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends.
+  leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends; if the storage
+  takes no write, it gives up after two. `app.unclean` looks at the session the alive key names, and at every event
+  of it the storage holds, not only those kept in memory.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
@@ -1040,28 +1043,34 @@ Off until the wearer turns it on, in the app. `log.share(relayLogs({ host, secre
 
 States: **off**; **on**, sending the events not yet sent, then waiting; **retrying** after no answer, a 429 or a
 5xx, with the batch kept; **refused**, when the relay turned a batch down for good (another 4xx), which is passed.
-Turned on, it waits for the log to load the earlier launches, makes a random 128-bit install id and keeps it under
-`earshot.log.share` with, for each session, the number up to which every event of it is settled: sent and taken, or
-one the transport would never take. It sends each session's events in their order, and moves that number only over
-a run of settled events, so an event the relay asked for again is sent again, and a clock set back sends nothing
-twice. It sends every three minutes and when the phone is back online, in batches of at most 60 KB and 500 events,
-one batch at a time. A transport may say the age of events it takes (`takes`); `relayLogs` takes what the relay
-does, four days back less an hour and a day ahead, so an event out of that never gets a whole batch refused: it is
-settled unsent. A transport that says nothing is sent every event. Its reads and writes of `earshot.log.share` wait,
-as the log's own writes do, until no call to the glasses waits, and one that fails makes it `retrying`.
 
-`forget` stops it at once, aborting a batch on its way, and drops the id; it waits for the earlier launches to load,
-and the next id starts after every event of them and every event of this launch logged when `forget` was called, so
-it sends none of what the forgotten id sent or might have, even unanswered. When that cannot be saved, the log keeps
-it owed and saves it before anything is sent in this launch; until it can, nothing is. A launch after one whose
-storage would not keep the forget has nothing to remember it by, the storage being all there is: a phone whose
-storage refuses writes keeps no log either. In `test`, `forget` touches nothing.
-Events of the same launch still share their session, so the two ids are told apart only across launches. A log has
-one sender: `log.share` again retires the last for good, so it never starts again, and waits for its `forget`;
-`log.end` retires the one it has, and a sender made after it never starts. `status` says when it last sent and
-whether it is retrying or refused, for the app to show. In `test` it never sends. Its timers and requests end with
-it. The relay is named with `https`, or plain `http` only on the same device, with or without a secret: the log
-leaves the phone.
+- **What was sent is one number for each destination.** The log gives every event an order number, counted across
+  launches and kept in storage with the event and in the alive key, never in what is shared. A transport names its
+  destination (`destination`; `relayLogs` names its relay), and `earshot.log.share` keeps, for each, the order number
+  up to which every event is settled: sent and taken, or one that destination would never take. Events go out in
+  order, one batch at a time, and that number moves only over a run of settled events, so an event the relay asked
+  for again is sent again, a clock set back sends nothing twice, and a new destination is sent what an earlier one
+  could not take. It waits for the log to load the earlier launches before it sends.
+- It sends every three minutes and when the phone is back online, in batches of at most 60 KB and 500 events. A
+  transport may say the age of events it takes (`takes`); `relayLogs` takes what the relay does, four days back less
+  an hour and a day ahead, so an event out of that never gets a whole batch refused: for that destination it is
+  settled unsent. A transport that says nothing is sent every event. Its reads and writes of `earshot.log.share` wait,
+  as the log's own writes do, until no call to the glasses waits, and one that fails makes it `retrying`. It checks
+  before each batch that it is still on, so a forget from a status listener sends nothing more.
+- **`forget`** stops it at once, aborting a batch on its way, and drops the id and every destination's number. It
+  keeps a cutoff instead: the order number of the last event logged when it was called, and the time it was called.
+  No event at or below that number, or from before that time, is sent again under any id. Neither depends on what
+  the log could read: an event in a segment that could not be read, or one out of memory, has a lower number and an
+  earlier time. When the cutoff cannot be saved, the log keeps it owed and saves it before anything is sent in this
+  launch; until it can, nothing is. A launch after one whose storage would not keep the forget has nothing to
+  remember it by, the storage being all there is: a phone whose storage refuses writes keeps no log either. In
+  `test`, `forget` touches nothing. Events of the same launch still share their session, so the two ids are told
+  apart only across launches.
+- A log has one sender: `log.share` again retires the last for good, so it never starts again, and its `forget` is a
+  no-op, the sender that replaced it owning the state; `log.end` retires the one it has, and a sender made after it
+  never starts. After `log.end` the log takes no more events. `status` says when it last sent and whether it is
+  retrying or refused, for the app to show. Its timers and requests end with it. The relay is named with `https`,
+  or plain `http` only on the same device, with or without a secret: the log leaves the phone.
 
 The install id is all that ties batches together. It holds nothing about the wearer, and the relay keeps no
 address.

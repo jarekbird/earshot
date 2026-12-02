@@ -52,7 +52,7 @@ interface Changed {
 function outline(frame: Frame): Frame {
   return {
     boxes: frame.boxes.map(({ id, x, y, w, h }) => ({ id, x, y, w, h, text: '' })),
-    menu: (frame.menu ?? []).map(({ id }) => ({ id, name: '' })),
+    menu: (frame.menu ?? []).map(({ id, name }) => ({ id, name })),
     pictures: (frame.pictures ?? []).map(({ id, x, y, w, h }) => ({ id, x, y, w, h, key: '', data: new Uint8Array() })),
   }
 }
@@ -67,13 +67,9 @@ function changes(before: Frame | undefined, after: Frame): Changed {
     if (!old || old.x !== box.x || old.y !== box.y || old.w !== box.w || old.h !== box.h) boxes++
   }
   for (const id of was.keys()) if (!now.has(id)) boxes++
-  const ids = (frame: Frame, part: 'menu' | 'pictures') => JSON.stringify((frame[part] ?? []).map(item => item.id))
-  return {
-    first: false,
-    boxes,
-    menu: ids(before, 'menu') !== ids(after, 'menu'),
-    pictures: ids(before, 'pictures') !== ids(after, 'pictures'),
-  }
+  const menu = (frame: Frame) => JSON.stringify((frame.menu ?? []).map(({ id, name }) => [id, name]))
+  const pictures = (frame: Frame) => JSON.stringify((frame.pictures ?? []).map(({ id, x, y, w, h }) => [id, x, y, w, h]))
+  return { first: false, boxes, menu: menu(before) !== menu(after), pictures: pictures(before) !== pictures(after) }
 }
 
 export class GlassesLog {

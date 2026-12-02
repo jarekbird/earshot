@@ -539,6 +539,64 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
+  it('after forget sends nothing logged before it, also from a segment that could not be read when forgetting', async () => {
+    const a = make({ maxEvents: 1_000 })
+    await loadedOf(a)
+    for (let i = 0; i < 1_200; i++) a.add('sync.pull', { n: i })
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const get = storage.getLocalStorage
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.0') throw new Error('busy')
+      return get(key)
+    }
+    const b = make({ maxEvents: 1_000 })
+    await loadedOf(b)
+    vi.setSystemTime(Date.now() + 1)
+    await b.share(relay().transport).forget()
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    storage.getLocalStorage = get
+    const { transport, pulls } = relay()
+    const c = make({ maxEvents: 1_000 })
+    await loadedOf(c)
+    vi.setSystemTime(Date.now() + 1)
+    c.add('sync.pull', { n: 99_999 })
+    c.share(transport).start()
+    await settle()
+    expect(pulls()).toEqual([99_999])
+    c.end()
+  })
+
+  it('sends no further batch once turned off from the status of the one before', async () => {
+    let calls = 0
+    const log = make()
+    await loadedOf(log)
+    for (let i = 0; i < 600; i++) log.add('sync.pull', { n: i })
+    const share = log.share({ send: async () => (calls++, 204) })
+    share.onChange(() => void share.forget())
+    share.start()
+    await settle()
+    expect(calls).toBe(1)
+    log.end()
+  })
+
+  it('gives a new destination what an earlier one could not take', async () => {
+    const short = { ...relay().transport, destination: 'short', takes: { pastMs: 86_400_000, aheadMs: 86_400_000 } }
+    const log = make({ maxDays: 7 })
+    await loadedOf(log)
+    log.add('sync.pull', { n: 1 })
+    vi.setSystemTime(Date.now() + 3 * 86_400_000)
+    log.add('sync.pull', { n: 2 })
+    log.share(short).start()
+    await settle()
+    const { transport, pulls } = relay()
+    log.share({ ...transport, destination: 'long' }).start()
+    await settle()
+    expect(pulls()).toEqual([1, 2])
+    log.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})
@@ -561,9 +619,11 @@ describe('batches', () => {
     expect(out.flat()).toHaveLength(2_000)
   })
 
-  it('pick up after the last event sent of each session, whatever the times say', () => {
-    const events = [event(1), event(2), event(3, 0), { ...event(1), s: 'b' }]
-    expect(unsent(events, { a: 2 }).map(e => `${e.s}${e.n}`)).toEqual(['a3', 'b1'])
-    expect(unsent(events, {})).toHaveLength(4)
+  it('pick up after the last one sent in the order the log gave them, whatever the times say, and never one forgotten', () => {
+    const events = [event(1, 30), event(2, 20), event(3, 10)]
+    const order = (e: LogEvent) => e.n
+    expect(unsent(events, order, 1, null).map(e => e.n)).toEqual([2, 3])
+    expect(unsent(events, order, 0, { g: 2, t: 0 }).map(e => e.n)).toEqual([3])
+    expect(unsent(events, order, 0, { g: 0, t: 20 }).map(e => e.n)).toEqual([1, 2])
   })
 })

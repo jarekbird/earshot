@@ -129,6 +129,16 @@ describe("the glasses' draws in the log", () => {
     expect(of(log, 'glasses.slow')).toEqual([])
   })
 
+  it("say a rebuild changed the menu when only an item's words changed, without the words", async () => {
+    const { log, glasses } = setup()
+    glasses.draw({ boxes: [box('title', 'Timer')], menu: [{ id: 1, name: 'Start timer' }] })
+    await settle(REBUILD_GAP_MS)
+    glasses.draw({ boxes: [box('title', 'Timer')], menu: [{ id: 1, name: 'Stop timer' }] })
+    await settle(REBUILD_GAP_MS)
+    expect(of(log, 'glasses.draw').at(-1)?.d).toMatchObject({ op: 'rebuild', changed: { menu: true } })
+    expect(JSON.stringify(log.entries())).not.toMatch(/Start|Stop/)
+  })
+
   it('say only that a call threw, never the name of what it threw', async () => {
     const { log, fake, glasses } = setup()
     fake.bridge.createStartUpPageContainer = async () => {
@@ -270,6 +280,33 @@ describe('what the glasses show stays out of the log', () => {
     fake.background()
     await settle()
     expect(writes).toContain('earshot.log.0')
+  })
+
+  it('writes the log not while the glasses still owe an answer to a shutdown', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? '',
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const glasses = new Glasses(new Lifetime(), fake.bridge, { log })
+    await loadedOf(log)
+    await settle(6_000)
+    let answer = (_: boolean) => {}
+    fake.bridge.shutDownPageContainer = () => new Promise<boolean>(done => (answer = done))
+    void glasses.leave()
+    log.add('glasses.retry', { failures: 1, inMs: 1 })
+    writes.length = 0
+    await settle(20_000)
+    expect(writes).toEqual([])
+    answer(false)
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
   })
 
   it('writes the log only while no call to the glasses waits', async () => {

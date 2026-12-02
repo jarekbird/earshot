@@ -110,7 +110,7 @@ function project(value: unknown, leaf: Leaf): unknown {
   if (!value || typeof value !== 'object') return undefined
   if (isEach(leaf as object)) {
     if (!Array.isArray(value)) return undefined
-    return value.map(item => project(item, (leaf as { each: Leaf }).each)).filter(item => item !== undefined)
+    return Array.from(value as unknown[], item => project(item, (leaf as { each: Leaf }).each)).filter(item => item !== undefined)
   }
   if (Array.isArray(value)) return undefined
   const out: Record<string, unknown> = {}
@@ -338,6 +338,9 @@ const isEvent = (value: unknown): value is LogEvent => {
     e !== null &&
     Number.isFinite(e.t) &&
     typeof e.s === 'string' &&
+    /^[0-9a-f]{8}$/.test(e.s) &&
+    Number.isInteger(e.n) &&
+    (e.n as number) >= 1 &&
     Number.isInteger(e.n) &&
     typeof e.k === 'string' &&
     (e.l === 'info' || e.l === 'warn' || e.l === 'error') &&
@@ -422,7 +425,11 @@ class EventLog<K extends Kinds> implements Log<K> {
   #urgent = false
   #closing = false
   #closingTries = 0
-  readonly #known: Record<string, number> = {}
+  #g = 0
+  #restored = 0
+  #numbered = false
+  #closed = false
+  readonly #orders = new WeakMap<LogEvent, number>()
   #ringDirty = false
   #writing = false
   #wroteAt = 0
@@ -451,6 +458,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, AnyKind>
     if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
     this.#groups = options.groups ?? {}
+    this.#numbered = this.preset === 'test'
     this.#add('app.boot', { v: this.#version, preset: this.preset })
     this.loaded = this.preset === 'test' ? this.#boot([], null) : this.#load()
     this.#watch(defaultPage())
@@ -508,9 +516,11 @@ class EventLog<K extends Kinds> implements Log<K> {
         said,
         loaded: this.loaded,
         quiet: () => this.#whenQuiet(),
-        session: this.session,
-        seq: () => this.#seq,
-        known: () => ({ ...this.#known, [this.session]: this.#seq }),
+        order: (event: LogEvent) => this.#orders.get(event) ?? 0,
+        mark: () => {
+          const [numbered, g, seq] = [this.#numbered, this.#g, this.#seq]
+          return () => (numbered ? g : this.#restored + seq)
+        },
       },
       this.#online,
       SHARE_EVERY_MS,
@@ -535,6 +545,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   end(): void {
     this.#share?.retire()
+    this.#closed = true
     this.#closing = true
     this.#tick()
   }
@@ -554,6 +565,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #commit({ k, spec, own, group, kept, unfit }: Prepared, at = Date.now()): void {
+    if (this.#closed) return
     if (k === 'app.foreground') this.#away = false
     if (k === 'app.background') {
       this.#away = this.#wasAway = true
@@ -570,10 +582,15 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (fields.length > MAX_EVENT_CHARS) return this.#add('log.large', { of: scrub(k, MAX_NAME), chars: fields.length })
     const line = JSON.stringify({ t: at, s: this.session, n: ++this.#seq, k, l, d: own })
     const event = frozen(JSON.parse(line)) as LogEvent
+    if (this.#numbered) this.#orders.set(event, ++this.#g)
     this.#events.push(event)
     if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
     if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
-    else if (this.#ready) this.#append(line)
+    else if (this.#ready) this.#append(this.#stored(event))
+  }
+
+  #stored(event: LogEvent): string {
+    return JSON.stringify({ ...event, g: this.#orders.get(event) ?? 0 })
   }
 
   #append(line: string): void {
@@ -608,7 +625,8 @@ class EventLog<K extends Kinds> implements Log<K> {
         if (!whole(d, spec.fields)) return []
         try {
           const l = levelOf(spec, frozen(d))
-          return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d })]
+          const g = Number.isInteger((e as { g?: unknown }).g) ? ((e as { g?: number }).g as number) : 0
+          return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d, g })]
         } catch {
           return []
         }
@@ -618,7 +636,9 @@ class EventLog<K extends Kinds> implements Log<K> {
       return kept
     })
     const segments = texts.map(parseLines)
-    for (const e of segments.flat()) if (!(Object.hasOwn(this.#known, e.s) && this.#known[e.s] >= e.n)) this.#known[e.s] = e.n
+    const aliveG = Number((alive ?? '').split(':')[2])
+    this.#g = Math.max(Number.isInteger(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0))
+    this.#restored = this.#g
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
@@ -635,21 +655,28 @@ class EventLog<K extends Kinds> implements Log<K> {
       if (this.#open !== open || text !== read[open]) this.#openDirty = true
     }
     this.#ready = true
-    for (const event of this.#events.filter(e => e.s === this.session)) this.#append(JSON.stringify(event))
+    this.#numbered = true
+    for (const event of this.#events.filter(e => e.s === this.session)) {
+      this.#orders.set(event, ++this.#g)
+      this.#append(this.#stored(event))
+    }
   }
 
   async #boot(kept: LogEvent[], alive: string | null): Promise<void> {
     const cutoff = Date.now() - this.#maxMs
     const seen = new Set<string>()
-    const earlier = kept
-      .filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e)))
-      .sort(byTime)
-      .slice(-this.#maxEvents)
-    this.#events = [...earlier.map(frozen), ...this.#events]
+    const all = kept.filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e))).sort(byTime)
+    const earlier = all.slice(-this.#maxEvents).map(e => {
+      const { g, ...event } = e as LogEvent & { g?: number }
+      const restored = frozen(event) as LogEvent
+      this.#orders.set(restored, Number.isInteger(g) ? (g as number) : 0)
+      return restored
+    })
+    this.#events = [...earlier, ...this.#events]
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
     const [aliveSession] = (alive ?? '').split(':')
-    const newest = earlier.some(e => e.s === aliveSession) ? { s: aliveSession } : earlier.at(-1)
-    const ofLast = newest ? earlier.filter(e => e.s === newest.s).sort((a, b) => a.n - b.n) : []
+    const newest = all.some(e => e.s === aliveSession) ? { s: aliveSession } : all.at(-1)
+    const ofLast = newest ? all.filter(e => e.s === newest.s).sort((a, b) => a.n - b.n) : []
     const last = ofLast.at(-1)
     const state = ofLast.findLast(e => LIFECYCLE.includes(e.k))
     if (last && !(state && CLEAN_ENDS.includes(state.k))) {
@@ -751,7 +778,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (writes.size) this.#wroteAt = now
     const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)
     const all = [...writes].map(([i, text]) => this.#store.set(`${SEGMENT_KEY}${i}`, text))
-    all.push(this.#store.set(ALIVE_KEY, `${this.session}:${now}`))
+    all.push(this.#store.set(ALIVE_KEY, `${this.session}:${now}:${this.#g}`))
     const ringing = this.#ringDirty && writes.size > 0
     if (ringing) all.push(this.#store.set(RING_KEY, String(this.#segments)))
     void Promise.all(all).then(

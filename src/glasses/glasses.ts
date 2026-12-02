@@ -278,6 +278,7 @@ export class Glasses {
   #intact = true
   #calling = 0
   #over: string | null | undefined = null
+  #waiting = 0
   readonly #logged: GlassesLog | undefined
 
   constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
@@ -295,7 +296,7 @@ export class Glasses {
           logged.drawing(drawing, threw)
         }
       : (watch ?? (() => {}))
-    if (options.log) quietWhen(options.log, () => this.#life.ended || (!this.#drawing && this.#holds === 0))
+    if (options.log) quietWhen(options.log, () => this.#life.ended || (!this.#drawing && this.#holds === 0 && this.#waiting === 0))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0
@@ -310,7 +311,7 @@ export class Glasses {
       this.holdRebuilds(opening)
       return opening
     }
-    this.#mic = new Mic(this.#life, { open, close: () => bridge.audioControl(false) }, this.#now)
+    this.#mic = new Mic(this.#life, { open, close: () => this.#calls(bridge.audioControl(false)) }, this.#now)
   }
 
   get shown(): number {
@@ -356,6 +357,13 @@ export class Glasses {
 
   get [WHOLE](): boolean {
     return this.#intact && this.#calling === 0
+  }
+
+  #calls<T>(call: Promise<T>): Promise<T> {
+    this.#waiting++
+    const done = () => void this.#waiting--
+    call.then(done, done)
+    return call
   }
 
   get micOpen(): boolean {
@@ -472,7 +480,7 @@ export class Glasses {
   }
 
   async leave(): Promise<void> {
-    if (await this.#bridge.shutDownPageContainer(ASK_THE_USER)) this.#logged?.left()
+    if (await this.#calls(this.#bridge.shutDownPageContainer(ASK_THE_USER))) this.#logged?.left()
   }
 
   #hear(event: GlassesEvent): void {

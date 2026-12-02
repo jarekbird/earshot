@@ -1,4 +1,4 @@
-import { mkdir, readdir, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, STATUS_CODES, type IncomingMessage, type Server } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { Readable, type Duplex } from 'node:stream'
@@ -41,7 +41,13 @@ function folderLogs(folder: string): LogStore {
     async put(key, body) {
       if (!KEY.test(key)) throw new Error('Not a key the relay makes.')
       const file = join(root, key)
+      const parts = dirname(key).split('/')
+      for (let at = 1; at <= parts.length; at++) {
+        const part = await lstat(join(root, ...parts.slice(0, at))).catch(() => undefined)
+        if (part?.isSymbolicLink()) throw new Error('The log folder holds a link.')
+      }
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      if ((await realpath(dirname(file))) !== join(await realpath(root), dirname(key))) throw new Error('The log folder holds a link.')
       await writeFile(file, body, { flag: 'wx', mode: 0o600 })
     },
     admit(install, bytes, day) {
@@ -50,6 +56,8 @@ function folderLogs(folder: string): LogStore {
       return admission
     },
     async prune(keepFrom) {
+      const under = await lstat(join(root, 'd')).catch(() => undefined)
+      if (!under?.isDirectory()) return
       const days = await readdir(join(root, 'd')).catch(() => [])
       await Promise.all(
         days.filter(day => DAY.test(day) && day < keepFrom).map(day => rm(join(root, 'd', day), { recursive: true, force: true })),

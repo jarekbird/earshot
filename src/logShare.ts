@@ -7,10 +7,12 @@ export const BATCH_BYTES = 60_000
 export const SEND_MS = 30_000
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
+const DESTINATION = 'default'
 
 export interface LogTransport {
   send(install: string, lines: readonly string[], signal: AbortSignal): Promise<number>
   readonly takes?: { readonly pastMs: number; readonly aheadMs: number }
+  readonly destination?: string
 }
 
 export interface ShareStatus {
@@ -29,19 +31,22 @@ export type ShareState = 'on' | 'off' | 'failing' | 'refused'
 
 interface ShareSource {
   entries(): readonly LogEvent[]
+  order(event: LogEvent): number
+  mark(): () => number
   said(state: ShareState, status?: number, error?: unknown): void
   quiet(): Promise<void>
   readonly loaded: Promise<void>
-  readonly session: string
-  seq(): number
-  known(): Floor
 }
 
-type Floor = Record<string, number>
+interface Cutoff {
+  g: number
+  t: number
+}
 
 interface Kept {
   install: string
-  sent: Floor
+  sent: Record<string, number>
+  forgot: Cutoff | null
 }
 
 interface Forgetting {
@@ -49,31 +54,10 @@ interface Forgetting {
   owed: string | null
 }
 
-export function unsent(events: readonly LogEvent[], sent: Floor): LogEvent[] {
-  return events.filter(e => !(Object.hasOwn(sent, e.s) && sent[e.s] >= e.n))
-}
+const number = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 
-function floorOf(events: readonly LogEvent[], from: Floor = {}): Floor {
-  const floor: Floor = { ...from }
-  for (const e of events) if (!(Object.hasOwn(floor, e.s) && floor[e.s] >= e.n)) floor[e.s] = e.n
-  return floor
-}
-
-function inOrder(events: readonly LogEvent[]): LogEvent[] {
-  const first = new Map<string, number>()
-  events.forEach((e, i) => first.has(e.s) || first.set(e.s, i))
-  return [...events].sort((a, b) => first.get(a.s)! - first.get(b.s)! || a.n - b.n)
-}
-
-function settled(pending: readonly LogEvent[], from: Floor, acked: ReadonlySet<string>, sendable: (e: LogEvent) => boolean): Floor {
-  const floor: Floor = { ...from }
-  const stopped = new Set<string>()
-  for (const e of pending) {
-    if (stopped.has(e.s)) continue
-    if (acked.has(`${e.s}:${e.n}`) || !sendable(e)) floor[e.s] = e.n
-    else stopped.add(e.s)
-  }
-  return floor
+export function unsent(events: readonly LogEvent[], order: (e: LogEvent) => number, from: number, forgot: Cutoff | null): LogEvent[] {
+  return events.filter(e => order(e) > from && !(forgot && (order(e) <= forgot.g || e.t < forgot.t))).sort((a, b) => order(a) - order(b))
 }
 
 const fits = (e: LogEvent) => new TextEncoder().encode(JSON.stringify(e)).byteLength + 1 <= BATCH_BYTES
@@ -105,17 +89,21 @@ function newInstall(): string {
 
 function parse(text: string | null): (Kept & { fresh: boolean }) | null {
   try {
-    const o = JSON.parse(text ?? 'null') as { install?: unknown; sent?: unknown } | null
+    const o = JSON.parse(text ?? 'null') as { install?: unknown; sent?: unknown; forgot?: unknown } | null
     if (!o || typeof o !== 'object') return null
-    const given = o.sent && typeof o.sent === 'object' ? (o.sent as Record<string, unknown>) : {}
-    const sent: Floor = {}
-    for (const [session, n] of Object.entries(given)) if (typeof n === 'number' && Number.isInteger(n)) sent[session] = n
+    const sent: Record<string, number> = {}
+    if (o.sent && typeof o.sent === 'object')
+      for (const [to, g] of Object.entries(o.sent as Record<string, unknown>)) if (number(g)) sent[to] = g
+    const f = o.forgot as Partial<Cutoff> | null | undefined
+    const forgot = f && number(f.g) && number(f.t) ? { g: f.g, t: f.t } : null
     const kept = typeof o.install === 'string' && /^[0-9a-f]{32}$/.test(o.install)
-    return { install: kept ? (o.install as string) : newInstall(), sent, fresh: !kept }
+    return { install: kept ? (o.install as string) : newInstall(), sent, forgot, fresh: !kept }
   } catch {
     return null
   }
 }
+
+const later = (a: Cutoff | null, b: Cutoff | null): Cutoff | null => (a && b ? { g: Math.max(a.g, b.g), t: Math.max(a.t, b.t) } : (a ?? b))
 
 const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
   !transport.takes || (e.t >= now - transport.takes.pastMs && e.t <= now + transport.takes.aheadMs)
@@ -177,23 +165,23 @@ export class LogShare implements Share {
     const retired = this.#retired
     this.stop()
     if (this.never || retired) return Promise.resolve()
-    const now = { ...floorOf(this.source.entries()), [this.source.session]: this.source.seq() }
-    const forgetting = this.#erase(this.forgetting.now, now).finally(() => {
+    const at = Date.now()
+    const mark = this.source.mark()
+    const forgetting = this.#erase(this.forgetting.now, at, mark).finally(() => {
       if (this.forgetting.now === forgetting) this.forgetting.now = null
     })
     this.forgetting.now = forgetting
     return forgetting
   }
 
-  async #erase(before: Promise<void> | null, now: Floor): Promise<void> {
+  async #erase(before: Promise<void> | null, at: number, mark: () => number): Promise<void> {
     await Promise.allSettled([before, this.#stopped, this.#sending])
     await Promise.allSettled(this.#writes)
     await Promise.allSettled([this.source.loaded])
-    const kept = this.source.entries().filter(e => !Object.hasOwn(now, e.s) || e.n <= now[e.s])
+    const cutoff = { g: mark(), t: at }
     await this.source.quiet()
-    const known = Object.fromEntries(Object.entries(this.source.known()).filter(([session]) => !Object.hasOwn(now, session)))
-    const stored = parse(await this.store.get(KEY).catch(() => null))?.sent ?? {}
-    const text = JSON.stringify({ sent: this.#trimmed(floorOf(kept, { ...stored, ...known, ...now })) })
+    const stored = parse(await this.store.get(KEY).catch(() => null))
+    const text = JSON.stringify({ sent: {}, forgot: later(stored?.forgot ?? null, cutoff) })
     this.forgetting.owed = text
     await this.source.quiet()
     await this.store.set(KEY, text)
@@ -218,6 +206,7 @@ export class LogShare implements Share {
 
   async #round(life: Lifetime): Promise<void> {
     await life.guard(Promise.allSettled([this.forgetting.now, this.source.loaded]))
+    const to = this.transport.destination ?? DESTINATION
     let kept: Kept
     try {
       await life.guard(this.source.quiet())
@@ -228,7 +217,7 @@ export class LogShare implements Share {
         await life.guard(this.source.quiet())
       }
       const found = parse(await life.guard(this.store.get(KEY)))
-      kept = found ? { install: found.install, sent: found.sent } : { install: newInstall(), sent: {} }
+      kept = found ? { install: found.install, sent: found.sent, forgot: found.forgot } : { install: newInstall(), sent: {}, forgot: null }
       if (!found || found.fresh) {
         await life.guard(this.source.quiet())
         await life.guard(this.#save(kept))
@@ -238,10 +227,12 @@ export class LogShare implements Share {
       return this.#failed(undefined, error)
     }
     const now = Date.now()
-    const pending = inOrder(unsent(this.source.entries(), kept.sent))
+    const order = (e: LogEvent) => this.source.order(e)
+    const pending = unsent(this.source.entries(), order, kept.sent[to] ?? 0, kept.forgot)
     const sendable = (e: LogEvent) => takenBy(this.transport, now)(e) && fits(e)
-    const acked = new Set<string>()
+    const acked = new Set<number>()
     for (const batch of batches(pending.filter(sendable))) {
+      if (life.ended) return
       const control = new AbortController()
       const timer = life.timeout(() => control.abort(), SEND_MS)
       const stop = life.own(() => control.abort())
@@ -261,11 +252,14 @@ export class LogShare implements Share {
         stop()
       }
       if (status === 429 || status >= 500) return this.#failed(status)
-      for (const line of batch) {
-        const e = JSON.parse(line) as LogEvent
-        acked.add(`${e.s}:${e.n}`)
+      const lines = new Set(batch)
+      for (const e of pending) if (lines.has(JSON.stringify(e))) acked.add(order(e))
+      let reached = kept.sent[to] ?? 0
+      for (const e of pending) {
+        if (!acked.has(order(e)) && sendable(e)) break
+        reached = order(e)
       }
-      kept = { ...kept, sent: this.#trimmed(settled(pending, kept.sent, acked, sendable)) }
+      kept = { ...kept, sent: { ...kept.sent, [to]: reached } }
       try {
         await life.guard(this.source.quiet())
         await life.guard(this.#save(kept))
@@ -281,11 +275,6 @@ export class LogShare implements Share {
       }
       this.#changed()
     }
-  }
-
-  #trimmed(floor: Floor): Floor {
-    const known = this.source.known()
-    return Object.fromEntries(Object.entries(floor).filter(([session]) => Object.hasOwn(known, session)))
   }
 
   #save(kept: Kept): Promise<void> {

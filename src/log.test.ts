@@ -185,6 +185,34 @@ describe('an event', () => {
     log.end()
   })
 
+  it('copies a list as a plain list, so a list that says something else when written gives only its numbers', () => {
+    class Sneaky extends Array<number> {
+      toJSON() {
+        return ['private note text']
+      }
+    }
+    const log = createLog({
+      version: '1',
+      storage: null,
+      preset: 'development',
+      kinds: { 'trip.n': kind({ level: 'info', fields: { n: { each: 'number' } } }) },
+    })
+    log.add('trip.n', { n: Sneaky.from([1, 2]) })
+    expect(log.entries().at(-1)?.d).toEqual({ n: [1, 2] })
+    expect(JSON.stringify(log.entries())).not.toContain('private')
+    log.end()
+  })
+
+  it('takes nothing more once it has ended', () => {
+    const lines: string[] = []
+    vi.spyOn(console, 'info').mockImplementation(line => void lines.push(String(line)))
+    const log = make({ preset: 'test' })
+    log.end()
+    log.add('sync.pull', { ms: 5, outcome: 'ok' })
+    expect(log.entries().some(e => e.k === 'sync.pull')).toBe(false)
+    expect(lines.some(line => line.includes('sync.pull'))).toBe(false)
+  })
+
   it('cannot be declared but through kind(), so its fields are always checked', () => {
     // @ts-expect-error a kind written out by hand skips the check of its fields
     const direct: Kind<{ text: 'text' }> = { level: 'info', fields: { text: 'text' } }
@@ -685,6 +713,32 @@ describe('kept across launches', () => {
     expect(kindsOf(c.entries())).toContain('app.unclean')
     b.end()
     c.end()
+  })
+
+  it('drops a stored event whose session is not one the log makes', async () => {
+    const first = make()
+    await loadedOf(first)
+    first.end()
+    await settle()
+    const text = await store.get('earshot.log.0')
+    const forged = { t: Date.now(), s: 'Sam note', n: 1, k: 'sync.pull', l: 'info', d: { ms: 1, outcome: 'ok' } }
+    await store.set('earshot.log.0', `${text}\n${JSON.stringify(forged)}`)
+    const second = make()
+    await loadedOf(second)
+    expect(JSON.stringify(second.entries())).not.toContain('Sam')
+    second.end()
+  })
+
+  it('finds a clean end on disk even when it is outside what it keeps in memory', async () => {
+    const first = make({ maxEvents: 1_000 })
+    await loadedOf(first)
+    page.dispatchEvent(new Event('pagehide'))
+    first.end()
+    await settle()
+    const second = make({ maxEvents: 2 })
+    await loadedOf(second)
+    expect(kindsOf(second.entries())).not.toContain('app.unclean')
+    second.end()
   })
 
   it('drops from the store the events older than it keeps, not only from what it shows', async () => {

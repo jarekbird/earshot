@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -134,6 +134,19 @@ describe('its log store, a folder', () => {
       'd/notes/kept.jsonl',
       'readme.jsonl',
     ])
+  })
+
+  it('deletes and writes nothing through a link out of the folder', async () => {
+    const root = folder()
+    const outside = folder()
+    mkdirSync(join(outside, '2026-10-31'))
+    writeFileSync(join(outside, '2026-10-31', 'mine.jsonl'), 'mine')
+    symlinkSync(outside, join(root, 'd'))
+    const { logs } = settings({ EARSHOT_RELAY_LOGS: root })
+    await logs!.prune('2026-11-03')
+    expect(readdirSync(join(outside, '2026-10-31'))).toEqual(['mine.jsonl'])
+    await expect(logs!.put(`d/2026-12-02/${INSTALL}/000000000-00000000.jsonl`, '{}\n')).rejects.toThrow(/link/)
+    expect(readdirSync(outside)).toEqual(['2026-10-31'])
   })
 
   it('deletes nothing in a folder that holds no batches yet', async () => {

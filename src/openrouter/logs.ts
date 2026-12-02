@@ -24,6 +24,7 @@ export function relayLogs({ host, secret, fetch: fetcher }: RelayLogsOptions): L
   const base = sealed(host)
   return {
     takes: TAKES,
+    destination: base,
     async send(install, lines, signal) {
       if (!INSTALL.test(install)) throw new Error('An install is 32 lowercase hex digits.')
       const events: unknown[] = lines.map(line => JSON.parse(line))
