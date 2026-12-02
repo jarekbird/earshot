@@ -220,7 +220,7 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('8765 4321')
     await sim.shows('Alerts from this app reach your phone')
     expect(asked).toEqual(['app_example'])
-    await sim.logged("Paired. A server sends this app's alerts to pair_sim.")
+    await sim.logged('paired: pair_sim')
   })
 
   it('scrolls a long text, and hands taps to a screen of boxes', async () => {

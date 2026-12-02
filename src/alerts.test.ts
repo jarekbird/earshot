@@ -1266,3 +1266,90 @@ it('names the phone app of the service that gave the code on show, whichever scr
   const view = router.current.view?.()
   expect(view?.kind === 'text' && view.body).toBe('Open Dispatch on your phone and type\n1234 5671')
 })
+
+it('tells the app nothing from the check on opening when the screen is left while the store is read', async () => {
+  const memory = createStore([memoryPlace()])
+  let reads = 0
+  const second = deferred<void>()
+  const store: Store = { ...memory, get: async key => (++reads === 2 ? second.promise.then(() => memory.get(key)) : memory.get(key)) }
+  const { world, keep, open, settle, router, told } = start(undefined, store)
+  world.states.set('pair_9', 'paired')
+  await keep({ id: 'pair_9', secret: 'secret 9' })
+  open()
+  await settle()
+  router.back()
+  second.give()
+  await settle()
+  expect(told).toEqual([])
+})
+
+it('names the phone app of the service that asked for the code, though another screen opened while it was asked for', async () => {
+  const { alerts } = service()
+  const store = createStore([memoryPlace()])
+  const asked = deferred<void>()
+  const slow: Alerts = { ...alerts, phoneApp: 'Dispatch', pair: async () => (await asked.promise, alerts.pair()) }
+  const router = new Router({ home: { id: 'home' } })
+  router.open(alertsScreen({ alerts: slow, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.open(alertsScreen({ alerts: { ...alerts, phoneApp: 'Other' }, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  asked.give()
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe('Open Dispatch on your phone and type\n1234 5671')
+})
+
+it('lets the app word its instruction around the phone app that gave the code', async () => {
+  const { alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  const words = { waiting: (phoneApp: string) => `Ouvrez ${phoneApp} sur votre téléphone et saisissez` }
+  router.open(alertsScreen({ alerts: { ...alerts, phoneApp: 'Dispatch' }, store: createStore([memoryPlace()]), redraw: () => {}, words }))
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe('Ouvrez Dispatch sur votre téléphone et saisissez\n1234 5671')
+})
+
+it('redraws every screen that stays open when another leaves as it is redrawn', async () => {
+  const { alerts } = service()
+  const store = createStore([memoryPlace()])
+  const first = new Router({ home: { id: 'home' } })
+  const second = new Router({ home: { id: 'home' } })
+  let drawn = ''
+  first.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {
+        const view = first.current.view?.()
+        if (view?.kind === 'text' && view.body.startsWith('Open')) first.back()
+      },
+    }),
+  )
+  second.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {
+        const view = second.current.view?.()
+        drawn = view?.kind === 'text' ? view.body : ''
+      },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  expect(drawn).toBe('Open Earshot on your phone and type\n1234 5671')
+})
+
+it('names the actions of a pairing when it comes on show, not when the menu is read', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const one = new Router({ home: { id: 'home' } })
+  const other = new Router({ home: { id: 'home' } })
+  one.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  other.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  world.states.set('pair_1', 'paired')
+  await vi.advanceTimersByTimeAsync(CHECK_MS)
+  const fromOther = unpairOf(other).id
+  expect(unpairOf(one).id).toBe(fromOther)
+  expect(unpairOf(other).id).toBe(fromOther)
+})

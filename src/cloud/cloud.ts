@@ -45,6 +45,8 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         redirect: 'manual',
         cache: 'no-store',
+        credentials: 'omit',
+        referrerPolicy: 'no-referrer',
         signal: life ? AbortSignal.any([life.signal, timeout]) : timeout,
       })
     } catch {

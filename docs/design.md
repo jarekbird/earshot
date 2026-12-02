@@ -718,7 +718,8 @@ first notification) and allowed it.
   (E4), as a service of its own each time, answering only for pairings it gave. The app names the service's address
   and its own public id, which `earshotCloud` checks is one; Earshot holds neither. The secret travels in a header,
   and only to a service named with `https`, plain only on the same device, with the address check the relay's
-  transports use. A redirect is followed nowhere.
+  transports use. A redirect is followed nowhere, no answer is taken from the browser's cache, and no cookie of the
+  page or address it was called from is sent: the bearer is all the service needs.
 - **What the service answers is read in full or not at all (E14).** A state it does not name, a code that is not
   eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, a time that never
   comes, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
@@ -757,8 +758,8 @@ first notification) and allowed it.
   since its code was asked for; otherwise it is left to the phone. A removal removes only the pairing it was for. The app is told one change at a time, in order, and the screen waits for what `changed`
   returns before the next; what it throws or rejects with is the app's, and changes nothing of the pairing.
 - **Unpair and the test are for the pairing on show.** Each is offered under a name of that pairing alone, its id and
-  secret together, numbered across every screen, so a choice made for one, by touch or by voice, runs on no other
-  (E5). A second Unpair waits for the first, and an unpair that finishes after
+  secret together, numbered when it comes on show and shared by every screen on the store and key, so a choice made
+  for one, by touch or by voice, runs on no other (E5). A second Unpair waits for the first, and an unpair that finishes after
   the screen was left and opened again still brings it to a new code. One the service refused says only the screen's
   own words, and nothing once the screen is gone.
 - **What the screen starts ends with it (E7).** Leaving it stops the checks and drops the code: a phone that typed it

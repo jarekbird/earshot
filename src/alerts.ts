@@ -31,7 +31,7 @@ export interface Alerts {
 
 export interface AlertsWords {
   title: string
-  waiting: string
+  waiting: string | ((phoneApp: string) => string)
   asking: string
   paired: string
   expired: string
@@ -109,8 +109,11 @@ function kept(saved: string | null): Pairing | null {
   }
 }
 
+let shownPairings = 0
+
 class Place {
   shown: Shown = { kind: 'asking' }
+  number = 0
   unpairing: Pairing | null = null
   readonly #watchers: Watcher[] = []
   #life: Lifetime | undefined
@@ -161,8 +164,9 @@ class Place {
 
   #show(life: Lifetime | undefined, next: Shown): void {
     if (!life || life.ended) return
+    if (next.kind === 'paired' && !same(this.paired, next.pairing)) this.number = ++shownPairings
     this.shown = next
-    for (const watcher of this.#watchers) watcher.redraw()
+    for (const watcher of [...this.#watchers]) watcher.redraw()
   }
 
   #begin(): Lifetime | undefined {
@@ -227,16 +231,16 @@ class Place {
     })
   }
 
-  async #abandon(code: PairingCode, savesBefore: number): Promise<void> {
-    if ((await this.alerts.drop(code.pairing).catch(() => null)) === 'paired') await this.#commit(code.pairing, savesBefore)
+  async #abandon(code: PairingCode, savesBefore: number, alerts: Alerts): Promise<void> {
+    if ((await alerts.drop(code.pairing).catch(() => null)) === 'paired') await this.#commit(code.pairing, savesBefore)
   }
 
-  #waitFor(life: Lifetime, code: PairingCode, savesBefore: number): void {
-    this.#show(life, { kind: 'waiting', code, phoneApp: this.alerts.phoneApp })
+  #waitFor(life: Lifetime, code: PairingCode, savesBefore: number, alerts: Alerts): void {
+    this.#show(life, { kind: 'waiting', code, phoneApp: alerts.phoneApp })
     let settled = false
     let checking = false
     life.own(() => {
-      if (!settled) void this.#abandon(code, savesBefore).catch(() => {})
+      if (!settled) void this.#abandon(code, savesBefore, alerts).catch(() => {})
     })
     const settle = () => {
       settled = true
@@ -246,7 +250,7 @@ class Place {
       if (settled) return
       settle()
       this.#show(life, { kind: 'expired' })
-      void this.#abandon(code, savesBefore).catch(() => {})
+      void this.#abandon(code, savesBefore, alerts).catch(() => {})
     }
     const deadline = () => {
       const left = code.expiresAt - Date.now()
@@ -260,7 +264,7 @@ class Place {
       checking = true
       let state: PairingState
       try {
-        state = await life.guard(this.alerts.state(code.pairing, life))
+        state = await life.guard(alerts.state(code.pairing, life))
       } catch {
         return
       } finally {
@@ -271,7 +275,7 @@ class Place {
       if (state !== 'paired') return this.#show(life, { kind: 'expired' })
       if (!(await this.#commit(code.pairing, null))) this.#show(life, { kind: 'failed' })
     }
-    const timer = life.interval(() => void check(), this.alerts.checkMs ?? CHECK_MS)
+    const timer = life.interval(() => void check(), alerts.checkMs ?? CHECK_MS)
     deadline()
   }
 
@@ -281,14 +285,15 @@ class Place {
     this.#show(life, { kind: 'asking' })
     if (life.ended) return
     const savesBefore = this.#saves
+    const alerts = this.alerts
     let code: PairingCode
     try {
-      code = await this.alerts.pair()
+      code = await alerts.pair()
     } catch {
       return this.#show(life, { kind: 'failed' })
     }
-    if (life.ended) return void this.#abandon(code, savesBefore).catch(() => {})
-    this.#waitFor(life, code, savesBefore)
+    if (life.ended) return void this.#abandon(code, savesBefore, alerts).catch(() => {})
+    this.#waitFor(life, code, savesBefore, alerts)
   }
 
   async load(): Promise<void> {
@@ -320,6 +325,7 @@ class Place {
       } catch {
         return 'unread' as const
       }
+      if (life.ended) return 'left' as const
       if (!same(now, found)) return 'moved' as const
       if (state === 'paired') this.#tell(found.id)
       return 'held' as const
@@ -361,7 +367,6 @@ class Place {
 }
 
 const PLACES = new WeakMap<Store, Map<string, Place>>()
-let actionsMade = 0
 
 function placeOf(store: Store, where: string, first: Watcher): Place {
   const places = PLACES.get(store) ?? new Map<string, Place>()
@@ -373,7 +378,10 @@ function placeOf(store: Store, where: string, first: Watcher): Place {
 
 export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words: given }: AlertsScreenOptions): Screen {
   const words = { ...WORDS, ...given }
-  const waiting = (phoneApp: string) => given?.waiting ?? `Open ${phoneApp} on your phone and type`
+  const waiting = (phoneApp: string) => {
+    const told = given?.waiting
+    return typeof told === 'function' ? told(phoneApp) : (told ?? `Open ${phoneApp} on your phone and type`)
+  }
   const place = placeOf(store, JSON.stringify([key, alerts.service]), { redraw, alerts, changed })
 
   const newCode = action({
@@ -385,7 +393,7 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
     run: () => place.ask(),
   })
 
-  const forPairing = new Map<string, { test: Action; unpair: Action }>()
+  let current: { number: number; test: Action; unpair: Action } | undefined
   const none = {
     test: action({ id: 'test-alert', say: words.test, risk: 'safe', hint: words.testHint, blocked: () => words.notPaired, run: () => {} }),
     unpair: action({
@@ -399,10 +407,10 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
   }
   const actionsOf = (pairing: Pairing | null) => {
     if (!pairing) return none
-    const known = forPairing.get(JSON.stringify([pairing.id, pairing.secret]))
-    if (known) return known
-    const n = ++actionsMade
+    if (current?.number === place.number) return current
+    const n = place.number
     const fresh = {
+      number: n,
       test: action({
         id: `test-alert-${n}`,
         say: words.test,
@@ -420,7 +428,7 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
         run: () => place.unpair(pairing, words.unpairFailed),
       }),
     }
-    forPairing.set(JSON.stringify([pairing.id, pairing.secret]), fresh)
+    current = fresh
     return fresh
   }
 
