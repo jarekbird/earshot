@@ -32,6 +32,8 @@ interface ShareSource {
   said(state: ShareState, status?: number, error?: unknown): void
   quiet(): Promise<void>
   readonly loaded: Promise<void>
+  readonly session: string
+  seq(): number
 }
 
 type Floor = Record<string, number>
@@ -75,9 +77,11 @@ function settled(pending: readonly LogEvent[], from: Floor, acked: ReadonlySet<s
 
 const fits = (e: LogEvent) => new TextEncoder().encode(JSON.stringify(e)).byteLength + 1 <= BATCH_BYTES
 
-const within = (floor: Floor, events: readonly LogEvent[]): Floor => {
-  const live = new Set(events.map(e => e.s))
-  return Object.fromEntries(Object.entries(floor).filter(([session]) => live.has(session)))
+const MAX_SESSIONS = 5_000
+
+function bounded(floor: Floor): Floor {
+  const entries = Object.entries(floor)
+  return entries.length > MAX_SESSIONS ? Object.fromEntries(entries.slice(-MAX_SESSIONS)) : floor
 }
 
 export function batches(events: readonly LogEvent[], maxBytes = BATCH_BYTES, maxEvents = BATCH_EVENTS): string[][] {
@@ -178,7 +182,7 @@ export class LogShare implements Share {
   forget(): Promise<void> {
     this.stop()
     if (this.never) return Promise.resolve()
-    const now = floorOf(this.source.entries())
+    const now = { ...floorOf(this.source.entries()), [this.source.session]: this.source.seq() }
     const forgetting = this.#erase(this.forgetting.now, now).finally(() => {
       if (this.forgetting.now === forgetting) this.forgetting.now = null
     })
@@ -193,7 +197,7 @@ export class LogShare implements Share {
     const kept = this.source.entries().filter(e => !Object.hasOwn(now, e.s) || e.n <= now[e.s])
     await this.source.quiet()
     const stored = parse(await this.store.get(KEY).catch(() => null))?.sent ?? {}
-    const text = JSON.stringify({ sent: within(floorOf(kept, stored), this.source.entries()) })
+    const text = JSON.stringify({ sent: bounded(floorOf(kept, stored)) })
     this.forgetting.owed = text
     await this.source.quiet()
     await this.store.set(KEY, text)
@@ -228,7 +232,10 @@ export class LogShare implements Share {
       }
       const found = parse(await life.guard(this.store.get(KEY)))
       kept = found ? { install: found.install, sent: found.sent } : { install: newInstall(), sent: {} }
-      if (!found || found.fresh) await life.guard(this.#save(kept))
+      if (!found || found.fresh) {
+        await life.guard(this.source.quiet())
+        await life.guard(this.#save(kept))
+      }
     } catch (error) {
       if (error instanceof LifetimeEnded) throw error
       return this.#failed(undefined, error)
@@ -261,7 +268,7 @@ export class LogShare implements Share {
         const e = JSON.parse(line) as LogEvent
         acked.add(`${e.s}:${e.n}`)
       }
-      kept = { ...kept, sent: within(settled(pending, kept.sent, acked, sendable), this.source.entries()) }
+      kept = { ...kept, sent: bounded(settled(pending, kept.sent, acked, sendable)) }
       try {
         await life.guard(this.source.quiet())
         await life.guard(this.#save(kept))

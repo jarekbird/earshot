@@ -169,7 +169,7 @@ describe('the example app in the real Even Hub simulator', () => {
   it('draws a list, moves the cursor, opens an item and comes back to it', async () => {
     const sim = await start()
     expect(sim.shown()).toEqual(['Earshot example', '> Welcome', 'Voice', 'A long note'])
-    expect(sim.menu()).toEqual(['Delete note', 'Tap counter', 'Listen', 'Send', 'Go back', 'Go home'])
+    expect(sim.menu()).toEqual(['Delete note', 'Tap counter', 'Listen', 'Send', 'Share logs', 'Go back', 'Go home'])
     await sim.input('down')
     await sim.shows('> Voice')
     await sim.input('tap')
@@ -202,6 +202,19 @@ describe('the example app in the real Even Hub simulator', () => {
     const report = await sim.logged(/report: /, 10_000)
     expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"development"\} with notes\.report/)
     expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+  })
+
+  it('turns sharing on and off from the glasses, asking first, and shows that it sent', async () => {
+    const sim = await start('log', false, TYPED)
+    await sim.pick('Share logs')
+    await sim.shows('Tap to confirm')
+    await sim.input('tap')
+    await sim.logged(/sharing: on/, 10_000)
+    await sim.logged(/shared: sent/, 20_000)
+    await sim.pick('Share logs')
+    await sim.shows('Tap to confirm')
+    await sim.input('tap')
+    await sim.logged(/sharing: off/, 10_000)
   })
 
   it("runs actions from Even's menu: says why one cannot run, and asks before one that needs it", async () => {

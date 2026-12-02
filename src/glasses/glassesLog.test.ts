@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Lifetime } from '../lifetime.js'
-import { createLog, type Log, type LogEvent, type Preset } from '../log.js'
+import { createLog, type Log, type LogEvent, type Preset, loadedOf } from '../log.js'
 import { fakeBridge } from './fake.js'
 import type { Box, Frame } from './frame.js'
 import { Glasses, logOf, REBUILD_GAP_MS } from './glasses.js'
@@ -257,7 +257,7 @@ describe('what the glasses show stays out of the log', () => {
       preset: 'development',
     })
     new Glasses(life, fake.bridge, { log })
-    await log.loaded
+    await loadedOf(log)
     await settle(6_000)
     writes.length = 0
     fake.background()

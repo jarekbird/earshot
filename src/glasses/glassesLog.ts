@@ -150,7 +150,7 @@ export class GlassesLog {
       })
   }
 
-  drawing(d: Drawing): void {
+  drawing(d: Drawing, threw = false): void {
     const now = this.now()
     switch (d.at) {
       case 'ask': {
@@ -181,7 +181,7 @@ export class GlassesLog {
         const key = `${d.frame}:${d.op}:${d.box ?? ''}`
         this.#calls.get(key)?.cancel()
         this.#calls.delete(key)
-        this.#answered(d.frame, d.op, d.boxes, d.ms, d.ok, d.got, d.threw === true)
+        this.#answered(d.frame, d.op, d.boxes, d.ms, d.ok, d.got, threw)
         return
       }
       case 'retry':

@@ -921,7 +921,7 @@ One line of JSON for each event:
   short plain set; `errorFields` gives an error's name and its message without addresses, quoted text or what follows
   a quote, but keeps its other words, so it is for errors whose names and messages the app knows. Earshot's own
   events give an error's name only when it is one of a fixed list (`failureOf`), `other` otherwise, since a name can
-  be any text, and its status. An event over 4,000 characters is left out, and `log.large` names its kind: one that
+  be any text, and its status. An event that lacks a field its schema requires, as after a check left a value out, is left out and `log.unfit` names its kind; an event over 4,000 characters is left out, and `log.large` names its kind: one that
   large would fill a segment and could not be sent.
 - **A kind is made only by `kind()`**, which checks its schema: one written out by hand does not compile. A kind's
   name is `group.name` in letters, digits, `_` and `-`, at most 64 long, as the relay takes it; another is refused
@@ -971,7 +971,7 @@ glasses' text and what live speech heard to the console, for test builds, and is
 setting puts content in the log.
 
 The settings an app may change, beside the preset's: each group at `detail`, `summary` or `off` (`log` cannot be
-off), how many events and how many days are kept, and how often a share is sent. Only these, until an app needs
+off), how many events and how many days are kept. Sharing sends every three minutes, which is not a setting. Only these, until an app needs
 another (E8).
 
 ### What Earshot logs

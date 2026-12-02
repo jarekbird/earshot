@@ -59,7 +59,7 @@ export type Drawing =
   | { at: 'wait'; frame: number; inMs?: number }
   | { at: 'begin'; frame: number; rebuild: boolean }
   | { at: 'call'; frame: number; op: DrawOp; box?: string }
-  | { at: 'answer'; frame: number; op: DrawOp; box?: string; boxes: number; ms: number; ok: boolean; got: unknown; threw?: true }
+  | { at: 'answer'; frame: number; op: DrawOp; box?: string; boxes: number; ms: number; ok: boolean; got: unknown }
   | { at: 'retry'; frame: number; failures: number; inMs: number }
   | { at: 'end'; frame: number; drawn: boolean }
 
@@ -242,7 +242,7 @@ export class Glasses {
   readonly #bridge: GlassesBridge
   readonly #now: () => number
   readonly #trace: ((line: string) => void) | undefined
-  readonly #watch: (drawing: Drawing) => void
+  readonly #watch: (drawing: Drawing, threw?: boolean) => void
   #frames = 0
   readonly #listeners = new Set<{ hear: (input: Input) => void }>()
   readonly #mic: Mic
@@ -290,9 +290,9 @@ export class Glasses {
     if (logged) LOGS.set(this, logged)
     const watch = options.watch
     this.#watch = logged
-      ? drawing => {
+      ? (drawing: Drawing, threw = false) => {
           watch?.(drawing)
-          logged.drawing(drawing)
+          logged.drawing(drawing, threw)
         }
       : (watch ?? (() => {}))
     if (options.log) quietWhen(options.log, () => this.#life.ended || (!this.#drawing && this.#holds === 0))
@@ -624,7 +624,7 @@ export class Glasses {
     }
     const ok = !threw && got === accepted
     if (ok && !this.#life.ended) taken?.()
-    this.#watch({ at: 'answer', frame, op, ...named, boxes, ms: this.#now() - started, ok, got, ...(threw ? { threw } : {}) })
+    this.#watch({ at: 'answer', frame, op, ...named, boxes, ms: this.#now() - started, ok, got }, threw)
     return ok
   }
 

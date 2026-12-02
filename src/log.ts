@@ -84,6 +84,17 @@ interface AnyKind {
 }
 type FieldsOf<K> = K extends Kind<infer S> ? FieldsFrom<S> : never
 
+function whole(value: unknown, leaf: Leaf): boolean {
+  if (typeof leaf === 'string' || Array.isArray(leaf)) return true
+  if (isEach(leaf as object)) return Array.isArray(value) && value.every(item => whole(item, (leaf as { each: Leaf }).each))
+  if (!value || typeof value !== 'object') return false
+  return Object.entries(leaf as Schema).every(([field, part]) => {
+    const name = field.replace('?', '')
+    const given = (value as Record<string, unknown>)[name]
+    return given === undefined ? field.endsWith('?') : whole(given, part)
+  })
+}
+
 function project(value: unknown, leaf: Leaf): unknown {
   if (leaf === 'number') return typeof value === 'number' && Number.isFinite(value) ? value : undefined
   if (leaf === 'boolean') return typeof value === 'boolean' ? value : undefined
@@ -226,6 +237,7 @@ const EARSHOT = {
   'log.dropped': kind({ level: 'info', fields: { of: 'text', n: 'number', windowMs: 'number' } }),
   'log.counts': kind({ level: 'info', fields: { windowMs: 'number', kinds: { each: { of: 'text', n: 'number' } } } }),
   'log.large': kind({ level: 'warn', fields: { of: 'text', chars: 'number' } }),
+  'log.unfit': kind({ level: 'warn', fields: { of: 'text' } }),
   'log.unkept': kind({ level: d => (d.kept ? 'info' : 'warn'), fields: { kept: 'boolean' } }),
   'log.slow': kind({ level: 'warn', fields: { ms: 'number', kb: 'number' } }),
   'log.share': kind({
@@ -274,9 +286,6 @@ export interface LogOptions<K extends Kinds> {
 type Fields<K, N extends Name<K>> = FieldsOf<All<K>[N]>
 
 export interface Log<K extends Kinds = {}> {
-  readonly session: string
-  readonly preset: Preset
-  readonly loaded: Promise<void>
   add<N extends Name<K>>(k: N, d: Fields<K, N>): void
   capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: Fields<K, N>): void
   changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void
@@ -356,6 +365,7 @@ interface Prepared {
   own: Record<string, unknown>
   group: Detail
   kept: boolean
+  unfit: boolean
 }
 
 interface Window {
@@ -462,7 +472,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   entries(): readonly LogEvent[] {
     this.#trim()
-    return this.#events
+    return Object.freeze([...this.#events])
   }
 
   async bundle(): Promise<string> {
@@ -478,7 +488,14 @@ class EventLog<K extends Kinds> implements Log<K> {
     const share = new LogShare(
       transport,
       this.#store,
-      { entries: () => this.entries(), said, loaded: this.loaded, quiet: () => this.#whenQuiet() },
+      {
+        entries: () => this.entries(),
+        said,
+        loaded: this.loaded,
+        quiet: () => this.#whenQuiet(),
+        session: this.session,
+        seq: () => this.#seq,
+      },
       this.#online,
       SHARE_EVERY_MS,
       this.preset === 'test',
@@ -511,17 +528,22 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (!spec) throw new Error(`The log has no kind ${k}.`)
     const group = this.#groups[groupOf(k)] ?? (this.preset === 'production' ? 'summary' : 'detail')
     const own = frozen(project(d, spec.fields) as Record<string, unknown>)
+    if (!whole(own, spec.fields)) return { k, spec, own, group, kept: false, unfit: true }
     const detail = typeof spec.detail === 'function' ? spec.detail(own) : spec.detail
-    return { k, spec, own, group, kept: group !== 'off' && !(detail && group !== 'detail') }
+    return { k, spec, own, group, kept: group !== 'off' && !(detail && group !== 'detail'), unfit: false }
   }
 
   #add(k: string, d: Record<string, unknown>, at = Date.now()): void {
     this.#commit(this.#prepare(k, d), at)
   }
 
-  #commit({ k, spec, own, group, kept }: Prepared, at = Date.now()): void {
+  #commit({ k, spec, own, group, kept, unfit }: Prepared, at = Date.now()): void {
     if (k === 'app.foreground') this.#away = false
-    if (k === 'app.background') this.#away = this.#wasAway = true
+    if (k === 'app.background') {
+      this.#away = this.#wasAway = true
+      queueMicrotask(() => this.#soon())
+    }
+    if (unfit) return this.#add('log.unfit', { of: scrub(k, MAX_NAME) })
     if (group === 'off') return
     if (!kept) {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
@@ -536,7 +558,6 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
     if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
     else if (this.#ready) this.#append(line)
-    if (k === 'app.background') this.#soon()
   }
 
   #append(line: string): void {
@@ -568,8 +589,13 @@ class EventLog<K extends Kinds> implements Log<K> {
         const spec = this.#kinds[e.k]
         if (!spec || e.t < cutoff) return []
         const d = project(e.d, spec.fields) as Record<string, unknown>
-        const l = typeof spec.level === 'function' ? spec.level(frozen(d)) : spec.level
-        return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d })]
+        if (!whole(d, spec.fields)) return []
+        try {
+          const l = typeof spec.level === 'function' ? spec.level(frozen(d)) : spec.level
+          return [JSON.stringify({ t: e.t, s: e.s, n: e.n, k: e.k, l, d })]
+        } catch {
+          return []
+        }
       })
       const kept = lines.join('\n')
       if (kept !== text) this.#dirty.set(i, kept)
@@ -604,8 +630,10 @@ class EventLog<K extends Kinds> implements Log<K> {
       .slice(-this.#maxEvents)
     this.#events = [...earlier.map(frozen), ...this.#events]
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
-    const last = earlier.at(-1)
-    const state = last && earlier.findLast(e => e.s === last.s && LIFECYCLE.includes(e.k))
+    const newest = earlier.at(-1)
+    const ofLast = newest ? earlier.filter(e => e.s === newest.s).sort((a, b) => a.n - b.n) : []
+    const last = ofLast.at(-1)
+    const state = ofLast.findLast(e => LIFECYCLE.includes(e.k))
     if (last && !(state && CLEAN_ENDS.includes(state.k))) {
       const [s, at] = (alive ?? '').split(':')
       const aliveAt = s === last.s ? Number(at) : NaN
@@ -713,8 +741,8 @@ class EventLog<K extends Kinds> implements Log<K> {
         if (ringing) this.#ringDirty = false
         if (this.#urgent) this.#flush(false)
         const ms = Date.now() - now
-        if (writes.size && ms > SLOW_WRITE_MS) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })
-        if (this.#unkept) {
+        if (writes.size && ms > SLOW_WRITE_MS && !this.#closing) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })
+        if (this.#unkept && !this.#closing) {
           this.#unkept = false
           this.#add('log.unkept', { kept: true })
         }
@@ -723,7 +751,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         this.#writing = false
         for (const [i, text] of writes) if (i !== this.#open && !this.#dirty.has(i)) this.#dirty.set(i, text)
         if (writes.has(this.#open)) this.#openDirty = true
-        if (!this.#unkept) {
+        if (!this.#unkept && !this.#closing) {
           this.#unkept = true
           this.#add('log.unkept', { kept: false })
         }
@@ -736,6 +764,8 @@ class EventLog<K extends Kinds> implements Log<K> {
 export function createLog<K extends Kinds = {}>(options: LogOptions<K>): Log<K> {
   return new EventLog(options)
 }
+
+export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 
 export function quietWhen(log: Log, quiet: () => boolean): void {
   if (log instanceof EventLog) log.setQuiet(quiet)

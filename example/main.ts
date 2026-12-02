@@ -136,8 +136,23 @@ sharing.addEventListener('change', () => {
   share.onChange(() => {
     const { sentAt, problem } = share?.status ?? { sentAt: null, problem: null }
     shared.textContent = problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''
+    if (EARSHOT_TRACE) console.info(`shared: ${problem ?? (sentAt ? 'sent' : 'on')}`)
   })
   share.start()
+})
+sharing.addEventListener('change', () => {
+  if (EARSHOT_TRACE) console.info(`sharing: ${sharing.checked ? 'on' : 'off'}`)
+})
+const sharer = action({
+  id: 'share',
+  say: 'Share logs',
+  risk: 'confirm',
+  hint: 'Turns sending this app’s log to its developer on or off',
+  blocked: () => (EARSHOT_RELAY ? null : 'This build has no relay'),
+  run: () => {
+    sharing.checked = !sharing.checked
+    sharing.dispatchEvent(new Event('change'))
+  },
 })
 const calls = (host: string, said: string) => ({ said, service: openRouter({ host, ...(said ? { secret: said } : {}) }) })
 const relayed = EARSHOT_RELAY ? { host: EARSHOT_RELAY, made: calls(EARSHOT_RELAY, secret.value) } : undefined
@@ -281,7 +296,7 @@ const alerting = alerts
 const router: Router = new Router({
   home: {
     id: 'notes',
-    actions: () => [open, remove, counter, listen, ...alerting, send],
+    actions: () => [open, remove, counter, listen, ...alerting, send, sharer],
     context: () => `A list of ${notes.length} notes`,
     view: () => list({ title: glasses.micLeftOn ? 'The microphone may still be on' : 'Earshot example', action: open, empty: 'No notes' }),
   },

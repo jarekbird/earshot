@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createLog, kind, type LogEvent, type LogOptions } from './log.js'
+import { createLog, kind, type LogEvent, type LogOptions, loadedOf } from './log.js'
 import { BATCH_BYTES, batches, SEND_MS, SHARE_EVERY_MS, unsent, type LogTransport } from './logShare.js'
 import { createStore, evenPlace, type EvenStorage, type Store } from './store.js'
 
@@ -79,7 +79,7 @@ describe('sharing the log with the developer', () => {
   it('sends the whole log under one random install id, and then only what is new', async () => {
     const { transport, sent, pulls } = relay()
     const log = make()
-    await log.loaded
+    await loadedOf(log)
     log.add('sync.pull', { n: 1 })
     const share = log.share(transport)
     share.start()
@@ -241,7 +241,7 @@ describe('sharing the log with the developer', () => {
   it('waits for the earlier launches to load, so it sends them too', async () => {
     const { transport: quiet } = relay()
     const before = make()
-    await before.loaded
+    await loadedOf(before)
     before.add('sync.pull', { n: 1 })
     before.end()
     await settle()
@@ -258,7 +258,7 @@ describe('sharing the log with the developer', () => {
   it('sends a transport only events of the age it says it takes, and every event to one that says nothing', async () => {
     const plain = relay()
     const old = make({ maxDays: 7 })
-    await old.loaded
+    await loadedOf(old)
     old.add('sync.pull', { n: 1 })
     vi.setSystemTime(Date.now() + 5 * 86_400_000)
     old.share(plain.transport).start()
@@ -271,7 +271,7 @@ describe('sharing the log with the developer', () => {
     const { transport: given, sent } = relay()
     const transport = { ...given, takes: { pastMs: 4 * 86_400_000 - 3_600_000, aheadMs: 86_400_000 } }
     const log = make({ maxDays: 7 })
-    await log.loaded
+    await loadedOf(log)
     log.add('sync.pull', { n: 1 })
     vi.setSystemTime(Date.now() + 5 * 86_400_000)
     log.add('sync.pull', { n: 2 })
@@ -335,7 +335,7 @@ describe('sharing the log with the developer', () => {
   it('sends again none of what it sent, also when the clock went back before the next launch', async () => {
     const { transport, pulls } = relay()
     const first = make()
-    await first.loaded
+    await loadedOf(first)
     first.add('sync.pull', { n: 1 })
     first.share(transport).start()
     await settle()
@@ -344,7 +344,7 @@ describe('sharing the log with the developer', () => {
     first.end()
     await vi.advanceTimersByTimeAsync(1_000)
     const second = make()
-    await second.loaded
+    await loadedOf(second)
     second.share(transport).start()
     await settle()
     expect(pulls()).toEqual([1, 2])
@@ -375,7 +375,7 @@ describe('sharing the log with the developer', () => {
   it('forgotten while earlier launches still load, sends none of them under the new id, and what came after', async () => {
     const { transport: one, pulls: firstPulls } = relay()
     const before = make()
-    await before.loaded
+    await loadedOf(before)
     before.add('sync.pull', { n: 1 })
     before.end()
     await settle()
@@ -401,14 +401,14 @@ describe('sharing the log with the developer', () => {
     let status = 204
     const { transport, pulls } = relay(() => status)
     const first = make()
-    await first.loaded
+    await loadedOf(first)
     first.add('sync.pull', { n: 0 })
     vi.setSystemTime(Date.now() - 5 * 60_000)
     for (let i = 1; i <= 500; i++) first.add('sync.pull', { n: i })
     first.end()
     await vi.advanceTimersByTimeAsync(1_000)
     const second = make()
-    await second.loaded
+    await loadedOf(second)
     let calls = 0
     const counted = {
       send: (install: string, lines: readonly string[], signal: AbortSignal) =>
@@ -442,7 +442,7 @@ describe('sharing the log with the developer', () => {
   it('says it is retrying when its own state cannot be read or saved, and goes on once it can', async () => {
     const { transport, pulls } = relay()
     const log = make()
-    await log.loaded
+    await loadedOf(log)
     log.add('sync.pull', { n: 1 })
     const get = storage.getLocalStorage
     storage.getLocalStorage = async key => {
@@ -457,6 +457,46 @@ describe('sharing the log with the developer', () => {
     await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
     expect(pulls()).toEqual([1])
     log.end()
+  })
+
+  it('forgotten before this launch logged anything, still sends what this launch logs after', async () => {
+    storage.delay = 1_000
+    const { transport, pulls } = relay()
+    const log = make({ groups: { app: 'off', net: 'off' } })
+    const share = log.share(transport)
+    const forgetting = share.forget()
+    log.add('sync.pull', { n: 7 })
+    await vi.advanceTimersByTimeAsync(2_000)
+    await forgetting
+    storage.delay = 0
+    log.share(transport).start()
+    await settle()
+    expect(pulls()).toEqual([7])
+    log.end()
+  })
+
+  it('after forget sends nothing the old id sent, also events that left memory and came back from storage', async () => {
+    const { transport, sent, pulls } = relay()
+    const a = make()
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    a.share(transport).start()
+    await settle()
+    a.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const b = make({ maxEvents: 20 })
+    await loadedOf(b)
+    for (let i = 0; i < 30; i++) b.add('sync.pull', { n: 100 + i })
+    await b.share(transport).forget()
+    b.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const first = sent.length
+    const c = make()
+    await loadedOf(c)
+    c.share(transport).start()
+    await settle()
+    expect(pulls().slice(first)).not.toContain(1)
+    c.end()
   })
 
   it('never sends from a test build', async () => {
