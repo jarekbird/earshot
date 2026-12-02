@@ -718,8 +718,10 @@ first notification) and allowed it.
   (E4), as a service of its own each time, answering only for pairings it gave. The app names the service's address
   and its own public id, which `earshotCloud` checks is one; Earshot holds neither. The secret travels in a header,
   and only to a service named with `https`, plain only on the same device, with the address check the relay's
-  transports use. A redirect is followed nowhere, no answer is taken from the browser's cache, and no cookie of the
-  page or address it was called from is sent: the bearer is all the service needs.
+  transports use; plain on the same device stays there only if nothing between, such as a proxy the environment
+  sets, carries it elsewhere, as for the relay. A redirect is followed nowhere and no answer is taken from the
+  browser's cache. No cookie of the page and no `Referer` is sent: the bearer is all the service needs. A browser
+  still sends the page's `Origin` to a service on another origin, as it must for any such request.
 - **What the service answers is read in full or not at all (E14).** A state it does not name, a code that is not
   eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, a time that never
   comes, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as

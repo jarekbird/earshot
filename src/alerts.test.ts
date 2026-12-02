@@ -87,8 +87,8 @@ function service(name = 'cloud A') {
     },
     async unpair(pairing) {
       failing()
-      if (world.unpairFails) throw new Error(`The alerts service refused Bearer ${pairing.secret}`, { cause: pairing.secret })
       await held('unpair')
+      if (world.unpairFails) throw new Error(`The alerts service refused Bearer ${pairing.secret}`, { cause: pairing.secret })
       world.unpaired.push(pairing.id)
       world.states.delete(pairing.id)
     },
@@ -1352,4 +1352,114 @@ it('names the actions of a pairing when it comes on show, not when the menu is r
   const fromOther = unpairOf(other).id
   expect(unpairOf(one).id).toBe(fromOther)
   expect(unpairOf(other).id).toBe(fromOther)
+})
+
+it('keeps a pairing found as the screen was left when a late unpair of an older one found nothing to remove', async () => {
+  const shared = service()
+  const store = createStore([memoryPlace()])
+  const first = start(shared, store)
+  first.open()
+  await first.settle()
+  shared.world.states.set('pair_1', 'paired')
+  await first.check()
+  const reply = deferred<void>()
+  shared.world.held.unpair = reply
+  const unpairing = first.run('unpair')
+  await first.settle()
+  first.router.back()
+  shared.world.states.delete('pair_1')
+  const second = start(shared, store)
+  second.open()
+  await second.settle()
+  shared.world.states.set('pair_2', 'paired')
+  reply.give()
+  await unpairing
+  second.router.back()
+  await second.settle()
+  expect(await second.saved()).toEqual({ id: 'pair_2', secret: 'secret 2' })
+  expect(first.told.concat(second.told).at(-1)).toBe('pair_2')
+})
+
+it('says nothing of an unpair that failed after its opening ended, though the screen was opened again', async () => {
+  const shared = service()
+  const store = createStore([memoryPlace()])
+  const first = start(shared, store)
+  first.open()
+  await first.settle()
+  shared.world.states.set('pair_1', 'paired')
+  await first.check()
+  const reply = deferred<void>()
+  shared.world.held.unpair = reply
+  const unpairing = first.run('unpair')
+  await first.settle()
+  first.router.back()
+  const second = start(shared, store)
+  second.open()
+  await second.settle()
+  shared.world.unpairFails = true
+  reply.give()
+  await expect(unpairing).resolves.toEqual({ done: true })
+})
+
+it('drops a re-telling of a kept pairing whose opening ended before it was told', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  await store.set(JSON.stringify(['earshot.alerts', 'cloud A']), JSON.stringify({ id: 'pair_9', secret: 'secret 9' }))
+  world.states.set('pair_9', 'paired')
+  const heard: Array<string | null> = []
+  const earlier = deferred<void>()
+  const router = new Router({ home: { id: 'home' } })
+  router.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {},
+      changed: async id => {
+        if (!heard.length) await earlier.promise
+        heard.push(id)
+      },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  router.back()
+  router.open(alertsScreen({ alerts, store, redraw: () => {}, changed: id => void heard.push(id) }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.back()
+  earlier.give()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(heard).toEqual(['pair_9'])
+})
+
+it('redraws no screen that closed while the others were redrawn', async () => {
+  const { alerts } = service()
+  const store = createStore([memoryPlace()])
+  const first = new Router({ home: { id: 'home' } })
+  const second = new Router({ home: { id: 'home' } })
+  let lateDraws = 0
+  let closed = false
+  first.open(
+    alertsScreen({
+      alerts,
+      store,
+      redraw: () => {
+        const view = first.current.view?.()
+        if (!closed && view?.kind === 'text' && view.body.startsWith('Open')) {
+          closed = true
+          second.back()
+        }
+      },
+    }),
+  )
+  second.open(alertsScreen({ alerts, store, redraw: () => void (closed && lateDraws++) }))
+  await vi.advanceTimersByTimeAsync(0)
+  expect(closed).toBe(true)
+  expect(lateDraws).toBe(0)
+})
+
+it('stands in with a test that follows the state it last said, not the next one in its script', async () => {
+  const alerts = scriptedAlerts(['waiting', 'paired', 'gone'])
+  const { pairing } = await alerts.pair()
+  await alerts.state(pairing)
+  expect(await alerts.state(pairing)).toBe('paired')
+  expect(await alerts.test(pairing)).toBe(true)
 })

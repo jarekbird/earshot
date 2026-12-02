@@ -14,6 +14,7 @@ export const NAMES: Record<string, string> = {
   url: 'declare const url: string',
   myServer: 'declare const myServer: string',
   account: 'declare const account: { id: string }',
+  installation: 'declare const installation: string',
   secret: 'declare const secret: string',
   pcm: 'declare const pcm: Uint8Array',
   meter: `declare const meter: { add(pcm: Uint8Array, speaker: ${E}.Speaker): void }`,

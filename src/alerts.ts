@@ -166,7 +166,7 @@ class Place {
     if (!life || life.ended) return
     if (next.kind === 'paired' && !same(this.paired, next.pairing)) this.number = ++shownPairings
     this.shown = next
-    for (const watcher of [...this.#watchers]) watcher.redraw()
+    for (const watcher of [...this.#watchers]) if (this.#watchers.includes(watcher)) watcher.redraw()
   }
 
   #begin(): Lifetime | undefined {
@@ -187,8 +187,8 @@ class Place {
     return undefined
   }
 
-  #tell(id: string | null): void {
-    this.#told = this.#told.then(() => this.#heard()?.(id)).catch(() => {})
+  #tell(id: string | null, only?: Lifetime): void {
+    this.#told = this.#told.then(() => (only?.ended ? undefined : this.#heard()?.(id))).catch(() => {})
   }
 
   #commit(pairing: Pairing, savesBefore: number | null): Promise<boolean> {
@@ -224,7 +224,7 @@ class Place {
       } catch {
         return
       }
-      if (now && !same(now, pairing)) return
+      if (!same(now, pairing)) return
       await this.store.remove(this.where).catch(() => {})
       this.#saves++
       this.#tell(null)
@@ -327,7 +327,7 @@ class Place {
       }
       if (life.ended) return 'left' as const
       if (!same(now, found)) return 'moved' as const
-      if (state === 'paired') this.#tell(found.id)
+      if (state === 'paired') this.#tell(found.id, life)
       return 'held' as const
     })
     if (life.ended || still === 'left' || still === 'unread') return
@@ -353,11 +353,12 @@ class Place {
     if (this.unpairing || !same(this.paired, pairing)) return
     this.unpairing = pairing
     this.#attempt?.end()
+    const opening = this.#life
     try {
       await this.alerts.unpair(pairing)
     } catch {
       this.unpairing = null
-      if (this.#life && same(this.paired, pairing)) throw new Error(failed)
+      if (opening && !opening.ended && this.#life === opening && same(this.paired, pairing)) throw new Error(failed)
       return
     }
     await this.#forget(pairing)
@@ -465,6 +466,7 @@ export function scriptedAlerts(states: readonly PairingState[]): Alerts {
   const script = ++scripts
   const asked = new Map<string, number>()
   const revoked = new Set<string>()
+  const reported = new Map<string, PairingState>()
   let made = 0
   const at = (id: string) => (asked.has(id) ? (states[Math.min(asked.get(id)!, states.length - 1)] ?? 'gone') : 'gone')
   return {
@@ -479,6 +481,7 @@ export function scriptedAlerts(states: readonly PairingState[]): Alerts {
       if (revoked.has(id) || !asked.has(id)) return 'gone'
       const state = at(id)
       asked.set(id, asked.get(id)! + 1)
+      reported.set(id, state)
       return state
     },
     async drop({ id }) {
@@ -487,7 +490,7 @@ export function scriptedAlerts(states: readonly PairingState[]): Alerts {
       return 'dropped'
     },
     async test({ id }) {
-      return !revoked.has(id) && at(id) === 'paired'
+      return !revoked.has(id) && reported.get(id) === 'paired'
     },
     async unpair({ id }) {
       revoked.add(id)
