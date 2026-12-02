@@ -35,7 +35,7 @@ const asked = { id: 'pair_1', secret: 'the-pairing-secret', code: '12345678', ex
 
 it('asks for a pairing for the app it names, and gives the code with the pairing it belongs to', async () => {
   const { sent, cloud } = service(json(asked, 201))
-  expect(await cloud.pair()).toEqual({ pairing, code: '12345678', expiresAt: asked.expiresAt })
+  expect(await cloud.pair()).toEqual({ pairing, code: '12345678', display: '1234 5678', expiresAt: asked.expiresAt })
   expect(sent).toEqual([
     { method: 'POST', url: 'https://alerts.example/v1/pairings', key: null, body: { app: 'app_trader' }, redirect: 'manual' },
   ])
@@ -183,4 +183,12 @@ it('takes a pairing as removed only when the service says removed (E14)', async 
 
 it('names Earshot as the phone app a code is typed into', () => {
   expect(earshotCloud({ host: 'https://alerts.example', app: 'app_trader' }).phoneApp).toBe('Earshot')
+})
+
+it('takes only a public app id, and does not say back what it was given instead', () => {
+  const made = (app: string) => () => earshotCloud({ host: 'https://alerts.example', app, fetch: async () => json({}) })
+  expect(made('sk_server-key-marker')).toThrow("earshotCloud takes the app's public id")
+  expect(made('sk_server-key-marker')).not.toThrow(/marker/)
+  expect(made('app_x y')).toThrow('public id')
+  expect(made('app_trader')).not.toThrow()
 })

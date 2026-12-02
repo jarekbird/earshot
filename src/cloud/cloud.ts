@@ -13,6 +13,7 @@ const STATES: readonly unknown[] = ['waiting', 'paired', 'expired'] satisfies Pa
 const UNREAD = 'The alerts service did not answer as it should.'
 const UNREACHED = 'The alerts service could not be reached.'
 const ID = /^[\w-]{1,128}$/
+const APP = /^app_[\w-]{1,64}$/
 const SECRET = /^[\x21-\x7e]{1,1024}$/
 const usable = (id: unknown, secret: unknown): boolean =>
   typeof id === 'string' && ID.test(id) && typeof secret === 'string' && SECRET.test(secret)
@@ -29,6 +30,7 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
     sealed: 'Alerts carry a pairing secret, so their service is named with https.',
   })
   const base = `${service.origin}${service.pathname.replace(/\/+$/, '')}`
+  if (!APP.test(app)) throw new Error("earshotCloud takes the app's public id: app_ and letters, digits, _ or -.")
 
   const call = async (method: string, path: string, life: Lifetime | undefined, secret?: string, body?: unknown) => {
     const timeout = AbortSignal.timeout(TIMEOUT_MS)
@@ -76,7 +78,7 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
         !Number.isFinite(expiresAt)
       )
         throw new Error(UNREAD)
-      return { pairing: { id: id as string, secret: secret as string }, code, expiresAt }
+      return { pairing: { id: id as string, secret: secret as string }, code, display: `${code.slice(0, 4)} ${code.slice(4)}`, expiresAt }
     },
     async state(pairing, life) {
       if (!usable(pairing.id, pairing.secret)) return 'gone'

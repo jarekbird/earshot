@@ -734,14 +734,22 @@ first notification) and allowed it.
   removed a pairing. Each asking for a code is numbered. Writes to the store take turns, and a step that was left
   behind writes only where it still owns the place: a pairing is saved unless one from a later asking has been
   saved (that one is the wearer's newer choice, and the late one is unpaired), a pairing that replaces another in
-  the store unpairs the other, and a removal removes only the pairing it was for. A kept pairing is told to the app
-  only while the store still holds it. The app is told one change at a time, in the order they happened, and the
+  the store unpairs the other, and a removal removes only the pairing it was for. A pairing whose end the service
+  could not be told of is kept in the store beside the current one, with what is to become of it: one to unpair (a
+  pairing replaced or found too late) is unpaired once the service answers again, and a code left behind that could
+  not be dropped is asked after then, and taken up if a phone typed it and nothing else is paired, else unpaired.
+  So the glasses never lose the secret of a pairing that may still be live. A kept pairing is told to the app
+  only once the service says it is paired, and only while the store still holds it. The app is told one change at a time, in the order they happened, and the
   screen waits for what `changed` returns before the next; what it throws or rejects with is the app's, and changes
   nothing of the pairing. A step that cannot read the service's answer changes nothing at the service (E14), and an
   unpair counts only when the service says the pairing is removed.
-- **Each showing of the screen is its own.** The same screen may be opened over itself, as any screen may; each
-  showing keeps its own code and checks, and the one under goes on working when the one over it is left. A second
-  Unpair waits for the first. Every input is an
+- **One state for each store and key.** Every alerts screen on the same store, key and service, a screen opened
+  over itself or a new one made at each opening, shows one state, kept in one place with one code and one set of
+  checks. Its work starts with the first showing and ends with the last (E7). So a showing under another shows what
+  happened over it when it comes back. A pairing that turns out to have been made, by a code left behind or one
+  that ran out, is shown at once, and a newer code nobody typed is dropped. A second Unpair waits for the first, and
+  Unpair is offered for the pairing on show: one offered for a pairing that has since been replaced runs nothing
+  (E5). Every input is an
   action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
   nothing is paired, and Unpair asks first (E21).
 
