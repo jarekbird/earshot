@@ -13,6 +13,7 @@ export interface PairingCode {
   pairing: Pairing
   code: string
   display?: string
+  phoneAppAt?: string
   expiresAt: number
 }
 
@@ -32,6 +33,7 @@ export interface Alerts {
 export interface AlertsWords {
   title: string
   waiting: string | ((phoneApp: string) => string)
+  noPhoneApp: (phoneApp: string, at: string) => string
   asking: string
   paired: string
   expired: string
@@ -66,6 +68,7 @@ const LONGEST_WAIT_MS = 2 ** 31 - 1
 const KEY = 'earshot.alerts'
 const WORDS: Omit<AlertsWords, 'waiting'> = {
   title: 'Alerts',
+  noPhoneApp: (phoneApp, at) => `No ${phoneApp} yet? On your phone, open ${at}`,
   asking: 'Getting a code…',
   paired: 'Alerts from this app reach your phone, whatever is in front.',
   expired: 'The code ran out.',
@@ -448,7 +451,11 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
       case 'asking':
         return words.asking
       case 'waiting':
-        return `${waiting(shown.phoneApp)}\n${shown.code.display ?? shown.code.code}`
+        return [
+          waiting(shown.phoneApp),
+          shown.code.display ?? shown.code.code,
+          ...(shown.code.phoneAppAt ? [words.noPhoneApp(shown.phoneApp, shown.code.phoneAppAt)] : []),
+        ].join('\n')
       case 'paired':
         return shown.tested === undefined
           ? words.paired

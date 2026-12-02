@@ -15,8 +15,22 @@ const UNREACHED = 'The alerts service could not be reached.'
 const ID = /^[\w-]{1,128}$/
 const APP = /^app_[\w-]{1,64}$/
 const SECRET = /^[\x21-\x7e]{1,1024}$/
+const LONGEST_ADDRESS = 64
 const usable = (id: unknown, secret: unknown): boolean =>
   typeof id === 'string' && ID.test(id) && typeof secret === 'string' && SECRET.test(secret)
+
+function typed(address: unknown): string | null {
+  if (typeof address !== 'string' || /[?#]/.test(address)) return null
+  let url: URL
+  try {
+    url = new URL(address)
+  } catch {
+    return null
+  }
+  if (url.protocol !== 'https:' || url.username || url.password) return null
+  const at = `${url.host}${url.pathname.replace(/\/+$/, '')}`
+  return at.length <= LONGEST_ADDRESS ? at : null
+}
 
 class Refused extends Error {
   constructor(readonly status: number) {
@@ -72,16 +86,24 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
     service: `${base} ${app}`,
     phoneApp: 'Earshot',
     async pair(life) {
-      const { id, secret, code, expiresAt } = await call('POST', '/v1/pairings', life, undefined, { app })
+      const { id, secret, code, expiresAt, phoneAppAt } = await call('POST', '/v1/pairings', life, undefined, { app })
+      const at = phoneAppAt === undefined ? undefined : typed(phoneAppAt)
       if (
         !usable(id, secret) ||
         typeof code !== 'string' ||
         !/^\d{8}$/.test(code) ||
         typeof expiresAt !== 'number' ||
-        !Number.isFinite(expiresAt)
+        !Number.isFinite(expiresAt) ||
+        at === null
       )
         throw new Error(UNREAD)
-      return { pairing: { id: id as string, secret: secret as string }, code, display: `${code.slice(0, 4)} ${code.slice(4)}`, expiresAt }
+      return {
+        pairing: { id: id as string, secret: secret as string },
+        code,
+        display: `${code.slice(0, 4)} ${code.slice(4)}`,
+        ...(at === undefined ? {} : { phoneAppAt: at }),
+        expiresAt,
+      }
     },
     async state(pairing, life) {
       if (!usable(pairing.id, pairing.secret)) return 'gone'

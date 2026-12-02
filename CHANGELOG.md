@@ -6,6 +6,15 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.68 (2026-12-02)
+
+- The alerts screen tells a wearer who has no phone app yet where to get it, under the code, at the address the
+  service gives with each code: "No Earshot yet? On your phone, open" and the address. Earshot's phone app walks
+  the wearer through the rest, so an app needs no setup steps of its own for alerts. A code from an `Alerts` of the
+  app's own may carry that address too (`phoneAppAt`, as the wearer types it), and `noPhoneApp` in `words` changes
+  the line. `earshotCloud` refuses a code whose address is not `https`, has a query, a fragment, a name or a
+  password, or is over 64 characters as typed (E14).
+
 ## 0.0.67 (2026-12-01)
 
 - An installed Even Hub app has been reported to start each launch with its web storage empty. A store's first

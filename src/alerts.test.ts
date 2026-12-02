@@ -579,6 +579,35 @@ it('names the phone app of the service it was given, so another service’s wear
   expect(view?.kind === 'text' && view.body).toBe('Open Trailhead on your phone and type\n1234 5671')
 })
 
+it('tells a wearer who has no phone app yet where to get it, at the address the service gave with the code', async () => {
+  const { alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  const withAddress: Alerts = { ...alerts, pair: async life => ({ ...(await alerts.pair(life)), phoneAppAt: 'alerts.example/phone' }) }
+  router.open(alertsScreen({ alerts: withAddress, store: createStore([memoryPlace()]), redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe(
+    'Open Earshot on your phone and type\n1234 5671\nNo Earshot yet? On your phone, open alerts.example/phone',
+  )
+})
+
+it('says where to get the phone app in the words the app gave, with the phone app and its address', async () => {
+  const { alerts } = service()
+  const router = new Router({ home: { id: 'home' } })
+  const withAddress: Alerts = { ...alerts, pair: async life => ({ ...(await alerts.pair(life)), phoneAppAt: 'alerts.example' }) }
+  router.open(
+    alertsScreen({
+      alerts: withAddress,
+      store: createStore([memoryPlace()]),
+      redraw: () => {},
+      words: { waiting: 'Tape le code dans Earshot', noPhoneApp: (phoneApp, at) => `Pas encore ${phoneApp} ? Ouvre ${at}` },
+    }),
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe('Tape le code dans Earshot\n1234 5671\nPas encore Earshot ? Ouvre alerts.example')
+})
+
 it('says a code ran out at the very time the service gave, between two checks', async () => {
   const { world, open, shown, settle } = start()
   world.shortLived = true

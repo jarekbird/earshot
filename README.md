@@ -30,7 +30,7 @@ The design is in [`docs/design.md`](docs/design.md).
 Not on npm yet. Pin a tag from GitHub:
 
 ```sh
-npm install github:jarekbird/earshot#v0.0.67
+npm install github:jarekbird/earshot#v0.0.68
 ```
 
 npm builds it as it installs. Earshot is built and tested on Node 24, and asks for that or later.
@@ -40,7 +40,7 @@ npm builds it as it installs. Earshot is built and tested on Node 24, and asks f
 `example/` is a whole app that stands alone: a list of notes, a note to read, a screen of its own boxes, hold to talk and a screen that listens. Copy it out and make it yours.
 
 ```sh
-git clone --depth 1 --branch v0.0.67 https://github.com/jarekbird/earshot
+git clone --depth 1 --branch v0.0.68 https://github.com/jarekbird/earshot
 cp -r earshot/example my-app
 cd my-app
 npm install
@@ -524,7 +524,7 @@ const withMine = createStore([synced, webPlace()]) // for what may go to your se
 
 ## Alerts
 
-An app on the glasses runs only while it is open in front. To reach the wearer when it is not, your server sends an alert to their phone, and the phone shows it as an ordinary notification, which the glasses show whatever is in front. The wearer pairs once: your app shows a code, and they type it into Earshot, a web app on their phone.
+An app on the glasses runs only while it is open in front. To reach the wearer when it is not, your server sends an alert to their phone, and the phone shows it as an ordinary notification, which the glasses show whatever is in front. The wearer pairs once: your app shows a code, and they type it into Earshot, a web app on their phone. A wearer who has no Earshot yet is told on the same screen where to get it, and Earshot walks them through the rest, so your app needs no setup steps of its own.
 
 ```ts
 import { action, alertsScreen, createStore, earshotCloud, evenPlace, webPlace } from 'earshot'
@@ -575,10 +575,10 @@ HEADER
 - The answer to an alert says `sent: 1`, or `sent: 0` when no phone is paired or the phone is gone. An alert is at most 1,000 bytes of text, thirty a minute for one user. The service shows it under your app's name.
 - List the service's address in your app's `network` whitelist. Earshot holds no address of its own (E2).
 - The pairing's secret is kept in your store's places. `webPlace()` keeps it in the web view's storage, which every page of your app's origin can read, so serve your app from an origin of its own.
-- Once, on the phone: Earshot's notifications must be on, and the Even app must allow Earshot under its notifications. It lists Earshot only after Earshot's first notification, so Earshot's own test comes first.
+- Once, on the phone: Earshot's notifications must be on, and the Even app must allow Earshot under its notifications. It lists Earshot only after Earshot's first notification, so Earshot's own test comes first. Earshot's phone app says all this itself, and the alerts screen says where to get it, under the code, at the address the service gives with each code: `No Earshot yet? On your phone, open alerts.example.com`.
 - A service you bring in place of Earshot's must let the wearer see and end every pairing, as Earshot's phone app does, and keep one pairing of your app for each phone: the screen unpairs nothing on its own, and when an answer is lost it leaves the pairing to the phone rather than guess. A pairing's id is where alerts go, so it must never be given to another pairing, even after the first one ended: a server still holding an old id must reach nobody.
-- `Alerts` is an interface of five calls, the name of its service (a namespace: the screen hands a pairing kept under it to any transport of that name, so give a service of your own a name of its address and your app, as `earshotCloud` does), and the name of the phone app its codes are typed into (`phoneApp`, which the screen names). A code comes with the form to show it in, when the service has one (`display`), and a service may say how often a code is checked (`checkMs`, three seconds otherwise). `earshotCloud` takes your app's public id only, `app_` and the rest, and refuses anything else, such as a server key given by mistake, so an app can bring its own service. `scriptedAlerts(['waiting', 'paired'])` stands in for one in tests and demos (E4), under a name of its own, so a demo never touches a real pairing.
-- `words` changes the screen's words: what it shows, its actions' labels and hints, why one is blocked, and what the navigator is told of it. `waiting` may be a function of the phone app's name, `phoneApp => …`, so a translation still names the app that gave the code.
+- `Alerts` is an interface of five calls, the name of its service (a namespace: the screen hands a pairing kept under it to any transport of that name, so give a service of your own a name of its address and your app, as `earshotCloud` does), and the name of the phone app its codes are typed into (`phoneApp`, which the screen names). A code comes with the form to show it in, when the service has one (`display`), and with where to get the phone app, as the wearer types it (`phoneAppAt`, `alerts.example.com/phone`: no `https://`), and a service may say how often a code is checked (`checkMs`, three seconds otherwise). `earshotCloud` takes your app's public id only, `app_` and the rest, and refuses anything else, such as a server key given by mistake, so an app can bring its own service. `scriptedAlerts(['waiting', 'paired'])` stands in for one in tests and demos (E4), under a name of its own, so a demo never touches a real pairing.
+- `words` changes the screen's words: what it shows, its actions' labels and hints, why one is blocked, and what the navigator is told of it. `waiting` may be a function of the phone app's name, `phoneApp => …`, so a translation still names the app that gave the code. `noPhoneApp` is a function of that name and the address, `(phoneApp, at) => …`.
 
 ## Develop
 
