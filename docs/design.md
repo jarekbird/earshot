@@ -708,10 +708,11 @@ first notification) and allowed it.
   phone. So the glasses unpair nothing on their own: only the wearer's Unpair removes a pairing. Every rule that had
   the glasses unpair a pairing they judged stale could be raced into unpairing the live one (rounds 6 and 7).
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
-  with the name of its service (a namespace: the screen hands a pairing kept under it to any transport of that name,
-  so two transports share one only when each may use the other's pairings), the name of the phone app its codes are typed into (which the screen names), and
-  how often a code may be checked (`checkMs`, three seconds unless it says). A code may come with the form to show it
-  in (`display`). `drop` removes a pairing only while no phone has typed its code, in one step at the service, so a
+  with the name of its service, the name of the phone app its codes are typed into, and how often a code may be
+  checked (`checkMs`, three seconds unless it says). The service name is a namespace: the screen hands a pairing kept
+  under it to any transport of that name, so two transports share one only when each may use the other's pairings.
+  The code on show names the phone app of the service that gave it, whichever screen shows it. A code may come with
+  the form to show it in (`display`). `drop` removes a pairing only while no phone has typed its code, in one step at the service, so a
   code left behind can never take a pairing the phone just made with it. `earshotCloud` (`src/cloud`, the third
   folder that may open a connection) is the hosted service's; `scriptedAlerts` stands in for it in tests and demos
   (E4), as a service of its own each time, answering only for pairings it gave. The app names the service's address
@@ -738,7 +739,8 @@ first notification) and allowed it.
   | failed  | The alerts service did not answer      | asking, on New code                               |
 
   A screen with a kept pairing opens on paired and asks the service once whether the pairing is still there; only
-  when it says so is the app told the id again. A check that fails while waiting is let go: the next one may reach
+  when it says so, and only if nothing was saved or removed meanwhile and the store still holds it, is the app told
+  the id again. A store that cannot be read then ends the check: it is not taken for a pairing that moved. A check that fails while waiting is let go: the next one may reach
   the service. A code runs out at the very time the service gave, whether or not the service answers. Every input
   is an action in Even's menu (E3, E9); New code is blocked while a code is good, Send a test alert and Unpair while
   nothing is paired, and Unpair asks first (E21).
@@ -747,7 +749,8 @@ first notification) and allowed it.
   over itself or a new one made at each opening, shows one state, with one code and one set of checks. Its work
   starts with the first showing and ends with the last (E7). The app is told through the topmost open screen that
   has a `changed`, chosen when it is told; with screens open and none of them with a `changed`, nobody is told, and
-  with none open, the last that closed with one. So a showing under another shows what happened over it when it
+  with none open, the last that closed with one in the same opening (a run of showings with no gap), never one from
+  an opening that has ended. So a showing under another shows what happened over it when it
   comes back. Asking for a code, waiting for it and checking a kept pairing each end when the next begins. Writes
   to the store take turns. A pairing found late (a code left behind or run out, which the phone typed in time) is
   saved and shown at once, and a newer code nobody typed is dropped, but only when nothing was saved or removed

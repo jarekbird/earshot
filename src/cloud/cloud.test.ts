@@ -8,6 +8,7 @@ interface Sent {
   key: string | null
   body: unknown
   redirect: RequestRedirect | undefined
+  cache?: RequestCache
 }
 
 const json = (body: unknown, status = 200) =>
@@ -22,6 +23,7 @@ function service(...answers: Array<Response | Error>) {
       key: new Headers(init?.headers).get('authorization'),
       body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
       redirect: init?.redirect,
+      ...(init?.cache ? { cache: init.cache } : {}),
     })
     const answer = answers.shift() ?? json({})
     if (answer instanceof Error) throw answer
@@ -37,7 +39,14 @@ it('asks for a pairing for the app it names, and gives the code with the pairing
   const { sent, cloud } = service(json(asked, 201))
   expect(await cloud.pair()).toEqual({ pairing, code: '12345678', display: '1234 5678', expiresAt: asked.expiresAt })
   expect(sent).toEqual([
-    { method: 'POST', url: 'https://alerts.example/v1/pairings', key: null, body: { app: 'app_trader' }, redirect: 'manual' },
+    {
+      method: 'POST',
+      url: 'https://alerts.example/v1/pairings',
+      key: null,
+      body: { app: 'app_trader' },
+      redirect: 'manual',
+      cache: 'no-store',
+    },
   ])
 })
 
@@ -191,4 +200,13 @@ it('takes only a public app id, and does not say back what it was given instead'
   expect(made('sk_server-key-marker')).not.toThrow(/marker/)
   expect(made('app_x y')).toThrow('public id')
   expect(made('app_trader')).not.toThrow()
+})
+
+it('takes no answer from the browser’s cache, so a pairing removed on the phone is never read as paired', async () => {
+  const { sent, cloud } = service(json({ state: 'paired' }), json({ sent: 1 }), json({ state: 'dropped' }), json({ state: 'removed' }))
+  await cloud.state(pairing)
+  await cloud.test(pairing)
+  await cloud.drop(pairing)
+  await cloud.unpair(pairing)
+  expect(sent.map(call => call.cache)).toEqual(Array(4).fill('no-store'))
 })

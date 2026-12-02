@@ -1190,3 +1190,79 @@ it('takes a pairing that comes back under the same id with a new secret as anoth
   expect(await old.run()).toEqual({ done: false, why: 'blocked', say: 'Not paired yet' })
   expect(world.unpaired).toEqual([])
 })
+
+it('tells the app no id again from a check that waited while an unpair finished, even when the store could not forget', async () => {
+  const memory = createStore([memoryPlace()])
+  const forgetting = deferred<void>()
+  const store: Store = { ...memory, remove: () => forgetting.promise.then(() => Promise.reject(new Error('the store failed'))) }
+  const shared = service()
+  const first = start(shared, store)
+  first.open()
+  await first.settle()
+  shared.world.states.set('pair_1', 'paired')
+  await first.check()
+  const removal = deferred<void>()
+  shared.world.held.unpair = removal
+  const unpairing = first.run('unpair')
+  await first.settle()
+  first.router.back()
+  const asking = deferred<void>()
+  shared.world.held.state = asking
+  const second = start(shared, store)
+  second.open()
+  await second.settle()
+  removal.give()
+  await second.settle()
+  asking.give()
+  await second.settle()
+  forgetting.give()
+  await unpairing
+  await second.settle()
+  const heard = first.told.concat(second.told)
+  expect(heard.slice(heard.indexOf(null))).toEqual([null])
+})
+
+it('checks a kept pairing once when the store fails to read it a second time, instead of checking again and again', async () => {
+  const memory = createStore([memoryPlace()])
+  let reads = 0
+  const store: Store = {
+    ...memory,
+    get: async key => (++reads > 20 || reads % 2 === 0 ? Promise.reject(new Error('the store failed')) : memory.get(key)),
+  }
+  const { world, keep, open, settle } = start(undefined, store)
+  world.states.set('pair_9', 'paired')
+  await keep({ id: 'pair_9', secret: 'secret 9' })
+  open()
+  await settle()
+  await settle()
+  expect(world.checks).toBe(1)
+})
+
+it('hands late work to no callback of an earlier opening that has finished', async () => {
+  const { world, alerts } = service()
+  const store = createStore([memoryPlace()])
+  const heard: Array<string | null> = []
+  const router = new Router({ home: { id: 'home' } })
+  router.open(alertsScreen({ alerts, store, redraw: () => {}, changed: id => void heard.push(id) }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.back()
+  await vi.advanceTimersByTimeAsync(0)
+  router.open(alertsScreen({ alerts, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  world.states.set('pair_2', 'paired')
+  router.back()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(heard).toEqual([])
+})
+
+it('names the phone app of the service that gave the code on show, whichever screen shows it', async () => {
+  const { alerts } = service()
+  const store = createStore([memoryPlace()])
+  const router = new Router({ home: { id: 'home' } })
+  router.open(alertsScreen({ alerts: { ...alerts, phoneApp: 'Dispatch' }, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  router.open(alertsScreen({ alerts: { ...alerts, phoneApp: 'Other' }, store, redraw: () => {} }))
+  await vi.advanceTimersByTimeAsync(0)
+  const view = router.current.view?.()
+  expect(view?.kind === 'text' && view.body).toBe('Open Dispatch on your phone and type\n1234 5671')
+})

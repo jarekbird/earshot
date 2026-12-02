@@ -86,7 +86,7 @@ const WORDS: Omit<AlertsWords, 'waiting'> = {
 
 type Shown =
   | { kind: 'asking' }
-  | { kind: 'waiting'; code: PairingCode }
+  | { kind: 'waiting'; code: PairingCode; phoneApp: string }
   | { kind: 'paired'; pairing: Pairing; tested?: boolean }
   | { kind: 'expired' }
   | { kind: 'failed' }
@@ -144,6 +144,7 @@ class Place {
     if (watcher.changed) this.#changed = watcher.changed
     if (!this.#life) {
       this.#life = new Lifetime()
+      this.#changed = watcher.changed
       this.shown = { kind: 'asking' }
       void this.load().catch(() => {})
     }
@@ -231,7 +232,7 @@ class Place {
   }
 
   #waitFor(life: Lifetime, code: PairingCode, savesBefore: number): void {
-    this.#show(life, { kind: 'waiting', code })
+    this.#show(life, { kind: 'waiting', code, phoneApp: this.alerts.phoneApp })
     let settled = false
     let checking = false
     life.own(() => {
@@ -302,6 +303,7 @@ class Place {
     if (!pairing) return this.ask()
     this.#show(life, { kind: 'paired', pairing })
     if (life.ended) return
+    const savesBefore = this.#saves
     let state: PairingState
     try {
       state = await life.guard(this.alerts.state(pairing, life))
@@ -310,12 +312,20 @@ class Place {
     }
     const found = pairing
     const still = await this.#inTurn(async () => {
-      if (!same(kept(await this.store.get(this.where).catch(() => null)), found)) return false
+      if (life.ended) return 'left' as const
+      if (this.#saves !== savesBefore) return 'moved' as const
+      let now: Pairing | null
+      try {
+        now = kept(await this.store.get(this.where))
+      } catch {
+        return 'unread' as const
+      }
+      if (!same(now, found)) return 'moved' as const
       if (state === 'paired') this.#tell(found.id)
-      return true
+      return 'held' as const
     })
-    if (life.ended) return
-    if (!still) return this.load()
+    if (life.ended || still === 'left' || still === 'unread') return
+    if (still === 'moved') return this.load()
     if (state === 'paired') return
     await this.#forget(found)
     if (!life.ended) await this.ask()
@@ -362,7 +372,8 @@ function placeOf(store: Store, where: string, first: Watcher): Place {
 }
 
 export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words: given }: AlertsScreenOptions): Screen {
-  const words: AlertsWords = { ...WORDS, waiting: `Open ${alerts.phoneApp} on your phone and type`, ...given }
+  const words = { ...WORDS, ...given }
+  const waiting = (phoneApp: string) => given?.waiting ?? `Open ${phoneApp} on your phone and type`
   const place = placeOf(store, JSON.stringify([key, alerts.service]), { redraw, alerts, changed })
 
   const newCode = action({
@@ -418,7 +429,7 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
       case 'asking':
         return words.asking
       case 'waiting':
-        return `${words.waiting}\n${shown.code.display ?? shown.code.code}`
+        return `${waiting(shown.phoneApp)}\n${shown.code.display ?? shown.code.code}`
       case 'paired':
         return shown.tested === undefined ? words.paired : `${words.paired}\n${shown.tested ? words.tested : words.untested}`
       case 'expired':
