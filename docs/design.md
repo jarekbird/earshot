@@ -206,7 +206,9 @@ text and menu.
 
 What the simulator showed, which the code follows where it differs from Even's pages:
 
-- A text box takes 999 bytes, on a rebuild and on an update. Even's pages say 1,000 and 2,000 characters.
+- A text box takes 999 bytes, on a rebuild and on an update. Even's pages say 1,000 and 2,000 characters. So a
+  page of a text holds the rows that fit in those bytes, whole, and the wearer swipes to the rest: a page is never
+  cut short in the middle of a row.
 - It reports `foreground` when Even's menu opens and `background` when it closes, so Earshot keeps drawing through
   both and only reports them.
 - A second create is refused, so a reloaded web view takes its old page over with a rebuild.
@@ -777,18 +779,20 @@ first notification) and allowed it.
   can read, is not taken: neither proves who asks, so anyone who knew a wearer's id could pair their own phone with it
   and receive that wearer's alerts.
 - **The address is shown whole, on a row of its own, as the browser opens it.** The screen checks it (`shownAddress`),
-  whatever transport gave it, and shows host and path alone, without `https://`, on its own line after the words that
-  lead to it (`noPhoneApp`). It takes only `https://`, a host of letters, digits and `-` with a dot in it, and a path
-  of those and `.`, `_`, `~` and `/`, that the browser keeps as written: no port, no `:` past the scheme, no `%`, no
-  `..`, no query, fragment, name or password. So the lens draws every letter as it is (it draws a backtick as an
-  apostrophe, which turns a host into another), the text never reads as a link of another kind, as `tel:1234` would,
-  and `/phone` and `/phone/` stay two pages. It is at most 36 characters, which fits one row of the 576-pixel lens in
-  its widest letter, 16 pixels: so the lens never breaks it at a hyphen, and a notice hides it whole or not at all,
-  never leaving a part that reads as another address. An address it does not take is not shown, and the code still is.
-  `earshotCloud` refuses a code with such an address (E14), and Earshot Cloud refuses one at start, so the hosted
-  service never sends one. A code with no address is still a code: the screen shows the first two lines only, as
-  before. Without `https://` the wearer types the host alone, and the phone's browser opens it over `https`; the
-  hosted service is on `.dev`, which browsers open over `https` only.
+  whatever transport gave it, and shows it with its `https://` on its own line after the words that lead to it
+  (`noPhoneApp`), so the browser opens it over `https` whatever it does with an address typed without one. It takes
+  only `https://`, a host of letters, digits and `-` with a dot in it and maybe a port, and a path of those and `.`,
+  `_`, `~` and `/`, that the browser keeps as written: no `%`, no `..`, no query, fragment, name or password. So the
+  lens draws every letter as it is (it draws a backtick as an apostrophe, which turns a host into another), and
+  `/phone` and `/phone/` stay two pages. A port the scheme has anyway (`:443`) is left out. After `https://` it is at
+  most 32 characters, which fits one row of the 576-pixel lens in its widest letter, 16 pixels, after the 61 that
+  `https://` takes: so the lens never breaks it at a hyphen, and a notice hides it whole or not at all, never leaving
+  a part that reads as another address. Since a page of a text holds only whole rows within its bytes, the app's own
+  words, however long, cannot cut it either: they push it to the next page. An address the screen does not take is not
+  shown, and the code still is. `earshotCloud` refuses a code with such an address (E14), so a custom transport shows
+  the code without it where the hosted one shows the service's failure instead; Earshot Cloud refuses such an address
+  at start, so it never sends one. A code with no address is still a code: the screen shows the first two lines only,
+  as before. The hosted service's address was made short enough by naming its Worker `earshot`.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
   with the name of its service, the name of the phone app its codes are typed into, and how often a code may be
   checked (`checkMs`, three seconds unless it says). The service name is a namespace: the screen hands a pairing kept

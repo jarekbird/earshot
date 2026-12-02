@@ -223,12 +223,12 @@ describe('the example app in the real Even Hub simulator', () => {
     onTestFinished(() => sim.stop())
     await sim.shows('Earshot example', 60_000)
     await sim.pick('Alerts')
-    expect(await sim.shows('phone.example')).toEqual([
+    expect(await sim.shows('https://phone.example')).toEqual([
       'Alerts',
       'Open Earshot on your phone and type',
       '8765 4321',
       'First time? Get Earshot at',
-      'phone.example',
+      'https://phone.example',
     ])
     await sim.shows('Alerts from this app reach your phone')
     expect(asked).toEqual(['app_example'])

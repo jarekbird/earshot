@@ -133,6 +133,17 @@ describe('layoutText', () => {
     expect(by(grown.boxes, 'body').text.split('\n').at(-1)).toBe('Line 30')
   })
 
+  it('shows a page whole rows only, within the bytes the glasses take, and lets the wearer swipe down to the rest', () => {
+    const dense = [...Array.from({ length: 9 }, () => 'i'.repeat(115)), 'LAST']
+    const first = layoutText({ title: 'Note', body: dense.join('\n') })({ top: 0 })
+    const shown = by(first.boxes, 'body').text
+    expect(new TextEncoder().encode(shown).length).toBeLessThanOrEqual(999)
+    expect(shown.split('\n').every(line => line === 'i'.repeat(115))).toBe(true)
+    expect(first.scrolls).toBe(true)
+    const end = layoutText({ title: 'Note', body: dense.join('\n') })({ top: first.last })
+    expect(by(end.boxes, 'body').text.split('\n').at(-1)).toBe('LAST')
+  })
+
   it('asked to stay at its end, lets go of its oldest lines rather than its newest when they are too many bytes for the glasses', () => {
     const long = Array.from({ length: 12 }, () => 'i'.repeat(115)).join('\n')
     const { boxes } = layoutText({ body: `${long}\nLATEST`, end: true })({ top: 0 })

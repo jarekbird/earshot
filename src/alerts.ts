@@ -66,9 +66,9 @@ export interface AlertsScreenOptions {
 export const CHECK_MS = 3_000
 const LONGEST_WAIT_MS = 2 ** 31 - 1
 const KEY = 'earshot.alerts'
-// Fact: the lens is 576 pixels wide and its widest letter that an address may hold is 16.
-export const LONGEST_ADDRESS = 36
-const ADDRESS = /^https:\/\/((?:[a-z\d-]+\.)+[a-z\d-]+)(\/[\w.~/-]*)?$/i
+// Fact: the lens is 576 pixels wide, https:// takes 61 of them, and the widest letter an address may hold takes 16.
+export const LONGEST_ADDRESS = 32
+const ADDRESS = /^https:\/\/((?:[a-z\d-]+\.)+[a-z\d-]+(?::\d{1,5})?)(\/[\w.~/-]*)?$/i
 
 export function shownAddress(address: unknown): string | null {
   const parts = typeof address === 'string' ? ADDRESS.exec(address) : null
@@ -81,8 +81,8 @@ export function shownAddress(address: unknown): string | null {
     return null
   }
   if (url.pathname !== path) return null
-  const shown = `${url.hostname}${path === '/' ? '' : path}`
-  return shown.length <= LONGEST_ADDRESS ? shown : null
+  const rest = path === '/' ? '' : path
+  return `${url.host}${rest}`.length <= LONGEST_ADDRESS ? `${url.origin}${rest}` : null
 }
 const WORDS: Omit<AlertsWords, 'waiting' | 'noPhoneApp'> = {
   title: 'Alerts',

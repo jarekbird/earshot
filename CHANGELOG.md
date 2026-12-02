@@ -9,12 +9,15 @@ each version's commits say: they name what a version added, and may miss a chang
 ## 0.0.68 (2026-12-02)
 
 - The alerts screen tells a wearer who has no phone app yet where to get it, under the code, when the service gives
-  its phone app's address with the code (`phoneAppAt`): "No Earshot yet? On your phone, open", and the address on a
-  row of its own, without `https://`. Earshot's phone app walks the wearer through the rest, so an app needs no setup
+  its phone app's address with the code (`phoneAppAt`): "No Earshot yet? On your phone, open", and the address with
+  its `https://` on a row of its own. Earshot's phone app walks the wearer through the rest, so an app needs no setup
   steps of its own for alerts. A code from an `Alerts` of the app's own may carry the address too, and `noPhoneApp` in
   `words` changes the words before it. The screen shows only an address that fits one row and that the lens draws as
-  the browser opens it: `https://`, a host with a dot, a path of letters, digits and `-._~/`, no port, at most 36
-  characters without `https://`. `earshotCloud` refuses a code with any other address (E14).
+  the browser opens it: `https://`, a host with a dot and maybe a port, a path of letters, digits and `-._~/`, at most
+  32 characters after `https://`. `earshotCloud` refuses a code with any other address (E14).
+- A page of a text now holds only the rows that fit in the 999 bytes a text box takes, whole, and the wearer swipes to
+  the rest. Before, a page of many bytes, as in a script of three bytes a letter, was cut where the bytes ran out, and
+  what followed on that page could not be reached.
 - **An app must** add `noPhoneApp`, the words before the address or a function of the phone app's name, to a whole
   `AlertsWords` it declares. An app that translates the alerts screen must add it too, or those words show in English
   under its own. A word passed as `undefined` now keeps Earshot's own, as an absent one does.
