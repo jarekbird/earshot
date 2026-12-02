@@ -56,13 +56,22 @@ it('asks for a pairing for the app it names, and gives the code with the pairing
   ])
 })
 
-it('gives the address of the phone app the service names with a code, as a wearer would type it', async () => {
+it('gives the address of the phone app the service names with a code, with its https and its path as given', async () => {
   const { cloud } = service(
     json({ ...asked, phoneAppAt: 'https://alerts.example/' }, 201),
     json({ ...asked, phoneAppAt: 'https://Phone.Example/earshot/' }, 201),
+    json({ ...asked, phoneAppAt: 'https://phone.example/earshot' }, 201),
+    json({ ...asked, phoneAppAt: 'https://tel:1234/' }, 201),
   )
-  expect((await cloud.pair()).phoneAppAt).toBe('alerts.example')
-  expect((await cloud.pair()).phoneAppAt).toBe('phone.example/earshot')
+  expect((await cloud.pair()).phoneAppAt).toBe('https://alerts.example')
+  expect((await cloud.pair()).phoneAppAt).toBe('https://phone.example/earshot/')
+  expect((await cloud.pair()).phoneAppAt).toBe('https://phone.example/earshot')
+  expect((await cloud.pair()).phoneAppAt).toBe('https://tel:1234')
+})
+
+it('takes a code with no phone app address, as from a service that names none, and gives none', async () => {
+  const { cloud } = service(json(asked, 201))
+  expect(await cloud.pair()).not.toHaveProperty('phoneAppAt')
 })
 
 it('takes no phone app address that is not one a wearer can safely open from the lens (E14)', async () => {
@@ -75,7 +84,7 @@ it('takes no phone app address that is not one a wearer can safely open from the
     'https://alerts.example/#start',
     'https://alerts.example/?',
     'not an address',
-    `https://alerts.example/${'a'.repeat(100)}`,
+    `https://alerts.example/${'a'.repeat(42)}`,
   ]
   const { cloud } = service(...wrong.map(phoneAppAt => json({ ...asked, phoneAppAt }, 201)))
   for (const _ of wrong) await expect(cloud.pair()).rejects.toThrow('did not answer')

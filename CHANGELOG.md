@@ -8,12 +8,14 @@ each version's commits say: they name what a version added, and may miss a chang
 
 ## 0.0.68 (2026-12-02)
 
-- The alerts screen tells a wearer who has no phone app yet where to get it, under the code, at the address the
-  service gives with each code: "No Earshot yet? On your phone, open" and the address. Earshot's phone app walks
-  the wearer through the rest, so an app needs no setup steps of its own for alerts. A code from an `Alerts` of the
-  app's own may carry that address too (`phoneAppAt`, as the wearer types it), and `noPhoneApp` in `words` changes
-  the line. `earshotCloud` refuses a code whose address is not `https`, has a query, a fragment, a name or a
-  password, or is over 64 characters as typed (E14).
+- The alerts screen tells a wearer who has no phone app yet where to get it, under the code, when the service gives
+  its phone app's address with the code: "No Earshot yet? On your phone, open" and the address, with its
+  `https://`. Earshot's phone app walks the wearer through the rest, so an app needs no setup steps of its own for
+  alerts. A code from an `Alerts` of the app's own may carry that address too (`phoneAppAt`, as shown to the
+  wearer), and `noPhoneApp` in `words` changes the line. `earshotCloud` refuses a code whose address is not
+  `https`, has a query, a fragment, a name or a password, or is over 64 characters as shown (E14).
+- **An app must** add `noPhoneApp`, a function of the phone app's name and its address, to a whole `AlertsWords`
+  it declares. Words passed to `alertsScreen` as a part of `AlertsWords` need nothing.
 
 ## 0.0.67 (2026-12-01)
 

@@ -28,7 +28,7 @@ function typed(address: unknown): string | null {
     return null
   }
   if (url.protocol !== 'https:' || url.username || url.password) return null
-  const at = `${url.host}${url.pathname.replace(/\/+$/, '')}`
+  const at = `${url.origin}${url.pathname === '/' ? '' : url.pathname}`
   return at.length <= LONGEST_ADDRESS ? at : null
 }
 

@@ -769,13 +769,18 @@ first notification) and allowed it.
   phone. So the glasses unpair nothing on their own: only the wearer's Unpair removes a pairing. Every rule that had
   the glasses unpair a pairing they judged stale could be raced into unpairing the live one (rounds 6 and 7).
 - **Setting up the phone is Earshot's, not each app's.** A wearer who has never used the phone app is told where
-  to get it on the screen that shows the code, under the code: the service names its phone app's address with each
-  code (`phoneAppAt`, as the wearer types it, with no `https://`), and the phone app walks the rest, from the Home
+  to get it on the screen that shows the code, under the code: the service names its phone app's address with a
+  code (`phoneAppAt`), and the phone app walks the rest, from the Home
   Screen to the Even app's notification list. So an app adds the alerts screen and writes no setup steps of its
   own. The address comes from the service, not from the app's build, so a new address for the phone app reaches
   every app without one rebuilding. The way considered to have no code at all, pairing by the Even user's id or
   the glasses' serial number that every app can read, is not taken: neither proves who asks, so anyone who knew a
-  wearer's id could pair their own phone with it and receive that wearer's alerts.
+  wearer's id could pair their own phone with it and receive that wearer's alerts. The address is shown with its
+  `https://`, so it never reads as a link of another kind (`https://tel:1234/` without it reads `tel:1234`), and
+  with its path as the service gave it, since `/phone` and `/phone/` can be two pages; only the `/` of an address
+  that is a host alone is dropped. A code with no address is still a code: the screen then shows the first two
+  lines only, as before. Earshot Cloud refuses at start a phone app address Earshot would refuse in an answer, so
+  the hosted service never sends one that blocks pairing.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
   with the name of its service, the name of the phone app its codes are typed into, and how often a code may be
   checked (`checkMs`, three seconds unless it says). The service name is a namespace: the screen hands a pairing kept
@@ -794,7 +799,7 @@ first notification) and allowed it.
 - **What the service answers is read in full or not at all (E14).** A state it does not name, a code that is not
   eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, a time that never
   comes, a phone app address that is not `https`, has a query, a fragment, a name or a password, or is over 64
-  characters as typed, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
+  characters as shown, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
   one read back from a store, is sent nowhere, and its state is `gone`. A request that cannot be made fails with the
   transport's own words, and carries nothing of the failure, which may hold the secret. An answer the screen could
   not read leaves what happened at the service unknown, so the screen acts on none: it removes nothing and tells the
