@@ -1,0 +1,440 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createLog, kind, type Log } from './log.js'
+import { SEND_MS, SHARE_EVERY_MS, type LogTransport } from './logShare.js'
+import type { EvenStorage } from './store.js'
+
+const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
+const SHARE_KEY = 'earshot.log.share'
+const SEEDS = [1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1007, 1021, 1032, 1187, 1597, 2431, 2584, 4181, 6765, 10946]
+const RANDOM_RUNS = 400
+const STEPS = 80
+
+type Answer = number | 'throw' | 'never'
+const ANSWERS: Record<string, readonly Answer[]> = {
+  good: [204],
+  mixed: [204, 204, 204, 429, 500, 400, 'throw', 'never'],
+  down: [429, 500, 503, 'throw', 'never'],
+}
+
+function random(seed: number) {
+  let a = seed >>> 0
+  const next = () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296
+  }
+  const int = (below: number) => Math.floor(next() * below)
+  const pick = <T>(of: readonly T[]): T => of[int(of.length)]
+  return { next, int, pick }
+}
+
+interface Faults {
+  failReads: number
+  refuseWrites: number
+  throwWrites: number
+  delay: number
+}
+
+class Disk {
+  dead = false
+  busy = 0
+  #tail: Promise<unknown> = Promise.resolve()
+  readonly storage: EvenStorage
+
+  constructor(
+    readonly items: Map<string, string>,
+    readonly faults: Faults,
+    readonly faulted: (write: boolean) => void,
+    readonly chance: () => number,
+  ) {
+    this.storage = {
+      getLocalStorage: key =>
+        this.#queue(() => {
+          if (this.dead) throw new Error('The phone is gone.')
+          if (this.chance() < this.faults.failReads) {
+            this.faulted(false)
+            throw new Error('The read failed.')
+          }
+          return this.items.get(key) ?? ''
+        }),
+      setLocalStorage: (key, value) =>
+        this.#queue(() => {
+          if (this.dead) throw new Error('The phone is gone.')
+          if (this.chance() < this.faults.throwWrites) {
+            this.faulted(true)
+            throw new Error('The write failed.')
+          }
+          if (this.chance() < this.faults.refuseWrites) {
+            this.faulted(true)
+            return false
+          }
+          this.items.set(key, value)
+          return true
+        }),
+    }
+  }
+
+  #queue<T>(op: () => T): Promise<T> {
+    this.busy++
+    const delay = this.faults.delay
+    const run = this.#tail.then(async () => {
+      if (delay) await new Promise(done => setTimeout(done, delay))
+      return op()
+    })
+    this.#tail = run.catch(() => {})
+    void run.then(
+      () => this.busy--,
+      () => this.busy--,
+    )
+    return run
+  }
+}
+
+class FakePage extends EventTarget {
+  visibilityState = 'visible'
+  onLine = true
+}
+
+interface Marker {
+  m: number
+  at: number
+}
+
+interface Instance {
+  id: number
+  log: Log<typeof kinds>
+  disk: Disk
+  createdAt: number
+  wanted: boolean
+  ended: boolean
+  endedAt: number
+  writeFaulted: boolean
+  calls: Call[]
+}
+
+interface Call {
+  on: boolean
+  at: number
+  inst: Instance
+  prev: Call | undefined
+  installOnDisk: boolean
+  outcome: 'pending' | 'fulfilled' | 'rejected'
+  fulfilledAt: number
+}
+
+interface Send {
+  at: number
+  inst: Instance
+  install: string
+  markers: number[]
+  step: number
+  wanted: boolean
+  ended: boolean
+  answer: Answer | 'aborted' | null
+  answeredAt: number
+}
+
+async function run(seed: number): Promise<void> {
+  {
+    const r = random(seed)
+    const steps: string[] = []
+    let clock = 0
+    let step = 0
+    let marks = 0
+    let everFaulted = false
+    let answers = ANSWERS.good
+    const faulty = r.next() < 0.5
+    const markers: Marker[] = []
+    const calls: Call[] = []
+    const sends: Send[] = []
+    const breaks: number[] = []
+    const instances: Instance[] = []
+    const faults: Faults = { failReads: 0, refuseWrites: 0, throwWrites: 0, delay: 0 }
+    const page = new FakePage()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-02T12:00:00Z'))
+    vi.stubGlobal('window', page)
+    vi.stubGlobal('document', page)
+    vi.stubGlobal('navigator', page)
+    const fail = (why: string) => {
+      throw new Error(`seed ${seed}: ${why}\nsteps:\n${steps.map((s, i) => `  ${i}: ${s}`).join('\n')}`)
+    }
+    const flush = () => vi.advanceTimersByTimeAsync(0)
+    let live: Instance
+
+    const transport = (inst: () => Instance): LogTransport => ({
+      destination: 'relay',
+      send(install, lines, signal) {
+        const me = inst()
+        const sent: Send = {
+          at: ++clock,
+          inst: me,
+          install,
+          markers: lines.flatMap(line => {
+            const e = JSON.parse(line) as { k: string; d: { m: number } }
+            return e.k === 'fuzz.mark' ? [e.d.m] : []
+          }),
+          step,
+          wanted: me.wanted,
+          ended: me.ended,
+          answer: null,
+          answeredAt: 0,
+        }
+        sends.push(sent)
+        const answer = r.pick(answers)
+        return new Promise<number>((resolve, reject) => {
+          const aborted = () => {
+            if (sent.answer !== null) return
+            sent.answer = 'aborted'
+            clearTimeout(timer)
+            reject(new Error('The request was aborted.'))
+          }
+          signal.addEventListener('abort', aborted)
+          const timer =
+            answer === 'never'
+              ? undefined
+              : setTimeout(() => {
+                  if (sent.answer !== null) return
+                  sent.answer = answer
+                  sent.answeredAt = ++clock
+                  if (answer === 'throw') reject(new TypeError('Failed to fetch'))
+                  else resolve(answer)
+                }, r.int(80))
+        })
+      },
+    })
+
+    const launch = (disk: Disk) => {
+      const inst = {} as Instance
+      const log = createLog({ version: '1', storage: disk.storage, kinds, preset: 'development', share: transport(() => inst) })
+      Object.assign(inst, {
+        id: instances.length,
+        log,
+        disk,
+        createdAt: ++clock,
+        wanted: false,
+        ended: false,
+        endedAt: Infinity,
+        writeFaulted: false,
+        calls: [],
+      })
+      instances.push(inst)
+      return inst
+    }
+
+    const faulted = (write: boolean) => {
+      everFaulted = true
+      if (write && live && !live.ended) live.writeFaulted = true
+    }
+
+    const share = (inst: Instance, on: boolean) => {
+      const prev = inst.calls.at(-1)
+      const call: Call = {
+        on,
+        at: ++clock,
+        inst,
+        prev,
+        installOnDisk: /install/.test(inst.disk.items.get(SHARE_KEY) ?? ''),
+        outcome: 'pending',
+        fulfilledAt: 0,
+      }
+      inst.calls.push(call)
+      calls.push(call)
+      inst.wanted = on
+      const doing = inst.log.sharing(on)
+      doing.then(
+        () => {
+          call.outcome = 'fulfilled'
+          call.fulfilledAt = ++clock
+        },
+        () => void (call.outcome = 'rejected'),
+      )
+      return { call, doing }
+    }
+
+    const until = async (done: () => boolean, ms = 100, tries = 400) => {
+      for (let i = 0; i < tries && !done(); i++) await vi.advanceTimersByTimeAsync(ms)
+    }
+
+    const drain = async (disk: Disk) => {
+      for (let quiet = 0, i = 0; quiet < 5 && i < 600; i++) {
+        await vi.advanceTimersByTimeAsync(1_000)
+        quiet = disk.busy === 0 ? quiet + 1 : 0
+      }
+      if (disk.busy) fail('the storage never went quiet after the log ended')
+    }
+
+    const end = (inst: Instance) => {
+      inst.ended = true
+      inst.endedAt = ++clock
+      inst.log.end()
+    }
+
+    const relaunch = async () => {
+      const was = live
+      end(was)
+      await drain(was.disk)
+      if (was.writeFaulted) breaks.push(clock)
+      live = launch(was.disk)
+    }
+
+    live = launch(new Disk(new Map(), faults, faulted, r.next))
+    try {
+      try {
+        await play()
+      } catch (error) {
+        if (error instanceof Error && error.message.startsWith(`seed ${seed}: `)) throw error
+        fail(`threw ${error instanceof Error ? error.stack : String(error)}`)
+      }
+    } finally {
+      for (const inst of instances) if (!inst.ended) end(inst)
+      vi.clearAllTimers()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+
+    async function play(): Promise<void> {
+      for (step = 0; step < STEPS; step++) {
+        const roll = r.int(100)
+        if (roll < 22) {
+          const m = ++marks
+          markers.push({ m, at: ++clock })
+          live.log.add('fuzz.mark', { m })
+          steps.push(`mark ${m}`)
+        } else if (roll < 30) {
+          steps.push('sharing(true)')
+          share(live, true)
+        } else if (roll < 37) {
+          const awaited = r.next() < 0.5
+          steps.push(`sharing(false)${awaited ? ' awaited' : ''}`)
+          const { call, doing } = share(live, false)
+          doing.catch(() => {})
+          if (awaited) await until(() => call.outcome !== 'pending', 50)
+        } else if (roll < 52) {
+          const ms = r.pick([0, 10, 100, 1_000, 5_000, SEND_MS, SHARE_EVERY_MS])
+          steps.push(`advance ${ms} ms`)
+          await vi.advanceTimersByTimeAsync(ms)
+        } else if (roll < 54) {
+          steps.push('online')
+          page.dispatchEvent(new Event('online'))
+        } else if (roll < 56) {
+          steps.push('pagehide')
+          page.dispatchEvent(new Event('pagehide'))
+        } else if (roll < 60) {
+          steps.push('end, then relaunch')
+          await relaunch()
+        } else if (roll < 64) {
+          steps.push('crash, then relaunch from what storage held')
+          const was = live
+          const held = new Map(was.disk.items)
+          was.disk.dead = true
+          breaks.push(++clock)
+          end(was)
+          live = launch(new Disk(held, faults, faulted, r.next))
+        } else if (roll < 74) {
+          const which = r.pick(faulty ? (['failReads', 'refuseWrites', 'throwWrites', 'delay'] as const) : (['delay'] as const))
+          faults[which] = which === 'delay' ? r.pick([0, 0, 50, 1_500]) : r.pick([0, 0, 0.3, 1])
+          steps.push(`storage ${which} ${String(faults[which])}`)
+        } else if (roll < 79) {
+          const name = r.pick(Object.keys(ANSWERS))
+          answers = ANSWERS[name]
+          steps.push(`answers ${name}`)
+        } else if (roll < 89) {
+          const calls = Array.from({ length: 2 + r.int(3) }, () => r.next() < 0.5)
+          const ending = r.next() < 0.3
+          steps.push(`burst: ${calls.map(on => `sharing(${on})`).join(', ')}${ending ? ', then end and relaunch' : ''}`)
+          for (const on of calls) share(live, on).doing.catch(() => {})
+          if (ending) await relaunch()
+        } else if (roll < 93) {
+          const ms = (r.next() < 0.5 ? -1 : 1) * r.pick([60_000, 3_600_000, 6 * 3_600_000])
+          steps.push(`clock ${ms > 0 ? '+' : ''}${ms} ms`)
+          vi.setSystemTime(Date.now() + ms)
+        } else {
+          const on = r.next() < 0.5
+          steps.push(`a status listener calls sharing(${on}) at its next notice`)
+          const inst = live
+          const stop = inst.log.onShareChange(() => {
+            stop()
+            if (!inst.ended) share(inst, on).doing.catch(() => {})
+          })
+        }
+        await flush()
+      }
+
+      steps.push('heal: storage takes everything, the relay answers 204, sharing(true)')
+      faults.failReads = faults.refuseWrites = faults.throwWrites = faults.delay = 0
+      answers = ANSWERS.good
+      share(live, true)
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+        page.dispatchEvent(new Event('online'))
+        await vi.advanceTimersByTimeAsync(SEND_MS)
+      }
+      const kept = new Set(live.log.entries().flatMap(e => (e.k === 'fuzz.mark' ? [e.d.m as number] : [])))
+      const final = live
+      end(final)
+      await drain(final.disk)
+
+      const pending = calls.filter(call => call.outcome === 'pending')
+      if (pending.length) fail(`${pending.length} sharing() calls never settled`)
+
+      const effective = (call: Call) => {
+        if (!call.prev) return call.installOnDisk
+        return call.prev.on || call.prev.outcome === 'rejected'
+      }
+      for (const off of calls.filter(call => !call.on && effective(call))) {
+        const before = new Set(markers.filter(m => m.at < off.at).map(m => m.m))
+        const bound = (inst: Instance) =>
+          inst === off.inst ||
+          off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.createdAt)
+        for (const sent of sends.filter(s => s.at > off.at && bound(s.inst))) {
+          const leaked = sent.markers.filter(m => before.has(m))
+          if (leaked.length)
+            fail(
+              `I1: markers ${leaked.join(', ')} logged before sharing(false) of launch ${off.inst.id} were sent after it, at step ${sent.step}`,
+            )
+        }
+      }
+
+      for (const sent of sends) {
+        if (sent.ended) fail(`I2: launch ${sent.inst.id} sent after its end, at step ${sent.step}`)
+        if (!sent.wanted) fail(`I2: launch ${sent.inst.id} sent while sharing was off, at step ${sent.step}`)
+      }
+
+      for (const [i, first] of sends.entries()) {
+        if (typeof first.answer !== 'number' || first.answer < 200 || first.answer >= 300) continue
+        for (const again of sends.slice(i + 1)) {
+          if (again.at < first.answeredAt || breaks.some(at => at > first.answeredAt && at < again.at)) continue
+          const twice = again.markers.filter(m => first.markers.includes(m))
+          if (twice.length) fail(`I3: markers ${twice.join(', ')} taken at step ${first.step} were sent again at step ${again.step}`)
+        }
+      }
+
+      if (!everFaulted) {
+        const lastOff = Math.max(0, ...calls.filter(call => !call.on).map(call => call.at))
+        const settled = new Set(sends.filter(s => s.answer === 204 || s.answer === 400).flatMap(s => s.markers))
+        const lost = markers.filter(m => m.at > lastOff && kept.has(m.m) && !settled.has(m.m)).map(m => m.m)
+        if (lost.length) fail(`I4: markers ${lost.join(', ')} logged after the last sharing(false) never reached the relay`)
+      }
+    }
+  }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('sharing under random interleavings of calls, faults, crashes and clocks', () => {
+  it.each(SEEDS)('keeps its promises for seed %i', async seed => {
+    await run(seed)
+  })
+
+  it(`keeps its promises for ${RANDOM_RUNS} random seeds`, async () => {
+    const start = Math.floor(Math.random() * 2 ** 31)
+    for (let i = 0; i < RANDOM_RUNS; i++) await run(start + i)
+    expect(RANDOM_RUNS).toBeGreaterThan(0)
+  }, 60_000)
+})

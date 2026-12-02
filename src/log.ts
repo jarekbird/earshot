@@ -1,5 +1,5 @@
 import { Lifetime } from './lifetime.js'
-import { LogShare, SHARE_EVERY_MS, type LogTransport, type Share, type ShareState } from './logShare.js'
+import { LogShare, SHARE_EVERY_MS, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
 import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
 
 declare const scrubbed: unique symbol
@@ -293,6 +293,7 @@ export interface LogOptions<K extends Kinds> {
   groups?: Partial<Record<string, Detail>>
   maxEvents?: number
   maxDays?: number
+  share?: LogTransport
 }
 
 type Fields<K, N extends Name<K>> = FieldsOf<All<K>[N]>
@@ -303,7 +304,9 @@ export interface Log<K extends Kinds = {}> {
   changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void
   entries(): readonly LogEvent[]
   bundle(): Promise<string>
-  share(transport: LogTransport): Share
+  sharing(on: boolean): Promise<void>
+  readonly shareStatus: ShareStatus
+  onShareChange(listen: () => void): () => void
   end(): void
 }
 
@@ -369,7 +372,7 @@ const isEvent = (value: unknown): value is LogEvent => {
   )
 }
 
-function parseLines(text: string | null): LogEvent[] {
+function parseLines(text: string | null | undefined): LogEvent[] {
   if (!text) return []
   return text.split('\n').flatMap(line => {
     try {
@@ -456,10 +459,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   #away = false
   #wasAway = false
   #online: EventTarget | null = null
-  readonly #shares = new Set<LogShare>()
-  #retiring = 0
+  #share: LogShare | null = null
   #forcing = false
-  readonly #forgetting: { now: Promise<void> | null; owed: string | null } = { now: null, owed: null }
 
   constructor(options: LogOptions<K>) {
     this.preset = options.preset ?? 'production'
@@ -482,6 +483,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#add('app.boot', { v: this.#version, preset: this.preset })
     this.loaded = this.preset === 'test' ? this.#boot([], null) : this.#load()
     this.#watch(defaultPage())
+    if (options.share && this.preset !== 'test') this.#share = this.#sharer(options.share)
     this.#life.interval(() => this.#tick(), TICK_MS)
     this.#life.interval(() => this.#counts(), COUNTS_MS)
   }
@@ -524,42 +526,35 @@ class EventLog<K extends Kinds> implements Log<K> {
     return [head, ...this.entries()].map(e => JSON.stringify(e)).join('\n')
   }
 
-  share(transport: LogTransport): Share {
+  sharing(on: boolean): Promise<void> {
+    return this.#share?.sharing(on) ?? Promise.resolve()
+  }
+
+  get shareStatus(): ShareStatus {
+    return this.#share?.status ?? { on: false, sentAt: null, problem: null }
+  }
+
+  onShareChange(listen: () => void): () => void {
+    return this.#share?.onChange(listen) ?? (() => {})
+  }
+
+  #sharer(transport: LogTransport): LogShare {
     const said = (state: ShareState, status?: number, error?: unknown) =>
       this.#add('log.share', { state, ...(error === undefined ? {} : failureOf(error)), ...(status === undefined ? {} : { status }) })
-    const share = new LogShare(
+    return new LogShare(
       transport,
       this.#store,
       {
         entries: () => this.entries(),
         said,
-        loaded: this.loaded,
-        quiet: () => this.#whenQuiet(),
+        loaded: () => this.loaded,
         order: (event: LogEvent) => this.#orders.get(event) ?? 0,
         session: this.session,
         seq: () => this.#seq,
       },
       this.#online,
       SHARE_EVERY_MS,
-      this.preset === 'test',
-      this.#forgetting,
     )
-    if (this.#closing || this.#life.ended || this.#retiring > 0) {
-      share.retire()
-      return share
-    }
-    const before = [...this.#shares]
-    this.#shares.add(share)
-    this.#retiring++
-    try {
-      for (const old of before) {
-        this.#shares.delete(old)
-        old.retire()
-      }
-    } finally {
-      this.#retiring--
-    }
-    return share
   }
 
   #whenQuiet(): Promise<void> {
@@ -576,8 +571,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   end(): void {
     this.#closed = true
     this.#closing = true
-    this.#retiring++
-    for (const share of this.#shares) share.retire()
+    this.#share?.end()
     this.#tick()
   }
 
@@ -641,10 +635,10 @@ class EventLog<K extends Kinds> implements Log<K> {
   async #load(): Promise<void> {
     const keys = Array.from({ length: this.#segments }, (_, i) => `${SEGMENT_KEY}${i}`)
     const [read, alive, ring, shared] = await Promise.all([
-      Promise.all(keys.map(key => this.#store.get(key).catch(() => null))),
+      Promise.all(keys.map(key => this.#store.get(key).catch(() => undefined))),
       this.#store.get(ALIVE_KEY).catch(() => null),
       this.#store.get(RING_KEY).catch(() => null),
-      this.#store.get(SHARE_KEY).catch(() => null),
+      this.#store.get(SHARE_KEY).catch(() => undefined),
     ])
     const was = Number(ring) || 0
     for (let i = this.#segments; i < was; i++) this.#dirty.set(i, '')
@@ -672,8 +666,12 @@ class EventLog<K extends Kinds> implements Log<K> {
     const segments = texts.map(parseLines)
     const aliveG = Number((alive ?? '').split(':')[2])
     this.#g =
-      Math.max(Number.isInteger(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0), ...sentOrders(shared)) +
-      LAUNCH_GAP
+      Math.max(
+        Number.isInteger(aliveG) ? aliveG : 0,
+        ...segments.flat().map(e => (e as { g?: number }).g ?? 0),
+        ...sentOrders(shared ?? null),
+      ) + LAUNCH_GAP
+    if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)))
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {

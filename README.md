@@ -577,19 +577,21 @@ What Earshot's own events hold, for your privacy text: when the app came to the 
 
 ### Share it with the developer
 
-Off until the wearer turns it on. Give them a switch: an action on the glasses, or a setting on the phone.
+Off until the wearer turns it on. Give the log its transport when you make it, and the wearer a switch: an action on the glasses, or a setting on the phone.
 
 ```ts
-import { relayLogs } from 'earshot'
+import { createLog, relayLogs } from 'earshot'
 
-const share = log.share(relayLogs({ host: 'https://relay.example.com', secret }))
-share.start() // when they turn it on
-share.forget() // when they turn it off: stops at once, also a batch on its way, and drops the install id
-share.status // { sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show
-share.onChange(() => showStatus(share.status))
+const log = createLog({ version: '1.0.0', storage: bridge, share: relayLogs({ host: 'https://relay.example.com', secret }) })
+await log.sharing(true) // when they turn it on: resolves at once
+await log.sharing(false) // when they turn it off: stops at once, also a batch on its way, and forgets
+log.shareStatus // { on, sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show
+log.onShareChange(() => showStatus(log.shareStatus))
 ```
 
-It makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A log has one sender: sharing again stops the last one. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. A batch the relay could not take is sent again; one it refused is passed. After `forget`, a new install id sends nothing that was logged before it, whatever the clock did and whatever the log could read; if the forget could not be saved, nothing is sent until it is. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. Events of the same launch still share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on.
+Turned on, it makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A batch the relay could not take is sent again; one it refused is passed. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. A crash between a batch and the record of it sends that batch again at the next launch; `earshot-logs` drops the copies.
+
+Turned off, it forgets: it drops the install id, and nothing logged before is ever sent again under any id, whatever the clock did and whatever the log could read. Events logged after it, in this launch and the next ones, are sent when the wearer turns it on again. `sharing(false)` resolves once that is saved; if it could not be, it rejects and nothing is sent until it is. Turned off when there is nothing to forget, it does nothing, so you can restore the wearer's "off" at every launch. The calls take effect one at a time, in order. A notice comes on a later tick, one for what changed at once. With no `share`, and in `test`, every call does nothing and `on` stays false; `log.end()` stops sharing and forgets nothing. Events of the same launch share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on.
 
 ## Alerts
 

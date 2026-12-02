@@ -38,8 +38,8 @@ import {
   type Audio,
   type LiveState,
   type NavigatorModel,
+  type LogTransport,
   type PairingState,
-  type Share,
   type Speaker,
 } from 'earshot'
 
@@ -110,13 +110,16 @@ const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
 const preset = flags.has('log') ? 'development' : EARSHOT_TRACE ? 'test' : 'production'
-const log = createLog({ version: 'example', storage: bridge, kinds, preset })
+const logsTo = (said: string) => relayLogs({ host: EARSHOT_RELAY, ...(said ? { secret: said } : {}) })
+const share: LogTransport | undefined = EARSHOT_RELAY
+  ? { ...logsTo(''), send: (install, lines, signal) => logsTo(secret.value).send(install, lines, signal) }
+  : undefined
+const log = createLog({ version: 'example', storage: bridge, kinds, preset, ...(share ? { share } : {}) })
 life.own(() => log.end())
 if (EARSHOT_RELAY) log.add('notes.relay', { host: scrub(new URL(EARSHOT_RELAY).host, 60) })
 const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })
 const sharing = document.getElementById('share') as HTMLInputElement
 const shared = document.getElementById('shared')!
-let share: Share | undefined
 const reporting = document.getElementById('report') as HTMLButtonElement
 reporting.addEventListener('click', async () => {
   log.add('notes.report', { notes: notes.length })
@@ -131,20 +134,19 @@ reporting.addEventListener('click', async () => {
 life.own(glasses.onMic(open => log.changed('mic', 'notes.mic', { open })))
 sharing.disabled = !EARSHOT_RELAY
 sharing.addEventListener('change', () => {
-  if (!sharing.checked)
-    return void share?.forget().catch(() => (shared.textContent = '(still forgetting: it will finish before sharing again)'))
-  share = log.share(relayLogs({ host: EARSHOT_RELAY, ...(secret.value ? { secret: secret.value } : {}) }))
-  share.onChange(() => {
-    const { sentAt, problem } = share?.status ?? { sentAt: null, problem: null }
-    const kept = log.entries().length
-    shared.textContent = `${problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''} ${kept} events kept`
-    if (EARSHOT_TRACE) console.info(`shared: ${problem ?? (sentAt ? 'sent' : 'on')}, ${kept} events kept`)
-  })
-  share.start()
-})
-sharing.addEventListener('change', () => {
   if (EARSHOT_TRACE) console.info(`sharing: ${sharing.checked ? 'on' : 'off'}`)
+  log.sharing(sharing.checked).catch(() => (shared.textContent = '(still forgetting: it will finish before sharing again)'))
 })
+life.own(
+  log.onShareChange(() => {
+    const { on, sentAt, problem } = log.shareStatus
+    const kept = log.entries().length
+    shared.textContent = on
+      ? `${problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''} ${kept} events kept`
+      : ''
+    if (EARSHOT_TRACE) console.info(`shared: ${on ? (problem ?? (sentAt ? 'sent' : 'on')) : 'off'}, ${kept} events kept`)
+  }),
+)
 const sharer = action({
   id: 'share',
   say: 'Share logs',
