@@ -48,11 +48,11 @@ function build(config: string) {
   return problems([...ts.getPreEmitDiagnostics(program), ...program.emit().diagnostics])
 }
 
-function compile(files: Record<string, string>, types: string[], more: ts.CompilerOptions = {}) {
+function compile(files: Record<string, string>, types: string[]) {
   for (const [name, text] of Object.entries(files)) writeFileSync(join(app, name), text)
   const names = Object.keys(files).map(name => join(app, name))
   const inApp = (d: ts.Diagnostic) => !d.file || !relative(app, d.file.fileName).startsWith('..')
-  return problems(ts.getPreEmitDiagnostics(ts.createProgram(names, { ...STRICTEST, ...more, types })).filter(inApp))
+  return problems(ts.getPreEmitDiagnostics(ts.createProgram(names, { ...STRICTEST, types })).filter(inApp))
 }
 
 const shipped = () =>
@@ -117,15 +117,6 @@ describe('Earshot as an app installs it', { timeout: 60_000 }, () => {
 
   it('gives each entry point its types by name, under the strictest module rules an app can set', () => {
     expect(compile({ 'entries.ts': everyEntry }, ['node'])).toEqual([])
-  })
-
-  it('lets an app that sets exactOptionalPropertyTypes leave a word of the alerts screen undefined, as the changelog says, and set one later', () => {
-    const words = [
-      "import type { AlertsScreenOptions } from 'earshot'",
-      "export const words: NonNullable<AlertsScreenOptions['words']> = { noPhoneApp: undefined, title: undefined }",
-      "words.title = 'Notifications'",
-    ].join('\n')
-    expect(compile({ 'words.ts': words }, [], { exactOptionalPropertyTypes: true })).toEqual([])
   })
 
   it("needs Node's types only where it needs Node: in check, sim and the relay's Node server", () => {

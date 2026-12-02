@@ -60,7 +60,7 @@ export interface AlertsScreenOptions {
   redraw: () => void
   changed?: (id: string | null) => unknown
   key?: string
-  words?: { [Word in keyof AlertsWords]?: AlertsWords[Word] | undefined }
+  words?: Partial<AlertsWords>
 }
 
 export const CHECK_MS = 3_000

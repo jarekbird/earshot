@@ -21,7 +21,8 @@ each version's commits say: they name what a version added, and may miss a chang
   no row is skipped.
 - **An app must** add `noPhoneApp`, the words before the address or a function of the phone app's name, to a whole
   `AlertsWords` it declares. An app that translates the alerts screen must add it too, or those words show in English
-  under its own. A word passed as `undefined` now keeps Earshot's own, as an absent one does.
+  under its own. A word that comes as `undefined`, where an app's type settings let it, now keeps Earshot's own, as an absent
+  one does.
 
 ## 0.0.67 (2026-12-01)
 

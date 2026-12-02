@@ -784,7 +784,7 @@ first notification) and allowed it.
   only `https://`, a host of letters, digits and `-` with a dot in it and no port but `https`'s own, `:443`, which it leaves out, and a path of those and `.`,
   `_`, `~` and `/`, that the browser keeps as written: no `%`, no `..`, no query, fragment, name or password. So the
   lens draws every letter as it is (it draws a backtick as an apostrophe, which turns a host into another), and
-  `/phone` and `/phone/` stay two pages. No port, since a browser opens some ports not at all (`:25`). After `https://` it is at
+  `/phone` and `/phone/` stay two pages. No other port, since a browser opens some ports not at all (`:25`). After `https://` it is at
   most 32 characters, which fits one row of the 576-pixel lens in its widest letter, 16 pixels, after the 61 that
   `https://` takes: so the lens never breaks it at a hyphen, and a notice hides it whole or not at all, never leaving
   a part that reads as another address. Since a page of a text holds only whole rows within its bytes, the app's own
@@ -794,7 +794,9 @@ first notification) and allowed it.
   at start, so it never sends one. A code with no address is still a code: the screen shows the first two lines only,
   as before. The hosted service's address was made short enough by naming its Worker `earshot`; the Worker at the old
   address runs the same service on the same database, so an app built with the old address is answered with the new
-  phone app address, and its saved pairing stays under the service name it had.
+  phone app address. The move removes every pairing first (the service repository's README says how), so an app
+  that kept one finds it gone at the next opening: `changed` hears `null` and the screen shows a new code, with the
+  new address.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
   with the name of its service, the name of the phone app its codes are typed into, and how often a code may be
   checked (`checkMs`, three seconds unless it says). The service name is a namespace: the screen hands a pairing kept
