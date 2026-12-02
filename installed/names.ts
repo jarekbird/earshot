@@ -13,6 +13,8 @@ export const NAMES: Record<string, string> = {
   reconnect: 'declare function reconnect(): void',
   url: 'declare const url: string',
   myServer: 'declare const myServer: string',
+  readFromMyServer: 'declare function readFromMyServer(key: string): Promise<string | null>',
+  writeToMyServer: 'declare function writeToMyServer(key: string, text: string): Promise<void>',
   account: 'declare const account: { id: string }',
   installation: 'declare const installation: string',
   csrfToken: 'declare const csrfToken: string',

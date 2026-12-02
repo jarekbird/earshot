@@ -6,6 +6,25 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.67 (2026-12-01)
+
+- An installed Even Hub app has been reported to start each launch with its web storage empty. A store's first
+  place must now last across launches: the Even app's storage (`evenPlace`), a place of the app's own that says
+  `lasts: 'launches'`, or `memoryPlace` in tests. A store of the web view's storage alone could lose everything it
+  kept at every launch.
+- A save or a removal that no place that lasts took now rejects with `StoreError`, and is not written to the web
+  view's storage either. Before, it resolved when the web view's storage alone took it, and the next launch could
+  bring the old value back.
+- **An app must** pass `evenPlace(bridge)` first to `createStore`, before `webPlace()`, and give a place of its own
+  `lasts: 'launches'` if that place lasts, declared with `satisfies Place` (typed `: Place`, it no longer says so).
+  Pass the places where the store is made, `createStore([evenPlace(bridge), webPlace()])`; a list typed `Place[]` is
+  not taken. An app that passed the web
+  view's storage first and holds, under one key, two different texts saved before it used Earshot now reads the Even
+  app's, where it read the web view's.
+- `earshot-check` reports each write the build itself makes to `localStorage`, by file, line and column. Reading
+  is not reported, so a build can move what an older one kept there. **An app must** keep what it wrote there in a
+  store, or the check fails. `indexedDB` is lost the same way; the check does not look at it.
+
 ## 0.0.66 (2026-12-01)
 
 - Alerts: an app's server can reach its wearer while another app is in front. The app opens `alertsScreen`, which

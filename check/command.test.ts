@@ -23,7 +23,11 @@ describe('earshot-check', () => {
 
   it('takes the manifest, the build folder and the URLs the app says are its own', () => {
     const { options } = run(['plugin/app.json', 'plugin/dist', '--allow', 'demo://local', '--allow=local://cache'])
-    expect(options).toEqual({ manifest: 'plugin/app.json', dist: 'plugin/dist', allow: ['demo://local', 'local://cache'] })
+    expect(options).toEqual({
+      manifest: 'plugin/app.json',
+      dist: 'plugin/dist',
+      allow: ['demo://local', 'local://cache'],
+    })
   })
 
   it('lists every problem and fails', () => {

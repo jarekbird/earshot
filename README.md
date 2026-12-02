@@ -30,7 +30,7 @@ The design is in [`docs/design.md`](docs/design.md).
 Not on npm yet. Pin a tag from GitHub:
 
 ```sh
-npm install github:jarekbird/earshot#v0.0.66
+npm install github:jarekbird/earshot#v0.0.67
 ```
 
 npm builds it as it installs. Earshot is built and tested on Node 24, and asks for that or later.
@@ -40,7 +40,7 @@ npm builds it as it installs. Earshot is built and tested on Node 24, and asks f
 `example/` is a whole app that stands alone: a list of notes, a note to read, a screen of its own boxes, hold to talk and a screen that listens. Copy it out and make it yours.
 
 ```sh
-git clone --depth 1 --branch v0.0.66 https://github.com/jarekbird/earshot
+git clone --depth 1 --branch v0.0.67 https://github.com/jarekbird/earshot
 cp -r earshot/example my-app
 cd my-app
 npm install
@@ -495,10 +495,10 @@ The numbers match the Even Hub simulator to the pixel. Check a tight layout on r
 
 ## Storage
 
-What an app remembers between launches: a pairing, a token, a cache. Earshot saves each value in two places, the Even app's storage and the web view's, because either can lose its copy.
+What an app remembers between launches: a pairing, a token, a cache. Earshot saves each value in two places, the Even app's storage and the web view's, because either can lose its copy. The web view's can be lost at every launch: an installed Even Hub app has been reported to start each launch with its web storage empty, as if at a new address. So keep nothing that must last in `localStorage`, `sessionStorage` or `indexedDB` alone; keep it in a store with the Even app's storage.
 
 ```ts
-import { createStore, evenPlace, memoryPlace, webPlace } from 'earshot'
+import { createStore, evenPlace, memoryPlace, webPlace, type Place } from 'earshot'
 
 const store = createStore([evenPlace(bridge), webPlace()])
 
@@ -507,13 +507,20 @@ const text = await store.get('pairing') // null when nothing is saved
 await store.remove('pairing')
 
 const forTests = createStore([memoryPlace()])
+
+const synced = {
+  lasts: 'launches',
+  read: key => readFromMyServer(key), // null when nothing is kept; rejects when it cannot tell
+  write: (key, text) => writeToMyServer(key, text), // resolves only once the server has kept it
+} satisfies Place
+const withMine = createStore([synced, webPlace()]) // for what may go to your server, not for a secret
 ```
 
-- A read gives the newest copy and repairs a place that fell behind, so an old value never comes back after a save or a remove that reached only one place.
-- `set` and `remove` reject with `StoreError` when no place stored the change. `get` rejects with it when no place could be read, which is not the same as nothing saved.
+- A read gives the newest copy among the places that answer and repairs a place that fell behind, so an old value does not come back after a save or a remove that reached only one place. While the place that took the change cannot be read, a read gives the other's older copy. And if the web view's storage did not take a removal and the Even app's storage then loses its own copy of it, the old value is the newest one left: a read gives it and puts it back.
+- `set` and `remove` reject with `StoreError` when no place that lasts across launches said it stored the change (in a store of test places alone, when no place did). The web view's storage is then not written either. A rejection means the change was not confirmed, not that it is certainly absent: a place that kept it and then failed to say so still holds it. `get` rejects with `StoreError` when no place could be read, which is not the same as nothing saved.
 - Changes to one key land in the order they were made.
 - Text an app saved under the same key before it used Earshot is read as it is.
-- A place is `{ read, write }`, so an app can add its own.
+- A place is `{ read, write }`, so an app can add its own. A store's first place lasts across launches: the Even app's (`evenPlace`), or one of your own that says so with `lasts: 'launches'`. `memoryPlace` says `lasts: 'tests'`. A store whose first place does not last is refused, by the types and when it is made, so declare a place of your own with `satisfies Place`, as above: typed `: Place` it no longer says that it lasts. The store takes a place at its word: `write` resolves only once what it writes to has really kept the text (a server's error is a rejection), and `read` rejects when it cannot tell what is kept. Every place of a store gets every value of it, also on a read, which copies a value to a place that lacks it: keep a secret in a store whose places are all on the device. Between two copies saved before the app used Earshot, the first place's wins. A place that throws is taken as one that failed.
 
 ## Alerts
 
@@ -613,6 +620,7 @@ Earshot's own, stricter:
 - `version` matches `package.json`, and `min_sdk_version` matches the installed SDK.
 - Each whitelist entry is an origin, such as `https://api.example.com` or `wss://*.example.com`.
 - No URL anywhere in the build is outside the whitelist. Scripts are read as JavaScript, so a URL joined from parts is found, and one whose host is only known at run time counts as outside. A script that cannot be read as JavaScript is reported.
+- The build writes nothing to `localStorage` itself. Each `localStorage.setItem`, each assignment to a key of `localStorage` and each `Object.assign` onto it is reported by file, line and column, since an installed app's web storage can start empty at each launch; keep what must last in a store. A read is not reported, so a build may move what an older one kept there. Nor are a removal, `sessionStorage`, or a variable or a property of your own that is only named `localStorage`. A store's own `webPlace` is not reported: it is the mirror of a place that lasts. `indexedDB` is lost the same way, but the check does not look at it: what writes there cannot be told from a built script.
 
 The same checks are functions in `earshot/check`: `checkApp`, `manifestProblems`, `scan`.
 

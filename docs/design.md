@@ -59,9 +59,39 @@ limits belong to the renderer.
 
 `createStore(places)` gives `get`, `set` and `remove` by key, with text values. An app passes two places, the Even
 app's storage and the web view's: each has lost data between launches. Every save is stamped, so a read takes the
-newer copy and repairs the other, and a remove is a stamped save of nothing, because the SDK has no delete. A change
-no place stored, and a read no place answered, are errors. Changes to one key run in order. `src/store.ts` names the
-SDK's two storage calls by shape, so it does not import the SDK (E1).
+newer copy and repairs the other, and a remove is a stamped save of nothing, because the SDK has no delete. Changes to
+one key run in order. `src/store.ts` names the SDK's two storage calls by shape, so it does not import the SDK (E1).
+
+- **The web view's storage can lose everything at every launch.** Developers report that an installed Even Hub app
+  starts each launch at a new address, so its `localStorage` and `indexedDB` are empty (reported, not yet tried on
+  the glasses here). So what must last is kept in the Even app's storage, and the web view's copy is a mirror.
+- **A store's first place lasts across launches.** A place says so with `lasts`: `'launches'` for the Even app's
+  (`evenPlace`) or one of the app's own, `'tests'` for `memoryPlace`; `webPlace` says nothing. A store whose first
+  place does not last is refused, by the types and when it is made, and the store keeps its own copy of the list.
+  First, because between two copies with no stamp (text saved before the app used Earshot) the first place's wins.
+- **A change counts only when a place of the store's own kind took it.** In a store with a place that lasts across
+  launches, that is such a place: a test's place beside the Even app's vouches for nothing. The other places are
+  mirrors, written as soon as one such place has taken the change and not before, so the store itself puts a change
+  that failed in no place a later read could take it from, and a slow place holds no mirror up. The change is done
+  when every write has settled. A change no such place said it took is an error; a read no place answered is one too.
+  The error means the change was not confirmed, not that it is absent: a place that kept it and then failed to say
+  so still holds it, and a later read finds it there.
+- **The store takes a place at its word.** A place of the app's own resolves a write only once what it writes to has
+  kept the text, and rejects a read it cannot answer; one that resolves on a server's error has told the store the
+  text is safe. Every place gets every value, on a save and on the repair a read makes, so a store with a place off
+  the device is no place for a secret.
+- **A read gives the newest copy among the places that answer**, and repairs the ones that fell behind. So while
+  the place that took a change cannot be read, a read gives another place's older copy, a removed value among them;
+  it is right again once that place answers. It takes two failures to undo a change for good: a mirror that did not
+  take a removal, and then the lasting place losing its own copy of it. The old value is then the newest one left,
+  and a read puts it back. Nothing short of a record that outlives the storage it is kept in would tell the two
+  apart, and the Even app gives none. The same holds for a copy stamped later than the change: a stamp is the
+  device's clock, pushed past the newest stamp among the places that answered, so a change made while a place could
+  not be read can get a stamp older than that place's copy, which then wins when the place answers again.
+- **A place that throws is one that failed.** A read or a write of a place of the app's own that throws outright
+  counts as one that rejected, so it cannot fail a change the lasting place took.
+- **The store check holds an app's own code to it** (below): Earshot's rules and skills do not reach an app's
+  repository, so what an app's developer or agent must know is in the types and in `earshot-check`.
 
 ## Simulator driver (slice 1, built)
 
@@ -78,6 +108,37 @@ in slice 2, which decides what a drawn frame is.
 would turn down: the manifest rules, and any URL in the build outside the network whitelist. It lives in `check/`,
 outside `src`, because it needs Node; nothing in `src` imports it. What belongs on an app's whitelist stays the app's
 own test.
+
+One check is Earshot's own and no rule of Even Hub's: each write the build itself makes to `localStorage`, which an
+installed app can lose at each launch (Storage, above).
+
+- It reports every `localStorage.setItem`, every assignment to a key of `localStorage` (also one made by taking a
+  value apart, and `++`) and every `Object.assign` onto it, however much else the build keeps in the Even app's
+  storage: one value kept well says nothing of another.
+- A read, a removal and a look whether storage is there are no writes, so a build may move what an older one kept.
+  `sessionStorage` promises one session and no more.
+- It does not look at `indexedDB`, though that is lost the same way. What writes there is a method on some object
+  the script was handed, `put`, `createObjectStore`, a transaction's mode, and a built script does not say whether
+  that object is the browser's. Reporting by name was built and taken out (review of this change, rounds 3 and 4):
+  it failed builds that only read or cleaned up an old database, and builds with a store of their own named the
+  same, and still missed writes. The README says to keep nothing that must last there.
+- It says where each write is, file, line and column, and nothing of the key: that is the app's, and the check's
+  words land in logs.
+- `localStorage` is the browser's when it is the global, bare or on `window`, `globalThis` or `self`, and no name of
+  the build's own hides it where the write is: a parameter, a variable or a property of the app's that is only named
+  so is not reported, and hides the global only where the language says the name reaches: its own function or block,
+  and not a parameter's default or a `switch`'s own expression for a name declared inside.
+- A write through a value that holds the storage is not followed. `webPlace` makes its own that way, as the
+  mirror of a store, which is why a store's build passes.
+- A script file is parsed once for both scans. A script written into a page (`.html`) is read as a script, by its
+  `type`, and so is what an `on…` attribute runs, for this check only: the URL scan reads a page as text, as it did.
+  What a page shows as text, in a comment, in a `textarea` or in any other quoted attribute, is no script, nor is
+  any other file: what a help text or a source map quotes is not run.
+- The URL scan still names each URL it reports, as it did before this change: that is what `--allow` takes. A URL
+  can hold more than a key does; whether to name its place only is open.
+- There is no way yet for an app to say that a write is one it can lose. A way by key was built and taken out
+  (review of this change, round 2): no app uses one (E8), and it put keys into logs. It comes with the first app
+  that needs it.
 
 ## Renderer and touch (slice 2, built)
 

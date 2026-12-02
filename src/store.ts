@@ -8,7 +8,10 @@ export class StoreError extends Error {
 export interface Place {
   read(key: string): Promise<string | null>
   write(key: string, text: string): Promise<void>
+  readonly lasts?: 'launches' | 'tests'
 }
+
+type LastingPlace = Place & { readonly lasts: 'launches' | 'tests' }
 
 export interface Store {
   get(key: string): Promise<string | null>
@@ -27,8 +30,9 @@ export interface EvenStorage {
 
 export type WebStorage = Pick<Storage, 'getItem' | 'setItem'>
 
-export function evenPlace(bridge: EvenStorage): Place {
+export function evenPlace(bridge: EvenStorage): LastingPlace {
   return {
+    lasts: 'launches',
     read: async key => (await bridge.getLocalStorage(key)) || null,
     write: async (key, text) => {
       if (!(await bridge.setLocalStorage(key, text))) throw new StoreError('The Even app did not store it.')
@@ -43,9 +47,10 @@ export function webPlace(storage?: WebStorage): Place {
   }
 }
 
-export function memoryPlace(): Place {
+export function memoryPlace(): LastingPlace {
   const items = new Map<string, string>()
   return {
+    lasts: 'tests',
     read: async key => items.get(key) ?? null,
     write: async (key, text) => void items.set(key, text),
   }
@@ -79,7 +84,16 @@ function open(text: string | null): Copy {
   return { at: 0, value: text, text }
 }
 
-export function createStore(places: Place[], options: StoreOptions = {}): Store {
+const lasting = (place: Place | undefined) => place?.lasts === 'launches' || place?.lasts === 'tests'
+
+export function createStore(given: readonly [LastingPlace, ...Place[]], options: StoreOptions = {}): Store {
+  const places: readonly Place[] = [...given]
+  if (!lasting(places[0]))
+    throw new StoreError(
+      "A store's first place lasts across launches: the Even app's storage, evenPlace(bridge). An installed Even Hub app's web storage can start empty at each launch.",
+    )
+  const needed = places.some(place => place.lasts === 'launches') ? 'launches' : 'tests'
+  const holds = places.map(place => place.lasts === needed)
   const now = options.now ?? Date.now
   const newest = new Map<string, number>()
   const tails = new Map<string, Promise<void>>()
@@ -98,7 +112,7 @@ export function createStore(places: Place[], options: StoreOptions = {}): Store 
   }
 
   async function copiesOf(key: string): Promise<(Copy | null)[]> {
-    const reads = await Promise.allSettled(places.map(place => place.read(key)))
+    const reads = await Promise.allSettled(places.map(async place => place.read(key)))
     const copies = reads.map(read => (read.status === 'fulfilled' ? open(read.value) : null))
     if (copies.some(copy => copy)) newest.set(key, Math.max(newest.get(key) ?? 0, ...copies.map(copy => copy?.at ?? 0)))
     return copies
@@ -109,8 +123,19 @@ export function createStore(places: Place[], options: StoreOptions = {}): Store 
     const at = Math.max(now(), (newest.get(key) ?? 0) + 1)
     newest.set(key, at)
     const text = seal(at, value)
-    const stored = await Promise.allSettled(places.map(place => place.write(key, text)))
-    if (!stored.some(write => write.status === 'fulfilled')) throw new StoreError('No place stored it.')
+    const writes = (kind: boolean) =>
+      places.flatMap((place, index) => (holds[index] === kind ? [(async () => place.write(key, text))()] : []))
+    const lasting = writes(true)
+    let mirrors: Promise<void>[] = []
+    const confirmed = await Promise.any(lasting).then(
+      () => {
+        mirrors = writes(false)
+        return true
+      },
+      () => false,
+    )
+    await Promise.allSettled([...lasting, ...mirrors])
+    if (!confirmed) throw new StoreError(needed === 'launches' ? 'No place that lasts across launches stored it.' : 'No place stored it.')
   }
 
   async function load(key: string): Promise<string | null> {
@@ -121,7 +146,7 @@ export function createStore(places: Place[], options: StoreOptions = {}): Store 
     const text = latest.text
     if (text !== null) {
       await Promise.allSettled(
-        places.map((place, index) => (copies[index] && copies[index].at < latest.at ? place.write(key, text) : undefined)),
+        places.map(async (place, index) => (copies[index] && copies[index].at < latest.at ? place.write(key, text) : undefined)),
       )
     }
     return latest.value

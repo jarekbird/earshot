@@ -1,5 +1,5 @@
-import { parse } from 'acorn'
 import { originOf } from './manifest.js'
+import { childrenOf, isScript, program, type Node } from './tree.js'
 
 const NAMESPACE = /^https?:\/\/www\.w3\.org\//
 const SCHEME = /\b[a-z][a-z0-9+.-]*:\/\/|^\/\/(?=[a-z0-9-]+\.|\u0000)/gi
@@ -40,18 +40,9 @@ export function outside(whitelist: readonly string[], text: string): string[] {
   return urlsIn(text).filter(url => !allowed(whitelist, url))
 }
 
-interface Node {
-  type: string
-  [key: string]: unknown
-}
-
-const isNode = (value: unknown): value is Node => typeof value === 'object' && value !== null && typeof (value as Node).type === 'string'
 const isPlus = (node: Node) => node.type === 'BinaryExpression' && node.operator === '+'
 const isText = (node: Node) => node.type === 'Literal' && typeof node.value === 'string'
 const isStringy = (node: Node) => isText(node) || node.type === 'TemplateLiteral' || isPlus(node)
-
-const childrenOf = (node: Node): Node[] =>
-  Object.values(node).flatMap(value => (Array.isArray(value) ? value.filter(isNode) : isNode(value) ? [value] : []))
 
 function joined(node: Node): Node[] {
   const parts: Node[] = []
@@ -64,20 +55,7 @@ function joined(node: Node): Node[] {
   return parts
 }
 
-function program(code: string): Node | null {
-  for (const sourceType of ['module', 'script'] as const) {
-    try {
-      return parse(code, { ecmaVersion: 'latest', sourceType, allowHashBang: true }) as unknown as Node
-    } catch {
-      continue
-    }
-  }
-  return null
-}
-
-function stringsOf(code: string): string[] | null {
-  const root = program(code)
-  if (!root) return null
+function stringsOf(root: Node): string[] {
   const out: string[] = []
   let opaque: Node[] = []
   const text = (node: Node): string => {
@@ -107,7 +85,8 @@ function stringsOf(code: string): string[] | null {
 }
 
 export function outsideScript(whitelist: readonly string[], code: string): string[] | null {
-  return stringsOf(code)?.flatMap(value => outside(whitelist, value)) ?? null
+  const root = program(code)
+  return root ? stringsOf(root).flatMap(value => outside(whitelist, value)) : null
 }
 
 export interface Scan {
@@ -119,11 +98,12 @@ const jsonStrings = (value: unknown): string[] =>
   typeof value === 'string' ? [value] : typeof value === 'object' && value !== null ? Object.values(value).flatMap(jsonStrings) : []
 
 export function scan(whitelist: readonly string[], file: string, text: string): Scan {
+  return scanParsed(whitelist, file, text, isScript(file) ? program(text) : null)
+}
+
+export function scanParsed(whitelist: readonly string[], file: string, text: string, root: Node | null): Scan {
   const asText = (read: boolean): Scan => ({ urls: outside(whitelist, text), read })
-  if (/\.[cm]?js$/.test(file)) {
-    const urls = outsideScript(whitelist, text)
-    return urls ? { urls, read: true } : asText(false)
-  }
+  if (isScript(file)) return root ? { urls: stringsOf(root).flatMap(value => outside(whitelist, value)), read: true } : asText(false)
   if (!file.endsWith('.json')) return asText(true)
   try {
     return { urls: jsonStrings(JSON.parse(text)).flatMap(value => outside(whitelist, value)), read: true }
