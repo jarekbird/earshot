@@ -208,7 +208,7 @@ What the simulator showed, which the code follows where it differs from Even's p
 
 - A text box takes 999 bytes, on a rebuild and on an update. Even's pages say 1,000 and 2,000 characters. So a
   page of a text holds the rows that fit in those bytes, whole, and the wearer swipes to the rest: a page is never
-  cut short in the middle of a row.
+  cut short in the middle of a row. A swipe or a screenful moves by the rows a page holds, so no row is skipped.
 - It reports `foreground` when Even's menu opens and `background` when it closes, so Earshot keeps drawing through
   both and only reports them.
 - A second create is refused, so a reloaded web view takes its old page over with a rebuild.
@@ -781,10 +781,10 @@ first notification) and allowed it.
 - **The address is shown whole, on a row of its own, as the browser opens it.** The screen checks it (`shownAddress`),
   whatever transport gave it, and shows it with its `https://` on its own line after the words that lead to it
   (`noPhoneApp`), so the browser opens it over `https` whatever it does with an address typed without one. It takes
-  only `https://`, a host of letters, digits and `-` with a dot in it and maybe a port, and a path of those and `.`,
+  only `https://`, a host of letters, digits and `-` with a dot in it and no port, and a path of those and `.`,
   `_`, `~` and `/`, that the browser keeps as written: no `%`, no `..`, no query, fragment, name or password. So the
   lens draws every letter as it is (it draws a backtick as an apostrophe, which turns a host into another), and
-  `/phone` and `/phone/` stay two pages. A port the scheme has anyway (`:443`) is left out. After `https://` it is at
+  `/phone` and `/phone/` stay two pages. No port, since a browser opens some ports not at all (`:25`). After `https://` it is at
   most 32 characters, which fits one row of the 576-pixel lens in its widest letter, 16 pixels, after the 61 that
   `https://` takes: so the lens never breaks it at a hyphen, and a notice hides it whole or not at all, never leaving
   a part that reads as another address. Since a page of a text holds only whole rows within its bytes, the app's own

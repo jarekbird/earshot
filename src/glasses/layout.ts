@@ -99,7 +99,6 @@ export function layoutText(view: { title?: string; body: string; end?: boolean }
       last,
       atEnd: top >= last,
       stride: wanted => {
-        if (!view.end) return { up: wanted, down: wanted }
         let up = Math.max(1, Math.min(wanted, top))
         while (up > 1 && endOf(top - up) < top) up--
         return { up, down: Math.max(1, Math.min(wanted, end - top)) }

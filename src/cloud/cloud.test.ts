@@ -80,6 +80,7 @@ it('takes no code whose phone app address the alerts screen would not show (E14)
     'https://alerts.example/a(b)',
     'https://alerts.example/a b',
     'https://tel:1234/',
+    'https://alerts.example:25/',
     'not an address',
     `https://alerts.example/${'a'.repeat(30)}`,
   ]

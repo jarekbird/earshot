@@ -698,10 +698,11 @@ it('shows any address it takes whole on one row of the lens, even in its widest 
   expect(wrapText(path, SCREEN_WIDTH)).toHaveLength(1)
 })
 
-it('shows an address with its https and its port, and without a port https has anyway', () => {
-  expect(shownAddress('https://Phone.Example:8443/pair')).toBe('https://phone.example:8443/pair')
-  expect(shownAddress('https://phone.example:443/')).toBe('https://phone.example')
+it('shows an address with its https, and none with a port, since a browser opens some ports not at all', () => {
+  expect(shownAddress('https://Phone.Example/pair')).toBe('https://phone.example/pair')
   expect(shownAddress('https://earshot.example-host.dev/')).toBe('https://earshot.example-host.dev')
+  for (const port of ['https://phone.example:25/', 'https://phone.example:8443/pair', 'https://phone.example:443/'])
+    expect(shownAddress(port)).toBeNull()
 })
 
 it('gives an address with a hyphen a row of its own, so the lens does not break it there', async () => {
