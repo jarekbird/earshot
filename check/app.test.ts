@@ -103,8 +103,8 @@ describe('checking a built app', () => {
       "An installed Even Hub app's web storage can start empty at each launch, so what is kept there can be lost: keep what must last in a store, createStore([evenPlace(bridge), webPlace()])."
     const { problems } = checkApp({ root })
     expect(problems).toEqual([
-      `dist/assets/app.js:1:1 writes to localStorage. ${lost}`,
-      `dist/assets/app.js:2:37 writes to localStorage. ${lost}`,
+      `${join('dist', 'assets', 'app.js')}:1:1 writes to localStorage. ${lost}`,
+      `${join('dist', 'assets', 'app.js')}:2:37 writes to localStorage. ${lost}`,
     ])
     expect(problems.join(' ')).not.toContain('SYNTHETIC')
   })
