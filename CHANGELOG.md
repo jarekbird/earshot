@@ -6,6 +6,24 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.68 (2026-12-02)
+
+- The alerts screen tells a wearer who has no phone app yet where to get it, under the code, when the service gives
+  its phone app's address with the code (`phoneAppAt`): "No Earshot yet? On your phone, open", and the address with
+  its `https://` on a row of its own. Earshot's phone app walks the wearer through the rest, so an app needs no setup
+  steps of its own for alerts. A code from an `Alerts` of the app's own may carry the address too, and `noPhoneApp` in
+  `words` changes the words before it. The screen shows only an address that fits one row and that the lens draws as
+  the browser opens it: `https://`, a host with a dot and no port but `:443`, a path of letters, digits and `-._~/`, at most
+  32 characters after `https://`. `earshotCloud` refuses a code with any other address (E14).
+- A page of a text now holds only the rows that fit in the 999 bytes a text box takes, whole, and the wearer swipes to
+  the rest. Before, a page of many bytes, as in a script of three bytes a letter, was cut where the bytes ran out, and
+  what followed on that page could not be reached. A swipe or a screenful moves by the rows a page holds, so
+  no row is skipped.
+- **An app must** add `noPhoneApp`, the words before the address or a function of the phone app's name, to a whole
+  `AlertsWords` it declares. An app that translates the alerts screen must add it too, or those words show in English
+  under its own. A word that comes as `undefined`, where an app's type settings let it, now keeps Earshot's own, as an absent
+  one does.
+
 ## 0.0.67 (2026-12-01)
 
 - An installed Even Hub app has been reported to start each launch with its web storage empty. A store's first

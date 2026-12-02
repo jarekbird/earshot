@@ -180,9 +180,15 @@ describe('the example app in the real Even Hub simulator', () => {
         if (request.method === 'OPTIONS') return response.writeHead(204).end()
         if (request.method === 'POST' && request.url === '/v1/pairings') {
           asked.push(JSON.parse(body).app)
-          return response
-            .writeHead(201)
-            .end(JSON.stringify({ id: 'pair_sim', secret: 'sim-secret', code: '87654321', expiresAt: Date.now() + 600_000 }))
+          return response.writeHead(201).end(
+            JSON.stringify({
+              id: 'pair_sim',
+              secret: 'sim-secret',
+              code: '87654321',
+              expiresAt: Date.now() + 600_000,
+              phoneAppAt: 'https://phone.example/',
+            }),
+          )
         }
         if (request.method === 'GET' && request.url === '/v1/pairings/pair_sim' && request.headers.authorization === 'Bearer sim-secret')
           return response.end(JSON.stringify({ state: ++checks > 1 ? 'paired' : 'waiting' }))
@@ -217,7 +223,13 @@ describe('the example app in the real Even Hub simulator', () => {
     onTestFinished(() => sim.stop())
     await sim.shows('Earshot example', 60_000)
     await sim.pick('Alerts')
-    await sim.shows('8765 4321')
+    expect(await sim.shows('https://phone.example')).toEqual([
+      'Alerts',
+      'Open Earshot on your phone and type',
+      '8765 4321',
+      'First time? Get Earshot at',
+      'https://phone.example',
+    ])
     await sim.shows('Alerts from this app reach your phone')
     expect(asked).toEqual(['app_example'])
     await sim.logged('paired: pair_sim')

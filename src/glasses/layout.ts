@@ -82,11 +82,11 @@ export function layoutText(view: { title?: string; body: string; end?: boolean }
   const fits = (from: number, to: number) => BYTES.encode(lines.slice(from, to).join('\n')).length <= MAX_TEXT_BYTES
   const endOf = (from: number) => {
     let to = Math.min(lines.length, from + rows)
-    while (view.end && to > from + 1 && !fits(from, to)) to--
+    while (to > from + 1 && !fits(from, to)) to--
     return to
   }
   let last = Math.max(0, lines.length - rows)
-  while (view.end && last < lines.length - 1 && !fits(last, lines.length)) last++
+  while (last < lines.length - 1 && !fits(last, lines.length)) last++
   return state => {
     const following = view.end === true && !state.away
     const top = clamp(following ? last + state.top : state.top, 0, last)
@@ -99,7 +99,6 @@ export function layoutText(view: { title?: string; body: string; end?: boolean }
       last,
       atEnd: top >= last,
       stride: wanted => {
-        if (!view.end) return { up: wanted, down: wanted }
         let up = Math.max(1, Math.min(wanted, top))
         while (up > 1 && endOf(top - up) < top) up--
         return { up, down: Math.max(1, Math.min(wanted, end - top)) }

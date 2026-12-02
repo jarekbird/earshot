@@ -13,6 +13,7 @@ export interface PairingCode {
   pairing: Pairing
   code: string
   display?: string
+  phoneAppAt?: string
   expiresAt: number
 }
 
@@ -32,6 +33,7 @@ export interface Alerts {
 export interface AlertsWords {
   title: string
   waiting: string | ((phoneApp: string) => string)
+  noPhoneApp: string | ((phoneApp: string) => string)
   asking: string
   paired: string
   expired: string
@@ -64,7 +66,25 @@ export interface AlertsScreenOptions {
 export const CHECK_MS = 3_000
 const LONGEST_WAIT_MS = 2 ** 31 - 1
 const KEY = 'earshot.alerts'
-const WORDS: Omit<AlertsWords, 'waiting'> = {
+// Fact: the lens is 576 pixels wide, https:// takes 61 of them, and the widest letter an address may hold takes 16.
+export const LONGEST_ADDRESS = 32
+const ADDRESS = /^https:\/\/((?:[a-z\d-]+\.)+[a-z\d-]+)(?::443)?(\/[\w.~/-]*)?$/i
+
+export function shownAddress(address: unknown): string | null {
+  const parts = typeof address === 'string' ? ADDRESS.exec(address) : null
+  if (!parts) return null
+  const path = parts[2] ?? '/'
+  let url: URL
+  try {
+    url = new URL(parts[0])
+  } catch {
+    return null
+  }
+  if (url.pathname !== path) return null
+  const rest = path === '/' ? '' : path
+  return `${url.hostname}${rest}`.length <= LONGEST_ADDRESS ? `${url.origin}${rest}` : null
+}
+const WORDS: Omit<AlertsWords, 'waiting' | 'noPhoneApp'> = {
   title: 'Alerts',
   asking: 'Getting a code…',
   paired: 'Alerts from this app reach your phone, whatever is in front.',
@@ -388,11 +408,11 @@ function placeOf(store: Store, where: string, first: Watcher): Place {
 }
 
 export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words: given }: AlertsScreenOptions): Screen {
-  const words = { ...WORDS, ...given }
-  const waiting = (phoneApp: string) => {
-    const told = given?.waiting
-    return typeof told === 'function' ? told(phoneApp) : (told ?? `Open ${phoneApp} on your phone and type`)
-  }
+  const words = { ...WORDS, ...Object.fromEntries(Object.entries(given ?? {}).filter(([, word]) => word !== undefined)) }
+  const said = (told: string | ((phoneApp: string) => string) | undefined, phoneApp: string, otherwise: string) =>
+    typeof told === 'function' ? told(phoneApp) : (told ?? otherwise)
+  const waiting = (phoneApp: string) => said(given?.waiting, phoneApp, `Open ${phoneApp} on your phone and type`)
+  const noPhoneApp = (phoneApp: string) => said(given?.noPhoneApp, phoneApp, `No ${phoneApp} yet? On your phone, open`)
   const place = placeOf(store, JSON.stringify([key, alerts.service]), { redraw, alerts, changed })
 
   const newCode = action({
@@ -447,8 +467,10 @@ export function alertsScreen({ alerts, store, redraw, changed, key = KEY, words:
     switch (shown.kind) {
       case 'asking':
         return words.asking
-      case 'waiting':
-        return `${waiting(shown.phoneApp)}\n${shown.code.display ?? shown.code.code}`
+      case 'waiting': {
+        const at = shownAddress(shown.code.phoneAppAt)
+        return [waiting(shown.phoneApp), shown.code.display ?? shown.code.code, ...(at ? [noPhoneApp(shown.phoneApp), at] : [])].join('\n')
+      }
       case 'paired':
         return shown.tested === undefined
           ? words.paired

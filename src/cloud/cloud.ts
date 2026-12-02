@@ -1,4 +1,4 @@
-import type { Alerts, Pairing, PairingState } from '../alerts.js'
+import { shownAddress, type Alerts, type Pairing, type PairingState } from '../alerts.js'
 import type { Lifetime } from '../lifetime.js'
 import { relayAddress } from '../relayAddress.js'
 
@@ -72,16 +72,23 @@ export function earshotCloud({ host, app, fetch: fetcher = globalThis.fetch }: E
     service: `${base} ${app}`,
     phoneApp: 'Earshot',
     async pair(life) {
-      const { id, secret, code, expiresAt } = await call('POST', '/v1/pairings', life, undefined, { app })
+      const { id, secret, code, expiresAt, phoneAppAt } = await call('POST', '/v1/pairings', life, undefined, { app })
       if (
         !usable(id, secret) ||
         typeof code !== 'string' ||
         !/^\d{8}$/.test(code) ||
         typeof expiresAt !== 'number' ||
-        !Number.isFinite(expiresAt)
+        !Number.isFinite(expiresAt) ||
+        (phoneAppAt !== undefined && shownAddress(phoneAppAt) === null)
       )
         throw new Error(UNREAD)
-      return { pairing: { id: id as string, secret: secret as string }, code, display: `${code.slice(0, 4)} ${code.slice(4)}`, expiresAt }
+      return {
+        pairing: { id: id as string, secret: secret as string },
+        code,
+        display: `${code.slice(0, 4)} ${code.slice(4)}`,
+        ...(phoneAppAt === undefined ? {} : { phoneAppAt: phoneAppAt as string }),
+        expiresAt,
+      }
     },
     async state(pairing, life) {
       if (!usable(pairing.id, pairing.secret)) return 'gone'

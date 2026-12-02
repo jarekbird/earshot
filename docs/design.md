@@ -206,7 +206,9 @@ text and menu.
 
 What the simulator showed, which the code follows where it differs from Even's pages:
 
-- A text box takes 999 bytes, on a rebuild and on an update. Even's pages say 1,000 and 2,000 characters.
+- A text box takes 999 bytes, on a rebuild and on an update. Even's pages say 1,000 and 2,000 characters. So a
+  page of a text holds the rows that fit in those bytes, whole, and the wearer swipes to the rest: a page is never
+  cut short in the middle of a row. A swipe or a screenful moves by the rows a page holds, so no row is skipped.
 - It reports `foreground` when Even's menu opens and `background` when it closes, so Earshot keeps drawing through
   both and only reports them.
 - A second create is refused, so a reloaded web view takes its old page over with a rebuild.
@@ -768,12 +770,39 @@ first notification) and allowed it.
   hosted one must give the wearer the same: a list to see and end pairings, and one pairing of an app for each
   phone. So the glasses unpair nothing on their own: only the wearer's Unpair removes a pairing. Every rule that had
   the glasses unpair a pairing they judged stale could be raced into unpairing the live one (rounds 6 and 7).
+- **Setting up the phone is Earshot's, not each app's.** A wearer who has never used the phone app is told where to
+  get it on the screen that shows the code, under the code: the service names its phone app's address with a code
+  (`phoneAppAt`, its `https` URL), and the phone app walks the rest, from the Home Screen to the Even app's
+  notification list. So an app adds the alerts screen and writes no setup steps of its own. The address comes from the
+  service, not from the app's build, so a new address for the phone app reaches every app without one rebuilding, as long as the service still answers at the address each app was built with and gives the new phone app address there, and the app is on 0.0.68 or later: an older one does not read the address at all. The
+  way considered to have no code at all, pairing by the Even user's id or the glasses' serial number that every app
+  can read, is not taken: neither proves who asks, so anyone who knew a wearer's id could pair their own phone with it
+  and receive that wearer's alerts.
+- **The address is shown whole, on a row of its own, as the browser opens it.** The screen checks it (`shownAddress`),
+  whatever transport gave it, and shows it with its `https://` on its own line after the words that lead to it
+  (`noPhoneApp`), so the browser opens it over `https` whatever it does with an address typed without one. It takes
+  only `https://`, a host of letters, digits and `-` with a dot in it and no port but `https`'s own, `:443`, which it leaves out, and a path of those and `.`,
+  `_`, `~` and `/`, that the browser keeps as written: no `%`, no `..`, no query, fragment, name or password. So the
+  lens draws every letter as it is (it draws a backtick as an apostrophe, which turns a host into another), and
+  `/phone` and `/phone/` stay two pages. No other port, since a browser opens some ports not at all (`:25`). After `https://` it is at
+  most 32 characters, which fits one row of the 576-pixel lens in its widest letter, 16 pixels, after the 61 that
+  `https://` takes: so the lens never breaks it at a hyphen, and a notice hides it whole or not at all, never leaving
+  a part that reads as another address. Since a page of a text holds only whole rows within its bytes, the app's own
+  words, however long, cannot cut it either: they push it to the next page. An address the screen does not take is not
+  shown, and the code still is. `earshotCloud` refuses a code with such an address (E14), so a custom transport shows
+  the code without it where the hosted one shows the service's failure instead; Earshot Cloud refuses such an address
+  at start, so it never sends one. A code with no address is still a code: the screen shows the first two lines only,
+  as before. The hosted service's address was made short enough by naming its Worker `earshot`; the Worker at the old
+  address runs the same service on the same database, so an app built with the old address is answered with the new
+  phone app address. The move removes every pairing first (the service repository's README says how), so an app
+  that kept one finds it gone at the next opening: `changed` hears `null` and the screen shows a new code, with the
+  new address.
 - **The transport is `Alerts`**, five calls an app can replace (E2): `pair`, `state`, `drop`, `test` and `unpair`,
   with the name of its service, the name of the phone app its codes are typed into, and how often a code may be
   checked (`checkMs`, three seconds unless it says). The service name is a namespace: the screen hands a pairing kept
   under it to any transport of that name, so two transports share one only when each may use the other's pairings.
   The code on show names the phone app of the service that gave it, whichever screen shows it. A code may come with
-  the form to show it in (`display`). `drop` removes a pairing only while no phone has typed its code, in one step at the service, so a
+  the form to show it in (`display`), and with where to get the phone app (`phoneAppAt`). `drop` removes a pairing only while no phone has typed its code, in one step at the service, so a
   code left behind can never take a pairing the phone just made with it. `earshotCloud` (`src/cloud`, the third
   folder that may open a connection) is the hosted service's; `scriptedAlerts` stands in for it in tests and demos
   (E4), as a service of its own each time, answering only for pairings it gave. The app names the service's address
@@ -785,7 +814,7 @@ first notification) and allowed it.
   still sends the page's `Origin` to a service on another origin, as it must for any such request.
 - **What the service answers is read in full or not at all (E14).** A state it does not name, a code that is not
   eight digits, an id that is not letters, digits, `_` and `-`, a secret no header can carry, a time that never
-  comes, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
+  comes, a phone app address the alerts screen would not show, or an unpair not answered `removed`, is no answer. A pairing that could not have come from the service, as
   one read back from a store, is sent nowhere, and its state is `gone`. A request that cannot be made fails with the
   transport's own words, and carries nothing of the failure, which may hold the secret. An answer the screen could
   not read leaves what happened at the service unknown, so the screen acts on none: it removes nothing and tells the

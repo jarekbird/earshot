@@ -133,6 +133,17 @@ describe('layoutText', () => {
     expect(by(grown.boxes, 'body').text.split('\n').at(-1)).toBe('Line 30')
   })
 
+  it('shows a page whole rows only, within the bytes the glasses take, and lets the wearer swipe down to the rest', () => {
+    const dense = [...Array.from({ length: 9 }, () => 'i'.repeat(115)), 'LAST']
+    const first = layoutText({ title: 'Note', body: dense.join('\n') })({ top: 0 })
+    const shown = by(first.boxes, 'body').text
+    expect(new TextEncoder().encode(shown).length).toBeLessThanOrEqual(999)
+    expect(shown.split('\n').every(line => line === 'i'.repeat(115))).toBe(true)
+    expect(first.scrolls).toBe(true)
+    const end = layoutText({ title: 'Note', body: dense.join('\n') })({ top: first.last })
+    expect(by(end.boxes, 'body').text.split('\n').at(-1)).toBe('LAST')
+  })
+
   it('asked to stay at its end, lets go of its oldest lines rather than its newest when they are too many bytes for the glasses', () => {
     const long = Array.from({ length: 12 }, () => 'i'.repeat(115)).join('\n')
     const { boxes } = layoutText({ body: `${long}\nLATEST`, end: true })({ top: 0 })
@@ -158,18 +169,20 @@ describe('layoutText', () => {
   })
 
   it.each([
-    ['a swipe', 2],
-    ['a screenful', 8],
+    ['a swipe', 2, true],
+    ['a screenful', 8, true],
+    ['a swipe', 2, false],
+    ['a screenful', 8, false],
   ])(
-    'asked to stay at its end, leaves no line unread between pages when moved by %s, up or down, however few lines a page holds',
-    (_name, wanted) => {
+    'leaves no line unread between pages when moved by %s of %s lines, up or down, however few lines a page holds (staying at its end: %s)',
+    (_name, wanted, end) => {
       const dense = Array.from({ length: 20 }, (_, at) => `${String(at).padStart(2, '0')}${'í'.repeat(110)}`).join('\n')
-      const view = { title: 'Log', body: dense, end: true }
+      const view = { title: 'Log', body: dense, end }
       const numbers = (boxes: ReturnType<ReturnType<typeof layoutText>>['boxes']) =>
         by(boxes, 'body')
           .text.split('\n')
           .map(line => Number(line.slice(0, 2)))
-      let laid = layoutText(view)({ top: 0 })
+      let laid = layoutText(view)({ top: end ? 0 : layoutText(view)({ top: 0 }).last })
       const up = [numbers(laid.boxes)]
       for (let moves = 0; moves < 40 && up.at(-1)![0] > 0; moves++) {
         laid = layoutText(view)({ ...laid.state, top: laid.state.top - laid.stride(wanted).up })
@@ -188,9 +201,9 @@ describe('layoutText', () => {
     },
   )
 
-  it('moves an ordinary text by the swipe or the screenful it always did', () => {
+  it('moves an ordinary text by the swipe or the screenful, and up no further than its first line', () => {
     expect(layoutText({ title: 'Ana', body })({ top: 4 }).stride(2)).toEqual({ up: 2, down: 2 })
-    expect(layoutText({ title: 'Ana', body })({ top: 4 }).stride(8)).toEqual({ up: 8, down: 8 })
+    expect(layoutText({ title: 'Ana', body })({ top: 4 }).stride(8)).toEqual({ up: 4, down: 8 })
   })
 
   it('asked to stay at its end, shows a short text from its first line', () => {
