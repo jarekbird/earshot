@@ -110,6 +110,7 @@ const MORE = 'earshot.more'
 const UP = 'earshot.up'
 const DOWN = 'earshot.down'
 const CHOOSE = 'earshot.choose'
+const CHOOSER = 'earshot.actions'
 const INSTEAD = 'instead'
 const TURN_END = 'end of a voice turn'
 const TURN_SET = 'settings of a voice turn'
@@ -581,7 +582,7 @@ export class Shell {
 
   #chooser(actions: readonly Action[]): Action {
     return action({
-      id: 'earshot.actions',
+      id: CHOOSER,
       say: this.#words.more,
       risk: 'safe',
       targets: () => actions.map(a => ({ id: a.id, say: a.say, value: a })),
@@ -1204,7 +1205,7 @@ export class Shell {
   }
 
   #acted(chosen: Action, risk: Risk, voiced: boolean, asked: boolean, outcome: Acted, ms: number, error?: unknown): void {
-    if (outcome === 'target') return
+    if (outcome === 'target' || chosen.id === CHOOSER) return
     const log = this.#logged?.log
     if (!log) return
     const id = actionNameOf(log, chosen.id)
@@ -1228,6 +1229,7 @@ export class Shell {
     },
   ): Promise<void> {
     const began = Date.now()
+    const from = showingsOf(this.#router).current
     const ended = (outcome: Acted, error?: unknown) =>
       this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error)
     try {
@@ -1249,8 +1251,8 @@ export class Shell {
       const running = jumps ? this.#router.jumping(act) : act()
       this.#said = false
       const outcome = await this.#life.guard(running)
-      const moved = moves !== this.#moves && inputs !== this.#inputs
-      ended(left || (outcome.done && moved) ? 'left' : outcome.done ? 'done' : outcome.why)
+      const away = !jumps && !showingsOf(this.#router).onPath(from)
+      ended(left || (outcome.done && away) ? 'left' : outcome.done ? 'done' : outcome.why)
       if (left) return
       if (outcome.done) return this.redraw()
       const clear = () => inputs === this.#inputs && shows === this.#shows && progressOf(this.#glasses).card() === this.#over

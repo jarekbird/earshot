@@ -1007,7 +1007,8 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   takes its turn with any other log on that bridge, One log on a storage at a time below), in memory when the bridge
   has no storage calls, with the version `unknown` and the preset `production`, and ends it with itself. It adds no
   API: an app that wants its log, its version, its preset, its own kinds or sharing makes its own and passes it, and
-  one that wants nothing kept passes its own made with `storage: null`.
+  one that wants nothing written passes its own made with `storage: null`, which keeps it in memory only. Its cost
+  is any log's: up to about 1.9 MB of the Even app's storage under Earshot's keys.
 - **Errors nothing caught.** The log listens on the page for `error` and `unhandledrejection` and logs `app.error`:
   `from` (`thrown` or `refused`), the error's name when it is on the fixed list (`failureOf`), its status, and
   `at`, the script, line and column it came from: from the event, or else from the first frame of the stack, read
@@ -1035,18 +1036,22 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   `share` (or is `test`). The label is read again when the wearer taps yes, so a choice that changed while it asked
   is asked again, never turned the other way; the two labels must differ, or `shareAction` throws, since only the
   label says which way a tap goes. The words are the app's to change.
-- **The choice is kept.** Each `sharing` call writes the wearer's choice under `earshot.log.sharing`: `on`, or `off`
-  as it is asked and `forgotten` once its forget is saved (or there was nothing to forget). A launch reads it with the
-  rest of the log. `off` is a turning off whose forget may never have been saved, so the first time the launch knows
-  its share state (at load, or later when a read that failed is tried again or a round reads it), it forgets before
-  anything else, with that moment as its cutoff, whatever the app called first; once saved, the choice becomes
-  `forgotten`. So nothing logged before a turning off is ever sent, even when the forget of it was lost, and what a
-  later launch logs while off is still sent at the next turning on. `on` with an install id kept turns sharing on once
-  the share state is known, as `sharing(true)` would, unless the app called `sharing` first. A choice that could not be
-  read restores nothing. Turning off writes `off` before the forget, so a launch turns sharing back on only when
-  neither was saved, and storage then takes no writes at all. An app that keeps the choice itself calls `sharing`
-  before the log has loaded; a call after it still turns sharing off at once, but a round restored to on may have sent
-  a batch by then.
+- **The choice is kept, by simple rules.** The wearer's last word is kept under `earshot.log.sharing`, `on` or `off`,
+  so neither old `off` nor new `on` can be undone by a write that was lost:
+  - Turning off writes `off` before its forget, and only when there is something to forget, so an app that restores
+    "off" for a wearer who never shared writes nothing, and the first turning on still sends what came before.
+  - Turning on writes `on` only once its first round has saved the share state, so `on` is never kept while a
+    forget it replaced is not saved.
+  - A launch that reads `off`, or cannot read the choice, starts clean the first time it knows its share state (at
+    load, on a read tried again, or in a round), whatever the app called first: it drops the install id and every
+    destination's number, keeps a forget with this launch's start as its cutoff, saves it, and adds nothing to the
+    list of launches a forget lets through. So turning on again shares from the launch that turns it on, never what
+    was logged while sharing was off, and never what came before a turning off whose forget was lost.
+  - A launch that reads `on`, with an install id kept, turns sharing on once the log has loaded, as `sharing(true)`
+    would, unless the app called `sharing` first. A share state read late turns it on then.
+  - So sharing comes back on only when the turning off saved neither its choice nor its forget, and storage then
+    takes no writes at all. An app that keeps the choice itself calls `sharing` before the log has loaded; a call
+    after it still turns sharing off at once, but a round restored to on may have sent a batch by then.
 
 A note app and a timer: the note app makes its log with `actions: ['open', 'delete']` and a relay, and lists
 `log.shareAction()` in its menu; a wearer says a note would not open, and the log shows `app.action` `open` `failed`
@@ -1189,9 +1194,10 @@ refused batch.
   storage still holds. While a ring size stays damaged nothing is pruned, and the list grows by a session id a
   launch. A forget is kept
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
-  it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
-  all there is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it
-  loads, and the log holds its own writes while a read or write of the share state is on its way, so a launch's
+  it is; a launch after one whose storage would not keep the forget finishes it when it reads the kept choice `off` (The
+  choice is kept, above); one whose storage kept neither has nothing to remember it by, the storage being all there
+  is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it
+  loads (a launch that reads `off` writes a fresh forget instead of joining), and the log holds its own writes while a read or write of the share state is on its way, so a launch's
   join is stored before its events are. A launch whose join could not be read or written tries again, at most once
   for each of the log's writes, which go ahead once that try is over. A state that cannot be read as one, lacks a
   field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or
@@ -1285,8 +1291,6 @@ In `test` the log writes each event to the console as `[earshot log] {…}`, and
 
 ### Not decided
 
-- Whether Earshot makes a log of its own when the app passes none: every app would have one with no code, at the
-  cost of about 1.7 MB of the Even app's storage under Earshot's keys that the app did not ask for.
 - Whether `earshot-check` warns when a build shares its log but the app's privacy text does not name the relay.
 - Whether a report also reaches the developer as an alert (Alerts, above).
 

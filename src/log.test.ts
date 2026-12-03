@@ -1142,6 +1142,14 @@ describe('errors nothing caught', () => {
     const changed = v8('see notes@private.js:3:4')
     changed.message = 'changed after it was thrown'
     page.dispatchEvent(refused(changed))
+    const lines = v8('line one\n    at open (https://app.example/private-note.js:1:1)')
+    lines.message = 'changed after it was thrown'
+    page.dispatchEvent(refused(lines))
+    const unnamed = Object.assign(new Error('read@private.js:12:4'), {
+      name: '',
+      stack: 'read@private.js:12:4\n    at send (https://app.example/js/main.js:12:5)',
+    })
+    page.dispatchEvent(refused(unnamed))
     page.dispatchEvent(
       thrown(Object.assign(new Error('no place'), { stack: '' }), { filename: 'data:text/javascript,alert("Ana")', lineno: 1, colno: 1 }),
     )
@@ -1150,7 +1158,7 @@ describe('errors nothing caught', () => {
         .entries()
         .filter(e => e.k === 'app.error')
         .map(e => e.d.at),
-    ).toEqual(['main.js:12:5', 'main.js:12:5', 'main.js:12:5', 'notes.js:40:9', 'main.js:12:5', undefined])
+    ).toEqual(['main.js:12:5', 'main.js:12:5', 'main.js:12:5', 'notes.js:40:9', undefined, undefined, 'main.js:12:5', undefined])
     log.end()
   })
 

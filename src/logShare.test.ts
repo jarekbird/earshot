@@ -66,6 +66,7 @@ const forgotten = async () => {
   a.end()
   await vi.advanceTimersByTimeAsync(1_000)
 }
+const lostChoice = () => void storage.items.delete('earshot.log.sharing')
 const allowed = async () => (JSON.parse((await store.get('earshot.log.share')) ?? 'null') as { forgot: { after: string[] } }).forgot.after
 
 beforeEach(() => {
@@ -716,7 +717,7 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
-  it('sends what a launch that never shared logged after a forget, once a later launch turns sharing on', async () => {
+  it('sends what a launch that never shared logged after a forget, once a later launch turns sharing on, when the choice kept was lost', async () => {
     const { transport, pulls } = relay()
     const a = make({ share: transport })
     await loadedOf(a)
@@ -726,6 +727,7 @@ describe('sharing the log with the developer', () => {
     await a.sharing(false)
     a.end()
     await vi.advanceTimersByTimeAsync(1_000)
+    lostChoice()
     const b = make({ share: transport })
     await loadedOf(b)
     b.add('sync.pull', { n: 2 })
@@ -739,7 +741,7 @@ describe('sharing the log with the developer', () => {
     c.end()
   })
 
-  it('keeps on its list only the launches whose events storage still holds, once it could read them all', async () => {
+  it('keeps on its list only the launches whose events storage still holds, once it could read them all, when the choice kept was lost', async () => {
     const { transport } = relay()
     const a = make({ share: transport })
     await loadedOf(a)
@@ -749,6 +751,7 @@ describe('sharing the log with the developer', () => {
     a.end()
     await vi.advanceTimersByTimeAsync(1_000)
     for (let i = 0; i < 3; i++) {
+      lostChoice()
       const later = make({ share: transport })
       await loadedOf(later)
       later.end()
@@ -1018,7 +1021,7 @@ describe('sharing the log with the developer', () => {
     again.end()
   })
 
-  it('forgets nothing when restored off while the join of its launch is still being written, so what came after a forget is still sent', async () => {
+  it('forgets nothing when restored off while the join of its launch is still being written, so what came after a forget is still sent, when the choice kept was lost', async () => {
     const { transport, pulls } = relay()
     const a = make({ share: transport })
     await loadedOf(a)
@@ -1034,6 +1037,7 @@ describe('sharing the log with the developer', () => {
       if (key === 'earshot.log.share') await new Promise<void>(done => (release = done))
       return set(key, value)
     }
+    lostChoice()
     const b = make({ share: transport })
     await loadedOf(b)
     await settle()
@@ -1047,7 +1051,7 @@ describe('sharing the log with the developer', () => {
     b.end()
   })
 
-  it('lets a launch made with no transport join a forget, sending nothing itself, so a later launch that shares sends what it logged', async () => {
+  it('lets a launch made with no transport join a forget, sending nothing itself, so a later launch that shares sends what it logged, when the choice kept was lost', async () => {
     const { transport, sent, pulls } = relay()
     const a = make({ share: transport })
     await loadedOf(a)
@@ -1058,6 +1062,7 @@ describe('sharing the log with the developer', () => {
     a.end()
     await vi.advanceTimersByTimeAsync(1_000)
     const batches = sent.length
+    lostChoice()
     const b = make()
     await loadedOf(b)
     b.add('sync.pull', { n: 2 })
@@ -1113,7 +1118,7 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
-  it('writes its join of a forget again when the first write failed, so a later launch sends what it logged while off', async () => {
+  it('writes its join of a forget again when the first write failed, so a later launch sends what it logged while off, when the choice kept was lost', async () => {
     const { transport, pulls } = relay()
     const a = make({ share: transport })
     await loadedOf(a)
@@ -1131,6 +1136,7 @@ describe('sharing the log with the developer', () => {
       }
       return set(key, value)
     }
+    lostChoice()
     const b = make({ share: transport })
     await loadedOf(b)
     b.add('sync.pull', { n: 1 })
@@ -1253,7 +1259,7 @@ describe('sharing the log with the developer', () => {
     log.end()
   })
 
-  it('joins a forget from a launch with no transport also when its first read of the share state failed', async () => {
+  it('joins a forget from a launch with no transport also when its first read of the share state failed, when the choice kept was lost', async () => {
     const a = make({ share: relay().transport })
     await loadedOf(a)
     void a.sharing(true)
@@ -1270,6 +1276,7 @@ describe('sharing the log with the developer', () => {
       }
       return get(key)
     }
+    lostChoice()
     const b = make()
     await loadedOf(b)
     b.add('sync.pull', { n: 2 })
@@ -1527,8 +1534,9 @@ describe('sharing the log with the developer', () => {
     c.end()
   })
 
-  it('joins a forget at its end also when its first read of the share state failed and no retry came before', async () => {
+  it('joins a forget at its end also when its first read of the share state failed and no retry came before, when the choice kept was lost', async () => {
     await forgotten()
+    lostChoice()
     const get = storage.getLocalStorage
     let failed = false
     storage.getLocalStorage = async key => {
@@ -2192,7 +2200,7 @@ describe("the wearer's choice, kept across launches", () => {
     await close(next)
   })
 
-  it('sends at the next turning on what later launches logged while off, once a turning off was saved', async () => {
+  it('shares from the launch that turns it on again, never what launches logged while it was off', async () => {
     const first = await launch(relay().transport)
     await first.sharing(true)
     await settle()
@@ -2203,9 +2211,95 @@ describe("the wearer's choice, kept across launches", () => {
     await close(quiet)
     const { transport, pulls } = relay()
     const next = await launch(transport)
+    next.add('sync.pull', { n: 6 })
     await next.sharing(true)
     await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
-    expect(pulls()).toEqual([5])
+    expect(pulls()).toEqual([6])
+    await close(next)
+  })
+
+  it('keeps a turning on for the next launch only once its first round has saved, so a turning off it replaced is finished first', async () => {
+    const first = await launch(relay(never).transport)
+    first.add('sync.pull', { n: 1 })
+    await first.sharing(true)
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    await first.sharing(false).catch(() => {})
+    await close(first)
+    const second = make({ share: relay(never).transport })
+    void second.sharing(true)
+    await loadedOf(second)
+    await settle()
+    expect(storage.items.get('earshot.log.sharing')).toMatch(/"value":"off"/)
+    second.end()
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const third = await launch(transport)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([third.shareStatus.on, pulls()]).toEqual([false, []])
+    await close(third)
+  })
+
+  it('takes a choice it could not read as off, so a lost turning off is still finished first', async () => {
+    const first = await launch(relay(never).transport)
+    first.add('sync.pull', { n: 1 })
+    await first.sharing(true)
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    await first.sharing(false).catch(() => {})
+    await close(first)
+    storage.setLocalStorage = set
+    const get = storage.getLocalStorage
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.sharing') throw new Error('The read failed.')
+      return get(key)
+    }
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    next.add('sync.pull', { n: 2 })
+    await next.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([2])
+    storage.getLocalStorage = get
+    await close(next)
+  })
+
+  it('keeps a newer turning on made before the log loaded, once a lost turning off is finished', async () => {
+    const first = await launch(relay(never).transport)
+    first.add('sync.pull', { n: 1 })
+    await first.sharing(true)
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    await first.sharing(false).catch(() => {})
+    await close(first)
+    storage.setLocalStorage = set
+    const second = make({ share: relay().transport })
+    void second.sharing(true)
+    await loadedOf(second)
+    second.add('sync.pull', { n: 2 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    await close(second)
+    const { transport, pulls } = relay()
+    const third = await launch(transport)
+    third.add('sync.pull', { n: 3 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([third.shareStatus.on, pulls()]).toEqual([true, [3]])
+    await close(third)
+  })
+
+  it('shares at the first turning on what earlier launches logged, when nobody ever turned it off', async () => {
+    const quiet = await launch(relay().transport)
+    quiet.add('sync.pull', { n: 4 })
+    await quiet.sharing(false)
+    await close(quiet)
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    await next.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([4])
     await close(next)
   })
 
@@ -2301,6 +2395,7 @@ describe('the action to share, made by Earshot', () => {
     expect(none.shareAction({ none: 'This build shares no logs' }).blocked()).toBe('This build shares no logs')
     expect(await none.shareAction().run()).toEqual({ done: false, why: 'blocked', say: 'This app shares no logs' })
     expect(() => none.shareAction({ share: 'Log sharing', stop: 'Log sharing' })).toThrow(/different words/)
+    expect(() => none.shareAction({ share: 'Toggle logs', stop: 'Toggle\u200B  Logs' })).toThrow(/different words/)
     none.end()
   })
 

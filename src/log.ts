@@ -197,6 +197,7 @@ const V8_FRAME = /^\s+at\s+(?:[^()]*\()?([^()\s]+):(\d+):(\d+)\)?$/
 const AT_FRAME = /^[^\s@]*@(\S+):(\d+):(\d+)$/
 const SCRIPT = /^[\w.-]+\.(?:[cm]?js|jsx|tsx?|html?)$/
 const MOVES: readonly string[] = ['earshot.up', 'earshot.down', 'earshot.choose']
+const OWN_ACTIONS: readonly string[] = [...MOVES, 'earshot.share']
 const ERRORS_CAP: Cap = { max: 10, windowMs: 60_000 }
 
 function placeOf(file: unknown, line: unknown, column: unknown): Scrubbed | undefined {
@@ -208,10 +209,10 @@ function placeOf(file: unknown, line: unknown, column: unknown): Scrubbed | unde
 function framesOf(error: unknown): string[] {
   const stack = readOf(() => (error as { stack?: unknown } | null)?.stack)
   if (typeof stack !== 'string') return []
-  const name = readOf(() => (error as Error).name)
-  const message = readOf(() => (error as Error).message)
-  const head = typeof message === 'string' && message ? `${String(name)}: ${message}` : String(name)
-  return (stack.startsWith(head) ? stack.slice(head.length) : stack).split('\n')
+  const said = [readOf(() => (error as Error).name), readOf(() => (error as Error).message)]
+  const head = said.filter(part => typeof part === 'string' && part).join(': ')
+  if (head && stack.startsWith(head)) return stack.slice(head.length).split('\n')
+  return /\n\s+at\s/.test(`\n${stack}`) ? [] : stack.split('\n')
 }
 
 function thrownAt(event: unknown, error: unknown): Scrubbed | undefined {
@@ -352,6 +353,13 @@ export interface ShareWords {
   hint: string
   none: string
 }
+
+const seen = (words: string) =>
+  words
+    .normalize('NFKC')
+    .replace(/[\p{Cf}\p{Cc}\p{Z}\s]+/gu, ' ')
+    .trim()
+    .toLowerCase()
 
 const SHARE_WORDS: ShareWords = {
   share: 'Share logs',
@@ -658,12 +666,12 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#share?.onChange(listen) ?? (() => {})
   }
   nameOf(id: string): Scrubbed | undefined {
-    return id.startsWith('earshot.') || this.#actions.has(id) ? scrub(id, 64) : undefined
+    return OWN_ACTIONS.includes(id) || this.#actions.has(id) ? scrub(id, 64) : undefined
   }
 
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
-    if (said.share === said.stop)
+    if (seen(said.share) === seen(said.stop))
       throw new RangeError('Sharing and stopping need different words, so a tap confirms the one the wearer read.')
     const log = this
     return action({
@@ -840,7 +848,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#first = this.#g + 1
     const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
-    this.#share?.chose(choice ?? undefined)
+    this.#share?.chose(choice)
     if (shared !== undefined)
       this.#share?.boot(shared, unseen ? null : new Set(read.flatMap(text => parseLines(text).map(e => e.s))), earlier)
     const used = read.reduce((last, text, i) => (text ? i + 1 : last), 0)

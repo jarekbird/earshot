@@ -80,12 +80,12 @@ class Disk {
         const reader = this.reader
         return this.#queue(() => {
           if (this.dead) throw new Error('The phone is gone.')
+          const text = this.items.get(key) ?? ''
+          if (key === CHOICE_KEY && reader) reader.choice = text
           if (this.chance() < this.faults.failReads) {
             this.faulted(null)
             throw new Error('The read failed.')
           }
-          const text = this.items.get(key) ?? ''
-          if (key === CHOICE_KEY && reader) reader.choice = text
           return text
         })
       },
@@ -538,10 +538,7 @@ async function run(seed: number): Promise<void> {
       for (const off of calls.filter(call => !call.on && forgets(call))) {
         const bound = (inst: Instance) =>
           inst === off.inst ||
-          (inst.shares &&
-            inst.createdAt > off.at &&
-            /"value":"off"/.test(inst.choice ?? '') &&
-            !calls.some(call => call.on && call.at > off.at && call.at < inst.createdAt)) ||
+          (inst.shares && inst.createdAt > off.at && /"value":"off"/.test(inst.choice ?? '') && true) ||
           off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.knownAt)
         for (const sent of sends.filter(s => s.at > off.at && bound(s.inst))) {
           const leaked = sent.ids.filter(id => off.before.has(id))

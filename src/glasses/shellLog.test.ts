@@ -300,6 +300,68 @@ describe('an action the wearer left', () => {
   })
 })
 
+describe('actions in the log, as the shell runs them', () => {
+  const setUp = (actions: Action[], names: string[] = []) => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: names })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    const router: Router = new Router({ home: { id: 'home', actions: () => actions, view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, glasses, router)
+    return { life, fake, log, router }
+  }
+
+  it("does not name an action of the app whose id only looks like one of Earshot's", async () => {
+    const { life, fake, log } = setUp([action({ id: 'earshot.home', say: 'Go', risk: 'safe', run: () => {} })])
+    await settle()
+    fake.pick('Go')
+    await settle()
+    expect(of(log, 'app.action').map(e => e.d.id)).toEqual([undefined])
+    life.end()
+  })
+
+  it('is done when an input came while it ran but the action opened its own screen', async () => {
+    let finish = () => {}
+    let router: Router | undefined
+    const next = action({
+      id: 'next',
+      say: 'Next',
+      risk: 'safe',
+      run: async () => {
+        await new Promise<void>(done => (finish = done))
+        router!.open({ id: 'results', view: () => text({ title: 'Results', body: '' }) })
+      },
+    })
+    const set = setUp([next], ['next'])
+    router = set.router
+    await settle()
+    set.fake.pick('Next')
+    await settle()
+    set.fake.foreground()
+    await settle()
+    finish()
+    await settle()
+    expect(of(set.log, 'app.action').map(e => e.d.outcome)).toEqual(['done'])
+    set.life.end()
+  })
+
+  it('logs one action for a pick in More, the one picked', async () => {
+    const many = Array.from({ length: 12 }, (_, i) => action({ id: `a${i}`, say: `Action ${i}`, risk: 'safe', run: () => {} }))
+    const { life, fake, log } = setUp(
+      many,
+      many.map(one => one.id),
+    )
+    await settle()
+    fake.pick(fake.menuItems().find(item => item.name.startsWith('More'))!.name)
+    await settle()
+    expect(of(log, 'app.action')).toEqual([])
+    fake.tap()
+    await settle()
+    expect(of(log, 'app.action').map(e => e.d.id)).toEqual([expect.stringMatching(/^a\d+$/)])
+    life.end()
+  })
+})
+
 describe('the action to share, on the glasses', () => {
   it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
     const life = new Lifetime()
