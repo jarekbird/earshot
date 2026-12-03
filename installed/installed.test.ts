@@ -146,6 +146,7 @@ describe('Earshot as an app installs it', { timeout: 60_000 }, () => {
     expect(settings.fileNames.map(file => relative(copy, file)).sort()).toEqual(['main.ts', 'worker.ts'])
     expect(problems(ts.getPreEmitDiagnostics(ts.createProgram(settings.fileNames, settings.options)))).toEqual([])
     await import(pathToFileURL(join(copy, 'build.mjs')).href)
+    expect(readFileSync(join(copy, 'dist', 'main.js'), 'utf8')).not.toMatch(/\.get\(["']logs["']\)/)
     const find = createRequire(join(copy, 'main.js'))
     const { checkApp } = await import(pathToFileURL(find.resolve('earshot/check')).href)
     expect(checkApp({ root: copy, manifest: 'build/app.json', dist: 'dist' })).toEqual({ problems: [], files: 2, whitelist: [] })

@@ -740,6 +740,8 @@ The line, as states:
   - Workers AI takes every setting of a speech model as text, a number or a boolean being refused.
 - The app lists the relay twice in its whitelist: `https://` for a hold and `wss://` for live speech. The store
   check cannot see a missing `wss://` entry, because the address is made from the host as the app runs.
+- A shipped build of the example takes every host from its build (`EARSHOT_RELAY`); only a trace build, as the
+  simulator tests make, takes its log relay from the page's `logs` flag.
 - The example takes the relay's secret from a field on its phone page only, and says it with its three calls as with live speech. It reads the field at each call and makes a new caller only when the secret differs, so what a caller knows of a refusal (the thirty seconds it holds back) outlasts an edit that changed nothing. What the glasses show is written to the
   console only in the build the simulator tests make, never in the packed one: with live speech a frame holds what
   was said.
@@ -1030,7 +1032,8 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   of it the storage holds, not only those kept in memory.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
-  tried again by the next launch.
+  tried again by the next launch. A size that could not be read, or is not a whole number from 1 to 10,000, is
+  never written over: which slots it named is not known, so every launch after takes earlier launches as possible.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
   thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
   session was last alive.
@@ -1108,7 +1111,8 @@ refused batch.
   of the segment, the alive key and the share state failed at once, since it cannot know which numbers went and
   sends again rather than lose. Sharing is at least once across launches, and `earshot-logs` drops the copies by
   `s:n`. An order number read back is taken only as a whole number from 0 to 2^52, so counting on from it always
-  counts.
+  counts. Each launch adds 2^32, so that bound is a million launches away; a number past it only comes from damaged
+  storage, which is taken as a forget before the launch.
 - Batches are at most 60 KB and 500 events. A transport may say the age of events it takes (`takes`); `relayLogs`
   takes what the relay does, four days back less an hour and a day ahead, so an event out of that never gets a whole
   batch refused: for that destination it is settled unsent. A transport that says nothing is sent every event. Its
@@ -1118,7 +1122,7 @@ refused batch.
   when the wearer turns sharing on again. No other session is sent again under any id, whatever the log could read
   and whatever the clock did: a session in a segment that could not be read, or one out of memory, is on no list. A
   launch that read every segment, and every slot an earlier ring had, keeps on the list only the sessions the
-  storage still holds. A forget is kept
+  storage still holds. The list keeps the last thousand launches at most. A forget is kept
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
   it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
   all there is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it

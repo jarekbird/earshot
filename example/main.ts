@@ -110,7 +110,7 @@ const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
 const preset = flags.has('log') ? 'development' : EARSHOT_TRACE && !flags.has('shipped') ? 'test' : 'production'
-const LOGS = flags.get('logs') ?? EARSHOT_RELAY
+const LOGS = (EARSHOT_TRACE && flags.get('logs')) || EARSHOT_RELAY
 const share: LogTransport | undefined = LOGS ? relayLogs({ host: LOGS, secret: () => secret.value || undefined }) : undefined
 const log = createLog({
   version: 'example',

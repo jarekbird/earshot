@@ -44,7 +44,7 @@ describe('the example app in the real Even Hub simulator', () => {
   let relay: Server
   let flux: WebSocketServer
   let url: string
-  let shareNow = false
+  const sharesNow = new Set<string>()
   beforeAll(async () => {
     flux = new WebSocketServer({
       port: 0,
@@ -104,7 +104,7 @@ describe('the example app in the real Even Hub simulator', () => {
     </script>`
     const sharing = `<script>
       const asking = setInterval(async () => {
-        if (!(await (await fetch('${SHARE_NOW}')).text())) return
+        if (!(await (await fetch('${SHARE_NOW}' + location.search)).text())) return
         clearInterval(asking)
         document.getElementById('report').click()
         document.getElementById('share').click()
@@ -122,10 +122,10 @@ describe('the example app in the real Even Hub simulator', () => {
         if (typing && request.method === 'POST') typing.done = true
         return void response.end(typing?.now ? PHRASE : '')
       }
-      if (address === SHARE_NOW) return void response.end(shareNow ? 'yes' : '')
+      if (address.startsWith(SHARE_NOW)) return void response.end(sharesNow.has(address.slice(SHARE_NOW.length)) ? 'yes' : '')
       const wanted = address === '/main.js'
       response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
-      response.end(wanted ? script : address.startsWith(TYPED_LATER) ? `${page}${later}` : (pages[address] ?? page))
+      response.end(wanted ? script : address.startsWith(TYPED_LATER) ? `${page}${later}` : (pages[address.split('?')[0]] ?? page))
     })
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -198,13 +198,14 @@ describe('the example app in the real Even Hub simulator', () => {
 
   it('sends its log to the relay only once the wearer turns sharing on, also a detail its group keeps in a shipped build, and nothing of what the glasses show', async () => {
     const { dir, batches, flag } = await ownLogs()
-    const sim = await start(`shipped&${flag}`, false, SHARE_LATER)
+    const mine = `?${randomUUID()}`
+    const sim = await start(`shipped&${flag}`, false, `${SHARE_LATER}${mine}`)
     await sim.input('tap')
     await sim.shows('Earshot draws this list')
     await new Promise(wait => setTimeout(wait, 2_000))
     expect(batches()).toEqual([])
-    shareNow = true
-    onTestFinished(() => void (shareNow = false))
+    sharesNow.add(mine)
+    onTestFinished(() => void sharesNow.delete(mine))
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     const report = await sim.logged(/report: /, 10_000)

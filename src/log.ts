@@ -693,7 +693,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const sized = typeof ring === 'string' && /^[1-9]\d{0,4}$/.test(ring) && Number(ring) <= MAX_RING
     const was = sized ? Number(ring) : 0
     for (let i = this.#segments; i < was; i++) this.#dirty.set(i, '')
-    this.#ringDirty = was !== this.#segments
+    this.#ringDirty = sized ? was !== this.#segments : ring === null
     const cutoff = Date.now() - this.#maxMs
     const texts = read.map((text, i) => {
       if (!text) return text

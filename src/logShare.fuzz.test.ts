@@ -6,8 +6,8 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142,
-  1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091,
+  1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -137,6 +137,7 @@ interface Instance {
   guessed: boolean
   wanted: boolean
   ended: boolean
+  crashed: boolean
   endedAt: number
   writeFaulted: boolean
   calls: Call[]
@@ -167,6 +168,7 @@ interface Send {
   answer: Answer | 'aborted' | null
   answeredAt: number
   abortedAt: number
+  graceful: boolean
 }
 
 async function run(seed: number): Promise<void> {
@@ -219,15 +221,21 @@ async function run(seed: number): Promise<void> {
           answer: null,
           answeredAt: 0,
           abortedAt: 0,
+          graceful: false,
         }
         sends.push(sent)
         const answer = r.pick(answers)
         const deaf = !healing && r.next() < 0.25
         const wait = healing ? r.int(80) : r.pick([r.int(80), r.int(80), 2_000, 40_000])
         return new Promise<number>((resolve, reject) => {
+          let grace: ReturnType<typeof setTimeout> | undefined
           const aborted = () => {
             if (sent.answer !== null) return
             sent.abortedAt = ++clock
+            if (me.ended && !me.crashed) {
+              sent.graceful = true
+              grace = setTimeout(() => (sent.graceful = false), SEND_MS - 1)
+            }
             if (deaf) return
             sent.answer = 'aborted'
             clearTimeout(timer)
@@ -239,6 +247,7 @@ async function run(seed: number): Promise<void> {
               ? undefined
               : setTimeout(() => {
                   if (sent.answer !== null) return
+                  clearTimeout(grace)
                   sent.answer = answer
                   sent.answeredAt = ++clock
                   if (answer === 'throw') reject(new TypeError('Failed to fetch'))
@@ -273,6 +282,7 @@ async function run(seed: number): Promise<void> {
         guessed: calm && guessedFrom(disk.items),
         wanted: false,
         ended: false,
+        crashed: false,
         endedAt: Infinity,
         writeFaulted: false,
         calls: [],
@@ -415,6 +425,7 @@ async function run(seed: number): Promise<void> {
           const was = live
           const held = new Map(was.disk.items)
           was.disk.dead = true
+          was.crashed = true
           breaks.push(++clock)
           const kept = idsIn(held)
           for (const each of instances)
@@ -514,7 +525,8 @@ async function run(seed: number): Promise<void> {
 
       for (const [i, first] of sends.entries()) {
         if (typeof first.answer !== 'number' || first.answer < 200 || first.answer >= 300) continue
-        if (first.abortedAt && first.answeredAt > first.abortedAt) continue
+        const kept = first.graceful && !first.inst.calls.some(call => !call.on && call.at > first.at)
+        if (first.abortedAt && first.answeredAt > first.abortedAt && !kept) continue
         for (const again of sends.slice(i + 1)) {
           if (again.to !== first.to || again.at < first.answeredAt || breaks.some(at => at > first.answeredAt && at < again.at)) continue
           const twice = again.ids.filter(id => first.ids.includes(id))

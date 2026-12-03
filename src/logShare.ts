@@ -9,6 +9,7 @@ export const SEND_MS = 30_000
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
 const RETRY_MS = 5_000
+const MAX_AFTER = 1_000
 
 export interface LogTransport {
   send(install: string, lines: readonly string[], signal: AbortSignal): Promise<number>
@@ -293,6 +294,7 @@ export class LogShare {
     const me = this.source.session
     const after = stored ? forgot.after.filter(s => stored.has(s)) : [...forgot.after]
     if (me !== forgot.session && !after.includes(me)) after.push(me)
+    after.splice(0, after.length - MAX_AFTER)
     if (after.length === forgot.after.length && after.every((s, i) => s === forgot.after[i])) return false
     this.#state = { ...this.#state!, forgot: { ...forgot, after } }
     return true

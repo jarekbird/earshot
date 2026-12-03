@@ -1657,6 +1657,51 @@ describe('sharing the log with the developer', () => {
     c.end()
   })
 
+  it('sends what a forget allows from a slot past two smaller launches, when the ring size is damaged', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 7, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.5', JSON.stringify({ earshot: 1, at: Date.now(), value: line }))
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: 'bad' }))
+    storage.items.set(
+      'earshot.log.share',
+      JSON.stringify({
+        earshot: 1,
+        at: Date.now(),
+        value: JSON.stringify({ sent: {}, forgot: { session: 'b'.repeat(16), n: 0, after: ['a'.repeat(16)] } }),
+      }),
+    )
+    for (let i = 0; i < 2; i++) {
+      const small = make({ maxEvents: 10 })
+      await loadedOf(small)
+      await vi.advanceTimersByTimeAsync(10_000)
+      small.end()
+      await vi.advanceTimersByTimeAsync(3_000)
+    }
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toContain(7)
+    c.end()
+  })
+
+  it('keeps on the list of a forget the last thousand launches, the newest with them', async () => {
+    const after = Array.from({ length: 1_000 }, (_, i) => i.toString(16).padStart(16, '0'))
+    storage.items.set(
+      'earshot.log.share',
+      JSON.stringify({ earshot: 1, at: Date.now(), value: JSON.stringify({ sent: {}, forgot: { session: 'b'.repeat(16), n: 0, after } }) }),
+    )
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: 'bad' }))
+    const log = make()
+    await loadedOf(log)
+    await settle()
+    const kept = await allowed()
+    expect(kept).toHaveLength(1_000)
+    expect(kept.at(-1)).toBe(log.entries().at(-1)!.s)
+    expect(kept[0]).toBe(after[1])
+    log.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})
