@@ -1425,6 +1425,75 @@ describe('sharing the log with the developer', () => {
     b.end()
   })
 
+  it('sends nothing of an earlier launch kept in a slot past a smaller ring, when the share record is lost', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.2', JSON.stringify({ earshot: 1, at: Date.now(), value: line }))
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '3' }))
+    const b = make({ share: relay().transport, maxEvents: 10 })
+    await loadedOf(b)
+    await settle()
+    const held = new Map(storage.items)
+    storage = {
+      items: held,
+      delay: 0,
+      getLocalStorage: async key => held.get(key) ?? '',
+      setLocalStorage: async (key, value) => (held.set(key, value), true),
+    }
+    const { transport, pulls } = relay()
+    const c = make({ share: transport, maxEvents: 500 })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([])
+    c.end()
+  })
+
+  it('forgets nothing on a turning off restored before a fresh launch has loaded, so it sends what it logs once turned on', async () => {
+    const get = storage.getLocalStorage
+    let release = () => {}
+    storage.getLocalStorage = key =>
+      key === 'earshot.log.0' ? new Promise<string>(done => (release = () => void get(key).then(done))) : get(key)
+    const { transport, pulls } = relay()
+    const log = make({ share: transport })
+    log.add('sync.pull', { n: 1 })
+    const off = log.sharing(false)
+    await settle()
+    storage.getLocalStorage = get
+    release()
+    await off
+    await loadedOf(log)
+    void log.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([1])
+    log.end()
+  })
+
+  it('writes its last events at its end only after its join of a forget is stored', async () => {
+    await forgotten()
+    const set = storage.setLocalStorage
+    const writes: string[] = []
+    let held = false
+    let release = () => {}
+    storage.setLocalStorage = async (key, value) => {
+      writes.push(key)
+      if (key === 'earshot.log.share' && !held) {
+        held = true
+        await new Promise<void>(done => (release = done))
+      }
+      return set(key, value)
+    }
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 2 })
+    b.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(held).toBe(true)
+    expect(writes.filter(key => /^earshot\.log\.\d+$/.test(key))).toEqual([])
+    release()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(writes.filter(key => /^earshot\.log\.\d+$/.test(key)).length).toBeGreaterThan(0)
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

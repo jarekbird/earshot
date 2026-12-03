@@ -503,6 +503,10 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (unnamed.length)
       throw new Error(`A kind is named group.name, in letters, digits, _ and -, at most ${MAX_NAME} long: ${unnamed.join(', ')}.`)
     this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, AnyKind>
+    this.#kinds['log.counts'] = {
+      ...this.#kinds['log.counts'],
+      fields: { windowMs: 'number', kinds: { each: { of: Object.keys(this.#kinds), n: 'number' } } },
+    }
     if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
     this.#groups = options.groups ?? {}
     this.#numbered = this.preset === 'test'
@@ -591,7 +595,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         session: this.session,
         seq: () => this.#seq,
         first: () => this.#first,
-        idle: () => this.#idle(),
+        idle: () => (this.#closing && !this.#life.ended ? this.#tick() : undefined, this.#idle()),
       },
       this.#online,
       SHARE_EVERY_MS,
@@ -679,7 +683,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const [read, alive, ring, shared] = await Promise.all([
       Promise.all(keys.map(key => this.#store.get(key).catch(() => undefined))),
       this.#store.get(ALIVE_KEY).catch(() => null),
-      this.#store.get(RING_KEY).catch(() => null),
+      this.#store.get(RING_KEY).catch(() => undefined),
       this.#store.get(SHARE_KEY).catch(() => undefined),
     ])
     const was = Number(ring) || 0
@@ -711,7 +715,11 @@ class EventLog<K extends Kinds> implements Log<K> {
       Math.max(isOrder(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0), ...sentOrders(shared ?? null)) +
       LAUNCH_GAP
     this.#first = this.#g + 1
-    const earlier = read.includes(undefined) || read.some(text => parseLines(text).some(e => e.s !== this.session))
+    const earlier =
+      ring === undefined ||
+      was > this.#segments ||
+      read.includes(undefined) ||
+      read.some(text => parseLines(text).some(e => e.s !== this.session))
     if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)), earlier)
     let open = -1
     let newest = -Infinity
@@ -806,9 +814,17 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #counts(): void {
     if (!this.#held.size) return
-    const kinds = [...this.#held].map(([of, n]) => ({ of: scrub(of, MAX_NAME), n }))
+    const kinds = [...this.#held].map(([of, n]) => ({ of, n }))
     this.#held.clear()
-    this.#add('log.counts', { windowMs: COUNTS_MS, kinds })
+    let part: typeof kinds = []
+    for (const one of kinds) {
+      if (part.length && JSON.stringify({ windowMs: COUNTS_MS, kinds: [...part, one] }).length > MAX_EVENT_CHARS) {
+        this.#add('log.counts', { windowMs: COUNTS_MS, kinds: part })
+        part = []
+      }
+      part.push(one)
+    }
+    this.#add('log.counts', { windowMs: COUNTS_MS, kinds: part })
   }
 
   #trim(): void {
@@ -818,7 +834,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #tick(): void {
     if (this.#closing) {
-      if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#life.ended) return
+      if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.saving || this.#life.ended) return
       if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
         return this.#flush(true)
       return this.#life.end()

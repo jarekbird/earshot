@@ -257,6 +257,7 @@ export class LogShare {
     const wanted = this.#wanted
     this.#wanted = false
     if (!wanted) {
+      if (!this.#state) await Promise.allSettled([this.source.loaded()])
       let found = this.#state
       if (!found)
         try {

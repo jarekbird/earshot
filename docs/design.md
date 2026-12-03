@@ -221,7 +221,8 @@ nothing; a picture the glasses refuse is tried again like any draw.
 
 An app can watch the draws for its own log: each frame has a number, and `watch` is told when a frame begins and
 ends, each call to the glasses with its answer and how long it took, each retry with its wait, and when a frame is
-put off: between two rebuilds, or behind a retry.
+put off: between two rebuilds, or behind a retry. It is handed the very frame the app drew; the glasses draw from a
+copy they took first, pictures' bytes included, so nothing a watcher does to it reaches the glasses.
 
 No rebuild starts while the microphone opens: the Even app answers one call at a time, so a rebuild on its way would
 hold the microphone back past a short hold. Text still changes in place meanwhile. An app that makes such a call
@@ -946,7 +947,8 @@ One line of JSON for each event:
   The level is `info`, `warn` or `error`, fixed by the kind or worked out from its fields; a call never picks its own,
   so whether an event is a problem is decided in one place. A level is for reading (`earshot-logs --level warn`),
   never for deciding what is kept. A kind marked `detail`, by itself or by its fields, is kept only where its group is
-  at `detail`; elsewhere it is counted, and `log.counts` gives the counts every ten minutes. An app's kinds cannot
+  at `detail`; elsewhere it is counted, and `log.counts` gives the counts every ten minutes, each kind by its whole
+  name, in as many events as their size takes. An app's kinds cannot
   start with Earshot's groups (`app.`, `net.`, `glasses.`, `voice.`, `log.`), by the types and when the log is made.
 
 - The app hands the log to its `Glasses`, and the shell over them finds it there: Earshot's events and the app's
@@ -1120,11 +1122,15 @@ refused batch.
   join is stored before its events are. A launch whose join could not be read or written tries again, at most once
   for each of the log's writes, which go ahead once that try is over. A state that cannot be read as one, lacks a
   field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or
-  is missing while storage holds an earlier launch's events of any age (or could not all be read), is taken as a
+  is missing while storage holds an earlier launch's events of any age (or could not all be read, or once had more
+  slots than this launch reads), is taken as a
   forget made before this launch: only
   this launch and later ones are sent, and turning off then forgets. Turning off restored at a launch while its join
   is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed
   is something to forget.
+- Turning off while sharing is off waits for the log to load before it decides whether there is anything to
+  forget, so a fresh launch that restores "off" forgets nothing. The log's last write at `end` waits for a write of
+  the share state on its way, as its other writes do; only the write as the page goes does not wait.
 - Turning off forgets on the phone. What the relay was sent stays there for its `logDays`; a forget deletes nothing
   on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still

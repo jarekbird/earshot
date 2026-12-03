@@ -411,6 +411,17 @@ describe('what the glasses show stays out of the log', () => {
     expect(of(log, 'glasses.draw').at(-1)!.d).toMatchObject({ op: 'rebuild', changed: { menu: false } })
   })
 
+  it('hand a watcher of the draws the very frame the app drew, also with a log', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const seen: Frame[] = []
+    const log = createLog({ version: '1', storage: null, preset: 'development' })
+    const glasses = new Glasses(life, fake.bridge, { log, watch: drawing => void (drawing.at === 'ask' && seen.push(drawing.page)) })
+    const drawn = frame(box('title', 'Threads'))
+    glasses.draw(drawn)
+    expect(seen[0]).toBe(drawn)
+  })
+
   it('draw and count the frame asked for, whatever a watcher of the draws does to what it is given', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()

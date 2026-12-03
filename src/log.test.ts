@@ -337,6 +337,36 @@ describe('presets', () => {
     log.end()
   })
 
+  it('in production counts each kind under its whole name, however long its parts', async () => {
+    const own = {
+      'timer.scheduleNotification': kind({ level: 'info', detail: true, fields: {} }),
+      'timer.scheduleCancellation': kind({ level: 'info', detail: true, fields: {} }),
+    }
+    const log = createLog({ version: '1', storage: null, preset: 'production', kinds: own })
+    log.add('timer.scheduleNotification', {})
+    log.add('timer.scheduleCancellation', {})
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    const counted = log.entries().flatMap(e => (e.k === 'log.counts' ? (e.d.kinds as { of: string }[]).map(one => one.of) : []))
+    expect(counted.sort()).toEqual(['timer.scheduleCancellation', 'timer.scheduleNotification'])
+    log.end()
+  })
+
+  it('in production keeps every count of a window, over as many events as their size takes', async () => {
+    const own = Object.fromEntries(
+      Array.from({ length: 140 }, (_, i) => [
+        `timer.phase${String(i).padStart(3, '0')}`,
+        kind({ level: 'info', detail: true, fields: {} }),
+      ]),
+    )
+    const log = createLog({ version: '1', storage: null, preset: 'production', kinds: own })
+    for (const k of Object.keys(own)) log.add(k as never, {} as never)
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    const counted = log.entries().flatMap(e => (e.k === 'log.counts' ? (e.d.kinds as { of: string; n: number }[]) : []))
+    expect(new Set(counted.map(one => one.of)).size).toBe(140)
+    expect(kindsOf(log.entries())).not.toContain('log.large')
+    log.end()
+  })
+
   it('in development keeps every detail event', async () => {
     const log = make()
     log.add('sync.tick', { n: 1 })

@@ -250,7 +250,7 @@ export class Glasses {
   readonly #bridge: GlassesBridge
   readonly #now: () => number
   readonly #trace: ((line: string) => void) | undefined
-  readonly #watch: (drawing: Drawing, threw?: boolean) => void
+  readonly #watch: (drawing: Drawing, threw?: boolean, drawn?: Frame) => void
   #frames = 0
   readonly #listeners = new Set<{ hear: (input: Input) => void }>()
   readonly #mic: Mic
@@ -299,8 +299,8 @@ export class Glasses {
     if (logged) LOGS.set(this, logged)
     const watch = options.watch
     this.#watch = logged
-      ? (drawing: Drawing, threw = false) => {
-          logged.drawing(drawing.at === 'ask' ? { ...drawing, page: sentOf(drawing.page) } : drawing, threw)
+      ? (drawing: Drawing, threw = false, drawn?: Frame) => {
+          logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
           watch?.(drawing)
         }
       : (watch ?? (() => {}))
@@ -428,7 +428,7 @@ export class Glasses {
     this.#frame = asked
     this.#number = number
     this.#left = false
-    this.#watch({ at: 'ask', frame: number, page: plainFrame(asked) })
+    this.#watch({ at: 'ask', frame: number, page: frame }, false, asked)
     if (number === this.#number) this.#place()
     return number
   }

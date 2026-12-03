@@ -6,8 +6,8 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1005, 1006, 1008, 1011, 1016, 1018, 1032, 1043, 1051, 1057, 1072, 1247, 1277,
-  1345, 1352, 1368, 1563, 1597, 1835, 2584, 4181, 6765, 10946, 45219335, 45219559,
+  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1008, 1009, 1011, 1032, 1043, 1073, 1092, 1094, 1105, 1107, 1301,
+  1330, 1368, 1461, 1597, 2584, 4181, 6765, 10946,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -66,7 +66,7 @@ class Disk {
   constructor(
     readonly items: Map<string, string>,
     readonly faults: Faults,
-    readonly faulted: (write: boolean) => void,
+    readonly faulted: (key: string | null) => void,
     readonly chance: () => number,
   ) {
     this.storage = {
@@ -74,7 +74,7 @@ class Disk {
         this.#queue(() => {
           if (this.dead) throw new Error('The phone is gone.')
           if (this.chance() < this.faults.failReads) {
-            this.faulted(false)
+            this.faulted(null)
             throw new Error('The read failed.')
           }
           return this.items.get(key) ?? ''
@@ -83,11 +83,11 @@ class Disk {
         this.#queue(() => {
           if (this.dead) throw new Error('The phone is gone.')
           if (this.chance() < this.faults.throwWrites) {
-            this.faulted(true)
+            this.faulted(key)
             throw new Error('The write failed.')
           }
           if (this.chance() < this.faults.refuseWrites) {
-            this.faulted(true)
+            this.faulted(key)
             return false
           }
           this.items.set(key, value)
@@ -273,9 +273,9 @@ async function run(seed: number): Promise<void> {
       return inst
     }
 
-    const faulted = (write: boolean) => {
+    const faulted = (key: string | null) => {
       everFaulted = true
-      if (write && live && !live.ended) live.writeFaulted = true
+      if (key === SHARE_KEY && live && !live.ended) live.writeFaulted = true
     }
 
     const share = (inst: Instance, on: boolean) => {
@@ -286,7 +286,7 @@ async function run(seed: number): Promise<void> {
         inst,
         prev,
         installOnDisk: /install/.test(inst.disk.items.get(SHARE_KEY) ?? ''),
-        before: on ? new Set() : new Set(instances.flatMap(each => each.log.entries().map(idOf))),
+        before: on ? new Set() : new Set([...earlier, ...instances.flatMap(each => each.log.entries().map(idOf))]),
         step,
         outcome: 'pending',
         fulfilledAt: 0,
@@ -332,7 +332,16 @@ async function run(seed: number): Promise<void> {
       live = launch(was.disk, shares, waits)
     }
 
-    live = launch(new Disk(new Map(), faults, faulted, r.next), true)
+    const first = new Map<string, string>()
+    const earlier = new Set<string>()
+    if (r.next() < 0.5) {
+      const lines = [1, 2].map(n => JSON.stringify({ t: Date.now(), s: 'e'.repeat(16), n, k: 'fuzz.mark', l: 'info', d: { m: 0 }, g: n }))
+      for (const line of lines) earlier.add(idOf(JSON.parse(line) as { s: string; n: number }))
+      first.set('earshot.log.0', JSON.stringify({ earshot: 1, at: Date.now(), value: lines.join('\n') }))
+      first.set(SHARE_KEY, JSON.stringify({ earshot: 1, at: Date.now(), value: JSON.stringify({ sent: {}, forgot: null }) }))
+      steps.push('storage holds two events of an earlier session, never shared')
+    }
+    live = launch(new Disk(first, faults, faulted, r.next), true)
     try {
       try {
         await play()
