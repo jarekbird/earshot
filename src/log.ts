@@ -330,6 +330,7 @@ const MAX_EVENT_CHARS = 4_000
 const QUIET_CHECK_MS = 100
 const CLOSING_TRIES = 2
 const LAUNCH_GAP = 2 ** 32
+const MAX_RING = 10_000
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -689,7 +690,8 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#store.get(RING_KEY).catch(() => undefined),
       this.#store.get(SHARE_KEY).catch(() => undefined),
     ])
-    const was = Number(ring) || 0
+    const sized = typeof ring === 'string' && /^[1-9]\d{0,4}$/.test(ring) && Number(ring) <= MAX_RING
+    const was = sized ? Number(ring) : 0
     for (let i = this.#segments; i < was; i++) this.#dirty.set(i, '')
     this.#ringDirty = was !== this.#segments
     const cutoff = Date.now() - this.#maxMs
@@ -718,13 +720,9 @@ class EventLog<K extends Kinds> implements Log<K> {
       Math.max(isOrder(aliveG) ? aliveG : 0, ...segments.flat().map(e => (e as { g?: number }).g ?? 0), ...sentOrders(shared ?? null)) +
       LAUNCH_GAP
     this.#first = this.#g + 1
-    const earlier =
-      ring === undefined ||
-      (ring !== null && !(Number.isSafeInteger(Number(ring)) && Number(ring) >= 1)) ||
-      was > this.#segments ||
-      read.includes(undefined) ||
-      read.some(text => parseLines(text).some(e => e.s !== this.session))
-    if (shared !== undefined) this.#share?.boot(shared, read.includes(undefined) ? null : new Set(segments.flat().map(e => e.s)), earlier)
+    const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
+    const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
+    if (shared !== undefined) this.#share?.boot(shared, unseen ? null : new Set(segments.flat().map(e => e.s)), earlier)
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {

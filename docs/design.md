@@ -1075,7 +1075,8 @@ action on the glasses (E3, E9), a setting on the phone. Both call `log.sharing(o
   `sharing` only queues a call.
 - `end` stops sharing with no forget, logs nothing more, and nothing of the log sends after it. A forget already
   being saved, or made before `end` and waiting, is still saved. A batch on its way is aborted, but an answer the
-  transport already had is still kept, so a batch the relay took is not sent again next launch.
+  transport already had is still kept, so a batch the relay took is not sent again next launch. The log waits for
+  that answer at most thirty seconds after `end`, and the next log on its storage waits with it.
 - A notice is given on a later tick, never inside a call of the log or of the transport, and the changes of one
   moment give one notice. A listener that throws is reported (`serve`) and stops nothing.
 
@@ -1116,7 +1117,8 @@ refused batch.
   starts after it, each added as it loads, whether it shares or not, so what a later launch logs while off is sent
   when the wearer turns sharing on again. No other session is sent again under any id, whatever the log could read
   and whatever the clock did: a session in a segment that could not be read, or one out of memory, is on no list. A
-  launch that read every segment keeps on the list only the sessions the storage still holds. A forget is kept
+  launch that read every segment, and every slot an earlier ring had, keeps on the list only the sessions the
+  storage still holds. A forget is kept
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
   it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
   all there is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it
@@ -1125,7 +1127,7 @@ refused batch.
   for each of the log's writes, which go ahead once that try is over. A state that cannot be read as one, lacks a
   field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or
   is missing while storage holds an earlier launch's events of any age (or could not all be read, or once had more
-  slots than this launch reads, or keeps a ring size that is not one), is taken as a
+  slots than this launch reads, or keeps a ring size that is not a whole number from 1 to 10,000), is taken as a
   forget made before this launch: only
   this launch and later ones are sent, and turning off then forgets. Turning off restored at a launch while its join
   is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed

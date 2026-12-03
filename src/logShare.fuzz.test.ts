@@ -6,8 +6,8 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1002, 1006, 1007, 1009, 1018, 1062, 1083, 1092, 1212, 1330, 1402, 1436,
-  1458, 1597, 2584, 4181, 6765, 10946, 207181245,
+  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142,
+  1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -166,6 +166,7 @@ interface Send {
   ended: boolean
   answer: Answer | 'aborted' | null
   answeredAt: number
+  abortedAt: number
 }
 
 async function run(seed: number): Promise<void> {
@@ -217,12 +218,17 @@ async function run(seed: number): Promise<void> {
           ended: me.ended,
           answer: null,
           answeredAt: 0,
+          abortedAt: 0,
         }
         sends.push(sent)
         const answer = r.pick(answers)
+        const deaf = !healing && r.next() < 0.25
+        const wait = healing ? r.int(80) : r.pick([r.int(80), r.int(80), 2_000, 40_000])
         return new Promise<number>((resolve, reject) => {
           const aborted = () => {
             if (sent.answer !== null) return
+            sent.abortedAt = ++clock
+            if (deaf) return
             sent.answer = 'aborted'
             clearTimeout(timer)
             reject(new Error('The request was aborted.'))
@@ -237,7 +243,7 @@ async function run(seed: number): Promise<void> {
                   sent.answeredAt = ++clock
                   if (answer === 'throw') reject(new TypeError('Failed to fetch'))
                   else resolve(answer)
-                }, r.int(80))
+                }, wait)
         })
       },
     })
@@ -317,7 +323,7 @@ async function run(seed: number): Promise<void> {
     }
 
     const drain = async (disk: Disk) => {
-      for (let quiet = 0, i = 0; quiet < 5 && i < 600; i++) {
+      for (let quiet = 0, i = 0; quiet < SEND_MS / 1_000 + 5 && i < 600; i++) {
         await vi.advanceTimersByTimeAsync(1_000)
         quiet = disk.busy === 0 ? quiet + 1 : 0
       }
@@ -508,6 +514,7 @@ async function run(seed: number): Promise<void> {
 
       for (const [i, first] of sends.entries()) {
         if (typeof first.answer !== 'number' || first.answer < 200 || first.answer >= 300) continue
+        if (first.abortedAt && first.answeredAt > first.abortedAt) continue
         for (const again of sends.slice(i + 1)) {
           if (again.to !== first.to || again.at < first.answeredAt || breaks.some(at => at > first.answeredAt && at < again.at)) continue
           const twice = again.ids.filter(id => first.ids.includes(id))

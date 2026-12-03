@@ -10,7 +10,7 @@ interface Sent {
   events: LogEvent[]
 }
 
-function relay(answer: (sent: Sent) => number | Promise<number> = () => 204) {
+function relay(answer: (sent: Sent) => number | Promise<number> = () => 204, deaf = false) {
   const sent: Sent[] = []
   const signals: AbortSignal[] = []
   const transport: LogTransport = {
@@ -19,7 +19,12 @@ function relay(answer: (sent: Sent) => number | Promise<number> = () => 204) {
       signals.push(signal)
       const one = { install, events: lines.map(line => JSON.parse(line) as LogEvent) }
       sent.push(one)
-      return answer(one)
+      const answered = Promise.resolve(answer(one))
+      if (deaf) return answered
+      return Promise.race([
+        answered,
+        new Promise<never>((_, fail) => signal.addEventListener('abort', () => fail(new Error('The request was aborted.')))),
+      ])
     },
   }
   const pulls = () => sent.flatMap(s => s.events.filter(e => e.k === 'sync.pull').map(e => e.d.n))
@@ -1580,6 +1585,75 @@ describe('sharing the log with the developer', () => {
     await loadedOf(c)
     await vi.advanceTimersByTimeAsync(20_000)
     expect([await store.get('earshot.log.2'), await store.get('earshot.log.ring')]).toEqual(['', '2'])
+    c.end()
+  })
+
+  it('lets no answer that comes after its end write over a forget the next launch saved', async () => {
+    let answer = (_: number) => {}
+    const a = make({ share: relay(() => new Promise<number>(done => (answer = done)), true).transport })
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    void a.sharing(true)
+    await settle()
+    a.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    const b = make({ share: relay(never).transport })
+    b.add('sync.pull', { n: 2 })
+    void b.sharing(true)
+    const off = b.sharing(false)
+    await vi.advanceTimersByTimeAsync(3_000)
+    answer(204)
+    await vi.advanceTimersByTimeAsync(SEND_MS)
+    await off
+    b.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).not.toContain(2)
+    c.end()
+  })
+
+  it.each(['Infinity', '1000000000'])('loads, and writes little, with the ring size %s stored', async size => {
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: size }))
+    const set = storage.setLocalStorage
+    let writes = 0
+    storage.setLocalStorage = async (key, value) => (writes++, set(key, value))
+    const log = make()
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(writes).toBeLessThan(20)
+    log.end()
+  })
+
+  it('keeps on the list of a forget a launch it could not read past a smaller ring, so a larger ring later sends it', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 7, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.2', JSON.stringify({ earshot: 1, at: Date.now(), value: line }))
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '3' }))
+    storage.items.set(
+      'earshot.log.share',
+      JSON.stringify({
+        earshot: 1,
+        at: Date.now(),
+        value: JSON.stringify({ sent: {}, forgot: { session: 'b'.repeat(16), n: 0, after: ['a'.repeat(16)] } }),
+      }),
+    )
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.2' ? false : set(key, value))
+    const b = make({ maxEvents: 10 })
+    await loadedOf(b)
+    await vi.advanceTimersByTimeAsync(10_000)
+    b.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const c = make({ share: transport, maxEvents: 500 })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toContain(7)
     c.end()
   })
 

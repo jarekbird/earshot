@@ -110,9 +110,8 @@ const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
 const preset = flags.has('log') ? 'development' : EARSHOT_TRACE && !flags.has('shipped') ? 'test' : 'production'
-const share: LogTransport | undefined = EARSHOT_RELAY
-  ? relayLogs({ host: EARSHOT_RELAY, secret: () => secret.value || undefined })
-  : undefined
+const LOGS = flags.get('logs') ?? EARSHOT_RELAY
+const share: LogTransport | undefined = LOGS ? relayLogs({ host: LOGS, secret: () => secret.value || undefined }) : undefined
 const log = createLog({
   version: 'example',
   storage: bridge,
@@ -140,7 +139,7 @@ reporting.addEventListener('click', async () => {
     console.info(`report: ${report.split('\n')[0]} ${report.includes('"k":"notes.report"') ? 'with' : 'without'} notes.report`)
 })
 life.own(glasses.onMic(open => log.changed('mic', 'notes.mic', { open })))
-sharing.disabled = !EARSHOT_RELAY
+sharing.disabled = !LOGS
 sharing.addEventListener('change', () => {
   if (EARSHOT_TRACE) console.info(`sharing: ${sharing.checked ? 'on' : 'off'}`)
   log.sharing(sharing.checked).catch(() => (shared.textContent = '(still forgetting: it will finish before sharing again)'))
@@ -160,7 +159,7 @@ const sharer = action({
   say: 'Share logs',
   risk: 'confirm',
   hint: 'Turns sending this app’s log to its developer on or off',
-  blocked: () => (EARSHOT_RELAY ? null : 'This build has no relay'),
+  blocked: () => (LOGS ? null : 'This build has no relay'),
   run: () => {
     sharing.checked = !sharing.checked
     sharing.dispatchEvent(new Event('change'))

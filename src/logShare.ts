@@ -133,6 +133,7 @@ const takenBy = (transport: LogTransport, now: number) => (e: LogEvent) =>
 
 export class LogShare {
   #saving = 0
+  #flying = 0
   #retried = -Infinity
   #most = BATCH_EVENTS
   #reading = false
@@ -181,7 +182,7 @@ export class LogShare {
   }
 
   get busy(): boolean {
-    return this.#busy || this.#saving > 0 || this.#reading
+    return this.#busy || this.#saving > 0 || this.#reading || this.#flying > 0
   }
 
   boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean): void {
@@ -361,56 +362,63 @@ export class LogShare {
     const acked = new Set<number>()
     for (const batch of batches(pending.filter(sendable), BATCH_BYTES, this.#most)) {
       if (life.ended) return
-      const control = new AbortController()
-      const timer = life.timeout(() => control.abort(), SEND_MS)
-      const stop = life.own(() => control.abort())
-      let status: number
+      this.#flying++
       try {
-        status = await Promise.race([
-          transport.send(install, batch, control.signal),
-          new Promise<never>((_, fail) =>
-            control.signal.addEventListener('abort', () => void (this.#ended || fail(new Error('No answer in time.')))),
-          ),
-        ])
-      } catch (error) {
-        if (!life.ended) this.#failed(undefined, error)
-        return
+        const control = new AbortController()
+        let lapse: ReturnType<typeof setTimeout> | undefined
+        const late = new Promise<never>((_, fail) => {
+          const give = () => fail(new Error('No answer in time.'))
+          control.signal.addEventListener('abort', () => void (this.#ended ? (lapse = setTimeout(give, SEND_MS)) : give()))
+        })
+        const timer = life.timeout(() => control.abort(), SEND_MS)
+        const stop = life.own(() => control.abort())
+        let status: number
+        try {
+          status = await Promise.race([transport.send(install, batch, control.signal), late])
+        } catch (error) {
+          if (!life.ended) this.#failed(undefined, error)
+          return
+        } finally {
+          timer.cancel()
+          stop()
+          clearTimeout(lapse)
+        }
+        const ended = life.ended
+        if (ended && this.#state?.install !== install) return
+        const took = status >= 200 && status < 300
+        if (ended && !took && status !== 400 && !(status === 413 && batch.length === 1)) return
+        if (status === 413 && batch.length > 1) {
+          this.#most = Math.max(1, Math.floor(batch.length / 2))
+          return this.#failed(status)
+        }
+        if (!took && status !== 400 && status !== 413) return this.#failed(status)
+        const lines = new Set(batch)
+        for (const e of pending) if (lines.has(JSON.stringify(e))) acked.add(order(e))
+        let reached = sentTo(this.#state!, to)
+        for (const e of pending) {
+          if (!acked.has(order(e)) && sendable(e)) break
+          reached = order(e)
+        }
+        this.#state = { ...this.#state!, sent: { ...this.#state!.sent, [to]: reached } }
+        if (ended) return void this.#save().catch(() => {})
+        try {
+          await life.guard(this.#save())
+        } catch (error) {
+          if (error instanceof LifetimeEnded) throw error
+          return this.#failed(undefined, error)
+        }
+        if (life.ended) return
+        if (took) {
+          this.#status = { ...this.#status, sentAt: Date.now(), problem: null }
+        } else {
+          this.source.said('refused', status)
+          this.#status = { ...this.#status, problem: 'refused' }
+        }
+        this.#changed()
       } finally {
-        timer.cancel()
-        stop()
+        this.#flying--
+        this.source.idle()
       }
-      const ended = life.ended
-      if (ended && this.#state?.install !== install) return
-      const took = status >= 200 && status < 300
-      if (ended && !took && status !== 400 && !(status === 413 && batch.length === 1)) return
-      if (status === 413 && batch.length > 1) {
-        this.#most = Math.max(1, Math.floor(batch.length / 2))
-        return this.#failed(status)
-      }
-      if (!took && status !== 400 && status !== 413) return this.#failed(status)
-      const lines = new Set(batch)
-      for (const e of pending) if (lines.has(JSON.stringify(e))) acked.add(order(e))
-      let reached = sentTo(this.#state!, to)
-      for (const e of pending) {
-        if (!acked.has(order(e)) && sendable(e)) break
-        reached = order(e)
-      }
-      this.#state = { ...this.#state!, sent: { ...this.#state!.sent, [to]: reached } }
-      if (ended) return void this.#save().catch(() => {})
-      try {
-        await life.guard(this.#save())
-      } catch (error) {
-        if (error instanceof LifetimeEnded) throw error
-        return this.#failed(undefined, error)
-      }
-      if (life.ended) return
-      if (took) {
-        this.#status = { ...this.#status, sentAt: Date.now(), problem: null }
-      } else {
-        this.source.said('refused', status)
-        this.#status = { ...this.#status, problem: 'refused' }
-      }
-      this.#changed()
     }
   }
 

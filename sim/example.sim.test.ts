@@ -44,7 +44,6 @@ describe('the example app in the real Even Hub simulator', () => {
   let relay: Server
   let flux: WebSocketServer
   let url: string
-  let shared: string
   let shareNow = false
   beforeAll(async () => {
     flux = new WebSocketServer({
@@ -58,9 +57,7 @@ describe('the example app in the real Even Hub simulator', () => {
       caller.send(RECORDED[0])
       caller.once('message', () => RECORDED.slice(1).forEach(message => caller.send(message)))
     })
-    shared = mkdtempSync(join(tmpdir(), 'earshot-example-logs-'))
     relay = await serve({
-      logs: settings({ EARSHOT_RELAY_LOGS: shared }).logs,
       key: 'sk-developer',
       upstream: 'https://upstream.example',
       live: {
@@ -139,7 +136,6 @@ describe('the example app in the real Even Hub simulator', () => {
     relay.close()
     for (const caller of flux.clients) caller.terminate()
     flux.close()
-    rmSync(shared, { recursive: true, force: true })
   })
 
   const TYPED = '/with-the-secret-typed'
@@ -149,21 +145,25 @@ describe('the example app in the real Even Hub simulator', () => {
   const TYPED_YET = '/is-the-secret-typed-yet'
   const SHARE_LATER = '/with-sharing-later'
   const SHARE_NOW = '/share-now'
-  const files = (dir: string): Set<string> =>
-    new Set(
-      readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
-        entry.isDirectory() ? [...files(join(dir, entry.name))] : [join(dir, entry.name)],
-      ),
-    )
-  const batches = (seen: ReadonlySet<string> = new Set()): string[] => {
-    const files: string[] = []
-    const walk = (dir: string) => {
-      for (const entry of readdirSync(dir, { withFileTypes: true }))
-        if (entry.isDirectory()) walk(join(dir, entry.name))
-        else if (!seen.has(join(dir, entry.name))) files.push(readFileSync(join(dir, entry.name), 'utf8'))
+  const ownLogs = async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'earshot-example-logs-'))
+    const server = await serve({ logs: settings({ EARSHOT_RELAY_LOGS: dir }).logs, calls: ['logs'], port: 0, hostname: '127.0.0.1' })
+    onTestFinished(async () => {
+      server.closeAllConnections()
+      await new Promise<void>(done => server.close(() => done()))
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const batches = (): string[] => {
+      const found: string[] = []
+      const walk = (at: string) => {
+        for (const entry of readdirSync(at, { withFileTypes: true }))
+          if (entry.isDirectory()) walk(join(at, entry.name))
+          else found.push(readFileSync(join(at, entry.name), 'utf8'))
+      }
+      walk(dir)
+      return found
     }
-    walk(shared)
-    return files
+    return { dir, batches, flag: `logs=${encodeURIComponent(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)}` }
   }
   const typings = new Map<string, { now: boolean; done: boolean }>()
   const start = async (more = '', mic = false, path = '/') => {
@@ -197,26 +197,27 @@ describe('the example app in the real Even Hub simulator', () => {
   })
 
   it('sends its log to the relay only once the wearer turns sharing on, also a detail its group keeps in a shipped build, and nothing of what the glasses show', async () => {
-    const seen = files(shared)
-    const sim = await start('shipped', false, SHARE_LATER)
+    const { dir, batches, flag } = await ownLogs()
+    const sim = await start(`shipped&${flag}`, false, SHARE_LATER)
     await sim.input('tap')
     await sim.shows('Earshot draws this list')
     await new Promise(wait => setTimeout(wait, 2_000))
-    expect(batches(seen)).toEqual([])
+    expect(batches()).toEqual([])
     shareNow = true
     onTestFinished(() => void (shareNow = false))
-    await vi.waitFor(() => expect(batches(seen).join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
-    await vi.waitFor(() => expect(batches(seen).join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
+    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
+    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     const report = await sim.logged(/report: /, 10_000)
     expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"production"\} with notes\.report/)
-    expect(batches(seen).join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
-    const read = await command(['--dir', shared, '--jsonl'], { env: {} })
+    expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+    const read = await command(['--dir', dir, '--jsonl'], { env: {} })
     expect(read.code).toBe(0)
     expect(read.out.map(line => JSON.parse(line).k)).toContain('notes.open')
   })
 
   it('turns sharing on and off from the glasses, asking first, and shows that it sent', async () => {
-    const sim = await start('log', false, TYPED)
+    const { flag } = await ownLogs()
+    const sim = await start(`log&${flag}`, false, TYPED)
     await sim.pick('Share logs')
     await sim.shows('Tap to confirm')
     await sim.input('tap')
