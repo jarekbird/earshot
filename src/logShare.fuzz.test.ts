@@ -499,7 +499,8 @@ async function run(seed: number): Promise<void> {
         ),
       )
       const retained = new Set(live.log.entries().map(idOf))
-      const evicting = instances.some(each => each.size === 10)
+      const launchOf = (id: string) => instances.findIndex(each => id.startsWith(`${each.session}:`))
+      const evictable = (id: string) => instances.some(each => each.size === 10 && each.id >= launchOf(id))
       page.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(SEND_MS)
       await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
@@ -562,7 +563,7 @@ async function run(seed: number): Promise<void> {
           sends.filter(s => s.to === final.to && typeof s.answer === 'number' && s.answer < 300).flatMap(s => [...s.passed]),
         )
         const missing = [...new Set([...owed, ...marked, ...earlier])]
-          .filter(id => !evicting || ((retained.has(id) || settled.has(id)) && !passed.has(id)))
+          .filter(id => !evictable(id) || ((retained.has(id) || settled.has(id)) && !passed.has(id)))
           .filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)
           fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)

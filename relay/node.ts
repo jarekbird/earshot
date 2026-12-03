@@ -5,7 +5,17 @@ import { dirname, join, resolve } from 'node:path'
 import { Readable, type Duplex } from 'node:stream'
 import { WebSocket as Upstream, WebSocketServer, type ServerOptions } from 'ws'
 import { GOODBYE_MS, LIVE_PATH, MAX_FRAME } from './limits.js'
-import { count, relay, relayOptions, type CountStorage, type Line, type LogStore, type RelayOptions, type Sockets } from './relay.js'
+import {
+  count,
+  pruneLogs,
+  relay,
+  relayOptions,
+  type CountStorage,
+  type Line,
+  type LogStore,
+  type RelayOptions,
+  type Sockets,
+} from './relay.js'
 
 export interface ServeOptions extends RelayOptions {
   port?: number
@@ -13,6 +23,7 @@ export interface ServeOptions extends RelayOptions {
 }
 
 const PORT = 8787
+const PRUNE_MS = 3_600_000
 
 function requestOf(incoming: IncomingMessage): Request {
   const headers = new Headers()
@@ -157,10 +168,18 @@ export function serve({ port = PORT, hostname, ...options }: ServeOptions): Prom
     }
   }
   if (options.live) server.on('upgrade', upgraded)
-  server.on('listening', () => void (closing = new AbortController()))
+  const prune = () => void pruneLogs(options).catch(() => {})
+  let pruning: ReturnType<typeof setInterval> | undefined
+  server.on('listening', () => {
+    closing = new AbortController()
+    clearInterval(pruning)
+    pruning = setInterval(prune, PRUNE_MS).unref()
+    prune()
+  })
   const stop = server.close.bind(server)
   server.close = done => {
     closing.abort()
+    clearInterval(pruning)
     return stop(done)
   }
   return new Promise((resolve, reject) => {

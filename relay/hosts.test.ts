@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { build } from 'esbuild'
-import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Miniflare } from '../workerd/runtime.js'
 import { serve, settings } from './node.js'
 
@@ -510,6 +510,48 @@ describe('the Node server and the Worker keep logs alike', () => {
       }),
     )
     expect(answers).toEqual(Array(2).fill({ status: 204, old: false, recent: true, count: 2 }))
+  })
+
+  it('both delete the days older than they keep while no batch comes: the Worker on its schedule, the Node server as it starts and every hour', async () => {
+    const old = (ago: number) => `d/${day(Date.now() - ago * DAY_MS)}/${install()}/000000000-00000000.jsonl`
+    const recent = `d/${day(Date.now() - 2 * DAY_MS)}/${install()}/000000000-00000000.jsonl`
+    const [first, later] = [old(40), old(9)]
+    const root = mkdtempSync(join(tmpdir(), 'earshot-logs-'))
+    onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+    const files = () => readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.jsonl'))
+    const plant = (key: string) => {
+      mkdirSync(dirname(join(root, key)), { recursive: true })
+      writeFileSync(join(root, key), '{}\n')
+    }
+    plant(first)
+    plant(recent)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    onTestFinished(() => void vi.useRealTimers())
+    const server = await serve({ ...settings({ EARSHOT_RELAY_LOGS: root, EARSHOT_RELAY_LOG_DAYS: '7' }), port: 0, hostname: '127.0.0.1' })
+    onTestFinished(() => void server.close())
+    await expect.poll(files).toEqual([recent])
+    plant(later)
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    await expect.poll(files).toEqual([recent])
+
+    const runtime = new Miniflare({
+      modules: true,
+      script: worker,
+      compatibilityDate: '2026-07-01',
+      bindings: { LOG_DAYS: '7' },
+      r2Buckets: ['LOGS'],
+      durableObjects: { LOG_COUNTS: { className: 'LogCounts', useSQLite: true } },
+    })
+    onTestFinished(() => runtime.dispose())
+    await runtime.ready
+    const bucket = (await runtime.getR2Bucket('LOGS')) as unknown as {
+      put(key: string, body: string): Promise<unknown>
+      list(options: { prefix: string }): Promise<{ objects: { key: string }[] }>
+    }
+    for (const key of [first, later, recent]) await bucket.put(key, '{}\n')
+    const ran = await ((await runtime.getWorker()) as unknown as { scheduled(options: object): Promise<{ outcome: string }> }).scheduled({})
+    const kept = (await bucket.list({ prefix: 'd/' })).objects.map(({ key }) => key)
+    expect([ran.outcome, kept]).toEqual(['ok', [recent]])
   })
 
   it('make no relay from a number of days that is not one, and the Worker none from a bucket without its counts', async () => {

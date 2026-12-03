@@ -17,3 +17,6 @@ class_name = "LogCounts"
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["LogCounts"]
+
+[triggers]
+crons = ["17 * * * *"]

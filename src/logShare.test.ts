@@ -1869,6 +1869,27 @@ describe('sharing the log with the developer', () => {
     b.end()
   })
 
+  it('writes nothing when the page goes between its slow last write and its next tick, once the next log on its storage has loaded', async () => {
+    const a = make()
+    await loadedOf(a)
+    await vi.advanceTimersByTimeAsync(6_000)
+    const old = a.entries().at(-1)!.s
+    a.add('sync.pull', { n: 1 })
+    storage.delay = 31_000
+    a.end()
+    await vi.advanceTimersByTimeAsync(31_000)
+    storage.delay = 0
+    const b = make()
+    await loadedOf(b)
+    const set = storage.setLocalStorage
+    const written: string[] = []
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.alive' && written.push(value), set(key, value))
+    page.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(written.filter(value => value.includes(old))).toEqual([])
+    b.end()
+  })
+
   it('lets no retry of an ended log write over a forget the next log saved after it was done', async () => {
     await forgotten()
     let refuseUntil = Infinity
@@ -1969,6 +1990,61 @@ describe('sharing the log with the developer', () => {
     await settle()
     expect(pulls()).toContain(7)
     c.end()
+  })
+
+  it('writes no slot past the two every ring has while it cannot read the ring size, also when a read of an empty slot failed', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    const full = Array.from({ length: 700 }, (_, i) =>
+      JSON.stringify({ t: Date.now(), s: 'c'.repeat(16), n: i + 1, k: 'sync.pull', l: 'info', d: { n: 1_000 + i }, g: i + 1 }),
+    )
+    storage.items.set('earshot.log.1', sealed(full.join('\n')))
+    storage.items.set('earshot.log.ring', sealed('2'))
+    const get = storage.getLocalStorage
+    let failing = true
+    storage.getLocalStorage = async key => {
+      if (failing && (key === 'earshot.log.ring' || key === 'earshot.log.2')) throw new Error('busy')
+      return get(key)
+    }
+    const set = storage.setLocalStorage
+    const written = new Set<string>()
+    storage.setLocalStorage = async (key, value) => (written.add(key), set(key, value))
+    const log = make({ maxEvents: 500 })
+    await loadedOf(log)
+    failing = false
+    log.add('sync.pull', { n: 42 })
+    await vi.advanceTimersByTimeAsync(20_000)
+    log.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([...written].filter(key => /^earshot\.log\.[2-9]$/.test(key))).toEqual([])
+  })
+
+  it('judges the age of what it sends at each batch, so a batch late in a round holds nothing the collector no longer takes', async () => {
+    const kept: number[] = []
+    let first = true
+    const transport: LogTransport = {
+      destination: 'relay',
+      takes: { pastMs: 10_000, aheadMs: 10_000 },
+      send: async (_, lines) => {
+        const events = lines.map(line => JSON.parse(line) as LogEvent)
+        if (events.some(e => e.t < Date.now() - 10_000)) return 400
+        if (first) {
+          first = false
+          await new Promise(done => setTimeout(done, 2_000))
+        }
+        kept.push(...events.filter(e => e.k === 'sync.pull').map(e => e.d.n as number))
+        return 204
+      },
+    }
+    const log = make({ share: transport })
+    await loadedOf(log)
+    for (let n = 0; n < 600; n++) log.add('sync.pull', { n })
+    await vi.advanceTimersByTimeAsync(4_000)
+    log.add('sync.pull', { n: 1_000 })
+    await vi.advanceTimersByTimeAsync(5_000)
+    void log.sharing(true)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(kept).toContain(1_000)
+    log.end()
   })
 
   it('never sends from a test build', async () => {

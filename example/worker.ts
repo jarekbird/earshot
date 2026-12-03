@@ -1,6 +1,7 @@
 import {
   count,
   notSetUp,
+  pruneLogs,
   relay,
   relayOptions,
   type Admission,
@@ -116,27 +117,30 @@ export class LogCounts {
   }
 }
 
+const optionsOf = (env: Env) =>
+  relayOptions({
+    key: env.OPENROUTER_KEY,
+    upstream: env.UPSTREAM,
+    models: env.MODELS,
+    liveUpstream: env.LIVE_UPSTREAM,
+    liveKey: env.LIVE_KEY,
+    liveModels: env.LIVE_MODELS,
+    secret: env.SECRET,
+    calls: env.CALLS,
+    logs: bucketLogs(env.LOGS, env.LOG_COUNTS),
+    logDays: env.LOG_DAYS,
+  })
+
 export default {
   fetch(request: Request, env: Env): Response | Promise<Response> {
     try {
-      return relay(
-        relayOptions({
-          key: env.OPENROUTER_KEY,
-          upstream: env.UPSTREAM,
-          models: env.MODELS,
-          liveUpstream: env.LIVE_UPSTREAM,
-          liveKey: env.LIVE_KEY,
-          liveModels: env.LIVE_MODELS,
-          secret: env.SECRET,
-          calls: env.CALLS,
-          logs: bucketLogs(env.LOGS, env.LOG_COUNTS),
-          logDays: env.LOG_DAYS,
-        }),
-        sockets,
-      )(request)
+      return relay(optionsOf(env), sockets)(request)
     } catch (error) {
       console.error(error instanceof Error ? error.message : 'The settings make no relay.')
       return notSetUp(request)
     }
+  },
+  scheduled(_: unknown, env: Env): Promise<void> {
+    return pruneLogs(optionsOf(env))
   },
 }

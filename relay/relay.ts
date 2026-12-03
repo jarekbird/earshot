@@ -233,6 +233,12 @@ function sizeOf(data: unknown): number {
   return typeof size === 'number' ? size : 0
 }
 
+const keepFrom = (now: number, days: number) => dayOf(now - days * DAY_MS)
+
+export async function pruneLogs({ logs, logDays }: RelayOptions, now = Date.now()): Promise<void> {
+  if (logs) await logs.prune(keepFrom(now, logDaysOf(logDays)))
+}
+
 async function keep(request: Request, install: string, logs: LogStore, secret: string | undefined, days: number): Promise<Response> {
   if (request.method !== 'POST') return refuse(405, 'Only POST.')
   const text = await read(request, LOG_BYTES, true)
@@ -245,7 +251,7 @@ async function keep(request: Request, install: string, logs: LogStore, secret: s
   if (!batch) return refuse(400, 'Not a batch of events this relay keeps.')
   try {
     const { admitted, newDay } = await logs.admit(install, BYTES.encode(batch).length, dayOf(now))
-    if (newDay) await logs.prune(dayOf(now - days * DAY_MS)).catch(() => {})
+    if (newDay) await logs.prune(keepFrom(now, days)).catch(() => {})
     if (!admitted) return refuse(429, 'Past what this relay keeps today.')
     await logs.put(logKey(install, now), batch)
   } catch {

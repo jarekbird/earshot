@@ -1038,7 +1038,7 @@ phone only when the wearer shares it. Not the web view's either, which may be em
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
   tried again by the next launch. A launch that could not read the size writes only within the slots it found in
-  use (two at least, all of its own on empty storage) and records no size, so it never writes past a ring it does
+  use (two at least, or up to the last slot it read holding data) and records no size, so it never writes past a ring it does
   not know. A size that is not a whole
   number from 1 to 10,000 is never written over: which slots it named is not known, so every launch after takes earlier launches as possible.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
@@ -1150,9 +1150,8 @@ refused batch.
   forget, so a fresh launch that restores "off" forgets nothing. The log's last write at `end` waits for a write of
   the share state on its way, as its other writes do, and first tries again a join that could not be read or
   written; only the write as the page goes does not wait.
-- Turning off forgets on the phone. What the relay was sent stays there for up to its `logDays` and a day more (and
-  until a lifecycle rule or a new batch deletes it); a forget deletes nothing
-  on the relay.
+- Turning off forgets on the phone. What the relay was sent stays there for up to its `logDays` and a day more; a
+  forget deletes nothing on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still
   writes its last, touches the storage only once that one is done, so neither its segments nor a forget it saves are
   written over by the older one. A log that is done writes nothing more, also as the page goes. A log dropped
@@ -1200,10 +1199,10 @@ lists: no new host.
   least one, or no relay is made. The counts say when a batch is the first of a new UTC day; the relay then has the
   store delete every day before the first it keeps, today counted as one, and one more day, on both hosts: a batch
   admitted just before midnight and written just after then does not bring back a day already deleted. The Worker lists the
-  days under `d/` in its bucket and deletes their batches, so the relay keeps its days itself while batches come; a
-  relay nobody sends to deletes nothing until one does, which a lifecycle rule on the bucket, or a daily job on the
-  folder, covers. Because the counts say it, a Worker, which makes a relay on every request, still deletes once
-  a day. If the deleting fails the batch is kept all the same; the next day's deletes every day before it.
+  days under `d/` in its bucket and deletes their batches. Because the counts say it, a Worker, which makes a relay
+  on every request, still deletes once a day. If the deleting fails the batch is kept all the same. So that the days
+  kept hold when nobody sends, `pruneLogs(options)` deletes the same days without a batch: the Node server calls it
+  as it starts and every hour, and the example's Worker in `scheduled`, which its cron trigger runs every hour.
 - A day's counts that are told of a day before their own count it toward their own, so a request made just before
   midnight and counted just after it does not start the day again.
 
@@ -1226,7 +1225,7 @@ In `test` the log writes each event to the console as `[earshot log] {…}`, and
 - To log its own work: declare its kinds; text goes through `scrub` or `errorFields`, or it does not compile; use
   `capped` or `changed` for whatever repeats.
 - To share: run its relay with a log store, give `createLog` its transport (`share`), give the wearer the switch, and say in its privacy text what leaves the
-  phone, and that what was sent stays on the relay for its `logDays` after sharing is turned off. The README says what Earshot's own events hold, in words an app's privacy text can take.
+  phone, and that what was sent stays on the relay for up to its `logDays` and a day more after sharing is turned off. The README says what Earshot's own events hold, in words an app's privacy text can take.
 - To read: `earshot-logs` with access to the relay's folder or bucket.
 
 ### Not decided

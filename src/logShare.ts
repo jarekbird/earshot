@@ -353,15 +353,18 @@ export class LogShare {
     }
     if (life.ended) return
     const transport = this.transport!
-    const now = Date.now()
     const to = transport.destination
     const install = this.#state!.install!
     const order = (e: LogEvent) => this.source.order(e)
-    const pending = unsent(this.source.entries(), order, sentTo(this.#state!, to), this.#state!.forgot)
-    const sendable = (e: LogEvent) => takenBy(transport, now)(e) && fits(e)
-    const acked = new Set<number>()
-    for (const batch of batches(pending.filter(sendable), BATCH_BYTES, this.#most)) {
+    const upTo = Math.max(0, ...this.source.entries().map(order))
+    for (;;) {
       if (life.ended) return
+      const now = Date.now()
+      const pending = unsent(this.source.entries(), order, sentTo(this.#state!, to), this.#state!.forgot).filter(e => order(e) <= upTo)
+      const sendable = (e: LogEvent) => takenBy(transport, now)(e) && fits(e)
+      const batch = batches(pending.filter(sendable), BATCH_BYTES, this.#most)[0]
+      if (!batch) return
+      const acked = new Set<number>()
       this.#flying++
       try {
         const control = new AbortController()

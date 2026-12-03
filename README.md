@@ -365,30 +365,33 @@ It listens on `PORT` (8787 unless set) and on `HOST` when set. `EARSHOT_RELAY_MO
 As a Cloudflare Worker, or on anything else that speaks web requests:
 
 ```ts
-import { notSetUp, relay, relayOptions } from 'earshot/relay'
+import { notSetUp, pruneLogs, relay, relayOptions } from 'earshot/relay'
+
+const optionsOf = (env: Env) =>
+  relayOptions({
+    key: env.OPENROUTER_KEY,
+    upstream: env.UPSTREAM,
+    models: env.MODELS,
+    liveUpstream: env.LIVE_UPSTREAM,
+    liveKey: env.LIVE_KEY,
+    liveModels: env.LIVE_MODELS,
+    secret: env.SECRET,
+    calls: env.CALLS,
+    logs: bucketLogs(env.LOGS, env.LOG_COUNTS),
+    logDays: env.LOG_DAYS,
+  })
 
 export default {
   fetch(request: Request, env: Env): Response | Promise<Response> {
     try {
-      return relay(
-        relayOptions({
-          key: env.OPENROUTER_KEY,
-          upstream: env.UPSTREAM,
-          models: env.MODELS,
-          liveUpstream: env.LIVE_UPSTREAM,
-          liveKey: env.LIVE_KEY,
-          liveModels: env.LIVE_MODELS,
-          secret: env.SECRET,
-          calls: env.CALLS,
-          logs: bucketLogs(env.LOGS, env.LOG_COUNTS),
-          logDays: env.LOG_DAYS,
-        }),
-        sockets,
-      )(request)
+      return relay(optionsOf(env), sockets)(request)
     } catch (error) {
       console.error(error instanceof Error ? error.message : 'The settings make no relay.')
       return notSetUp(request)
     }
+  },
+  scheduled(_: unknown, env: Env): Promise<void> {
+    return pruneLogs(optionsOf(env))
   },
 }
 ```
@@ -417,13 +420,13 @@ To keep the logs wearers share with you (Log, above), give the relay a place for
 | `EARSHOT_RELAY_LOGS`     | `LOGS` and `LOG_COUNTS` | A folder for the logs. On a Worker, an R2 bucket and a Durable Object of the class `LogCounts` for each day's counts |
 | `EARSHOT_RELAY_LOG_DAYS` | `LOG_DAYS`              | How many days a batch is kept, today counted as one, and one more: 30 unless set. A whole number, at least one       |
 
-The example's `wrangler.toml` binds both for the Worker. Create the bucket it names before you deploy (`npx wrangler r2 bucket create earshot-example-logs`), or take those lines out for a Worker that keeps no logs. A Worker with one of the two and not the other makes no relay. `earshot-logs` reads either place (Reading the logs, below).
+The example's `wrangler.toml` binds both for the Worker, and runs its `scheduled` every hour. Create the bucket it names before you deploy (`npx wrangler r2 bucket create earshot-example-logs`), or take those lines out for a Worker that keeps no logs. A Worker with one of the two and not the other makes no relay. `earshot-logs` reads either place (Reading the logs, below).
 
 - The app's `relayLogs` posts to `/v1/logs/<install>` a JSON object, `{ secret, events }`, the secret only when the relay has one. The relay reads it whole or not at all: UTF-8 text, at most 64 KiB and 1,000 events, each with exactly the fields of an event, of the right types, its time within four days back and a day ahead. Anything else refuses the whole batch, and nothing of it is kept.
 - It keeps each batch as JSON lines at `d/<day>/<install>/<time>-<nonce>.jsonl` in the folder or the bucket, the day in UTC. Each event is written again by the relay, one line each, so a batch cannot hold anything an event does not.
 - It answers with a status alone: 204 kept, 400 not a batch it keeps, 401 without the secret, 404 when it keeps no logs (or `EARSHOT_RELAY_CALLS` does not name `logs`), 413 over 64 KiB, 429 past a cap, 500 when the folder or bucket failed. Nothing reads logs back through the relay.
 - Each UTC day it takes at most 600 batches and 8 MiB from one install, and 5,000 batches and 50 MiB from all of them; past that, 429 until the next day. That is the most a stranger who finds the relay can make you keep. The Node server counts in memory, so a restart starts the day's counts again; a Worker counts in its Durable Object.
-- At the first batch of each day it deletes the days older than it keeps, from the folder or the bucket. A relay that gets no batches deletes nothing until one comes, so keep a lifecycle rule on the bucket (or a daily job on the folder) as well if the days kept must hold when nobody shares.
+- It deletes the days older than it keeps, from the folder or the bucket: at the first batch of each day, and also when no batch comes. The Node server does it as it starts and every hour; a Worker does it in `scheduled` (`pruneLogs` with the relay's options), which its cron trigger runs, as the example's runs every hour.
 
 What the relay does:
 
@@ -591,7 +594,7 @@ log.onShareChange(() => showStatus(log.shareStatus))
 
 Turned on, it makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A batch the relay refused as one it never takes (400, or 413 for a single event) is passed; a 413 for more events makes the batches smaller; any other answer but a 2xx, or none, sends it again, so a secret set right later loses nothing. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. A crash between a batch and the record of it sends that batch again at the next launch; `earshot-logs` drops the copies.
 
-Turned off, it forgets: it drops the install id, and nothing logged before is ever sent again under any id, whatever the clock did and whatever the log could read. Events logged after it, in this launch and the next ones, are sent when the wearer turns it on again. `sharing(false)` resolves once that is saved; if it could not be, it rejects and nothing is sent until it is. Turned off when there is nothing to forget, it does nothing, so you can restore the wearer's "off" at every launch. The calls take effect one at a time, in order. A notice comes on a later tick, one for what changed at once. With no `share`, and in `test`, every call does nothing and `on` stays false; `log.end()` stops sharing and forgets nothing. Make one log at a time on a storage: one made after another's `end` touches the storage once that one has written its last. Events of the same launch share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on, and that turning it off deletes nothing the relay already has: the relay keeps it for up to its `logDays` and one day more (31 by default), and longer if nothing new arrives unless its bucket has a lifecycle rule.
+Turned off, it forgets: it drops the install id, and nothing logged before is ever sent again under any id, whatever the clock did and whatever the log could read. Events logged after it, in this launch and the next ones, are sent when the wearer turns it on again. `sharing(false)` resolves once that is saved; if it could not be, it rejects and nothing is sent until it is. Turned off when there is nothing to forget, it does nothing, so you can restore the wearer's "off" at every launch. The calls take effect one at a time, in order. A notice comes on a later tick, one for what changed at once. With no `share`, and in `test`, every call does nothing and `on` stays false; `log.end()` stops sharing and forgets nothing. Make one log at a time on a storage: one made after another's `end` touches the storage once that one has written its last. Events of the same launch share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on, and that turning it off deletes nothing the relay already has: the relay keeps it for up to its `logDays` and one day more (31 by default).
 
 ## Alerts
 

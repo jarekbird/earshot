@@ -530,6 +530,21 @@ describe('how much', () => {
     log.end()
   })
 
+  it('keeps the last value it logged when a value it only counts comes between', () => {
+    const own = { 'sync.level': kind({ level: 'info', detail: d => d.n === 2, fields: { n: 'number' } }) }
+    const log = createLog({ version: '1', storage: null, preset: 'production', kinds: own })
+    log.changed('level', 'sync.level', { n: 1 })
+    log.changed('level', 'sync.level', { n: 2 })
+    log.changed('level', 'sync.level', { n: 1 })
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'sync.level')
+        .map(e => e.d.n),
+    ).toEqual([1])
+    log.end()
+  })
+
   it('keeps no more events and no older ones than it was told', async () => {
     const log = make({ maxEvents: 10, maxDays: 1 })
     await loadedOf(log)

@@ -554,7 +554,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const value = JSON.stringify(ready.own)
     const at = `${k}|${key}`
     if (this.#last.get(at) === value) return
-    if (!ready.unfit && value.length <= MAX_EVENT_CHARS) {
+    if (ready.kept && !ready.unfit && value.length <= MAX_EVENT_CHARS) {
       this.#last.delete(at)
       this.#last.set(at, value)
       if (this.#last.size > MAX_CHANGED) this.#last.delete(this.#last.keys().next().value!)
@@ -748,8 +748,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
     if (shared !== undefined)
       this.#share?.boot(shared, unseen ? null : new Set(read.flatMap(text => parseLines(text).map(e => e.s))), earlier)
-    const used = read.reduce((last, text, i) => (text === undefined || text ? i + 1 : last), 0)
-    this.#inUse = used ? Math.min(this.#segments, Math.max(2, used)) : this.#segments
+    const used = read.reduce((last, text, i) => (text ? i + 1 : last), 0)
+    this.#inUse = Math.min(this.#segments, Math.max(2, used))
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
