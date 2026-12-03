@@ -742,7 +742,9 @@ The line, as states:
   check cannot see a missing `wss://` entry, because the address is made from the host as the app runs.
 - A shipped build of the example takes every host from its build (`EARSHOT_RELAY`); only a trace build, as the
   simulator tests make, takes its log relay from the page's `logs` flag. It offers to share its log only when built
-  with `EARSHOT_RELAY_KEEPS_LOGS=1`: a relay set up for voice alone answers every batch with 404.
+  with `EARSHOT_RELAY_KEEPS_LOGS=1`: a relay set up for voice alone answers every batch with 404. It then says, in
+  its network permission and beside its switch only, how long the relay keeps a log: `EARSHOT_RELAY_LOG_DAYS` (30
+  unless set), as the relay reads it, and one day more.
 - The example takes the relay's secret from a field on its phone page only, and says it with its three calls as with live speech. It reads the field at each call and makes a new caller only when the secret differs, so what a caller knows of a refusal (the thirty seconds it holds back) outlasts an edit that changed nothing. What the glasses show is written to the
   console only in the build the simulator tests make, never in the packed one: with live speech a frame holds what
   was said.
@@ -1148,7 +1150,8 @@ refused batch.
   forget, so a fresh launch that restores "off" forgets nothing. The log's last write at `end` waits for a write of
   the share state on its way, as its other writes do, and first tries again a join that could not be read or
   written; only the write as the page goes does not wait.
-- Turning off forgets on the phone. What the relay was sent stays there for its `logDays`; a forget deletes nothing
+- Turning off forgets on the phone. What the relay was sent stays there for up to its `logDays` and a day more (and
+  until a lifecycle rule or a new batch deletes it); a forget deletes nothing
   on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still
   writes its last, touches the storage only once that one is done, so neither its segments nor a forget it saves are

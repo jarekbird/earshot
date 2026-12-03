@@ -147,23 +147,31 @@ describe('Earshot as an app installs it', { timeout: 60_000 }, () => {
     expect(problems(ts.getPreEmitDiagnostics(ts.createProgram(settings.fileNames, settings.options)))).toEqual([])
     await import(pathToFileURL(join(copy, 'build.mjs')).href)
     expect(readFileSync(join(copy, 'dist', 'main.js'), 'utf8')).not.toMatch(/\.get\(["']logs["']\)/)
-    const before = { relay: process.env.EARSHOT_RELAY, keeps: process.env.EARSHOT_RELAY_KEEPS_LOGS }
-    Object.assign(process.env, { EARSHOT_RELAY: 'https://relay.example', EARSHOT_RELAY_KEEPS_LOGS: '1' })
+    expect(readFileSync(join(copy, 'dist', 'index.html'), 'utf8')).not.toMatch(/days/)
+    const before = {
+      relay: process.env.EARSHOT_RELAY,
+      keeps: process.env.EARSHOT_RELAY_KEEPS_LOGS,
+      days: process.env.EARSHOT_RELAY_LOG_DAYS,
+    }
+    Object.assign(process.env, { EARSHOT_RELAY: 'https://relay.example', EARSHOT_RELAY_KEEPS_LOGS: '1', EARSHOT_RELAY_LOG_DAYS: '90' })
     try {
       await import(pathToFileURL(join(copy, 'build.mjs')).href + '?sharing')
     } finally {
       for (const [name, was] of [
         ['EARSHOT_RELAY', before.relay],
         ['EARSHOT_RELAY_KEEPS_LOGS', before.keeps],
+        ['EARSHOT_RELAY_LOG_DAYS', before.days],
       ] as const)
         if (was === undefined) delete process.env[name]
         else process.env[name] = was
     }
     const sharing = JSON.parse(readFileSync(join(copy, 'build', 'app.json'), 'utf8')) as { permissions: { name: string; desc: string }[] }
     expect(sharing.permissions.find(one => one.name === 'network')?.desc).toMatch(
-      /log[\s\S]*never what you see or say[\s\S]*30 days[\s\S]*deletes nothing/,
+      /log[\s\S]*never what you see or say[\s\S]*up to 91 days[\s\S]*deletes nothing/,
     )
-    expect(readFileSync(join(copy, 'dist', 'index.html'), 'utf8')).toMatch(/never what you see or say[\s\S]*30 days[\s\S]*deletes nothing/)
+    expect(readFileSync(join(copy, 'dist', 'index.html'), 'utf8')).toMatch(
+      /never what you see or say[\s\S]*up to 91 days[\s\S]*deletes nothing/,
+    )
     await import(pathToFileURL(join(copy, 'build.mjs')).href + '?again')
     const find = createRequire(join(copy, 'main.js'))
     const { checkApp } = await import(pathToFileURL(find.resolve('earshot/check')).href)

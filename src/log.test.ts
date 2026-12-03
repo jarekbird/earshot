@@ -520,6 +520,16 @@ describe('how much', () => {
     log.end()
   })
 
+  it('keeps the last value it logged when a value too large to log comes between', () => {
+    const own = { 'sync.blob': kind({ level: 'info', fields: { xs: { each: 'number' } } }) }
+    const log = createLog({ version: '1', storage: null, preset: 'development', kinds: own })
+    log.changed('blob', 'sync.blob', { xs: [1] })
+    log.changed('blob', 'sync.blob', { xs: Array.from({ length: 2_000 }, (_, i) => i) })
+    log.changed('blob', 'sync.blob', { xs: [1] })
+    expect([log.entries().filter(e => e.k === 'sync.blob').length, log.entries().filter(e => e.k === 'log.large').length]).toEqual([1, 1])
+    log.end()
+  })
+
   it('keeps no more events and no older ones than it was told', async () => {
     const log = make({ maxEvents: 10, maxDays: 1 })
     await loadedOf(log)

@@ -6,9 +6,9 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21,
-  34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456,
-  1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5,
+  8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155,
+  1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -131,6 +131,7 @@ interface Instance {
   disk: Disk
   shares: boolean
   calm: boolean
+  size: number | undefined
   to: string
   createdAt: number
   session: string
@@ -283,6 +284,7 @@ async function run(seed: number): Promise<void> {
         disk,
         shares,
         calm,
+        size,
         to,
         createdAt: ++clock,
         session: log.entries().at(-1)!.s,
@@ -497,6 +499,7 @@ async function run(seed: number): Promise<void> {
         ),
       )
       const retained = new Set(live.log.entries().map(idOf))
+      const evicting = instances.some(each => each.size === 10)
       page.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(SEND_MS)
       await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
@@ -559,7 +562,7 @@ async function run(seed: number): Promise<void> {
           sends.filter(s => s.to === final.to && typeof s.answer === 'number' && s.answer < 300).flatMap(s => [...s.passed]),
         )
         const missing = [...new Set([...owed, ...marked, ...earlier])]
-          .filter(id => (retained.has(id) || settled.has(id)) && !passed.has(id))
+          .filter(id => !evicting || ((retained.has(id) || settled.has(id)) && !passed.has(id)))
           .filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)
           fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)

@@ -756,10 +756,15 @@ describe('sharing the log with the developer', () => {
     }
     expect(await allowed()).toHaveLength(3)
     vi.setSystemTime(Date.now() + 4 * 86_400_000)
+    const clearing = make({ share: transport })
+    await loadedOf(clearing)
+    await vi.advanceTimersByTimeAsync(6_000)
+    clearing.end()
+    await vi.advanceTimersByTimeAsync(1_000)
     const last = make({ share: transport })
     await loadedOf(last)
     await settle()
-    expect(await allowed()).toHaveLength(1)
+    expect(await allowed()).toHaveLength(2)
     last.end()
   })
 
@@ -1862,6 +1867,108 @@ describe('sharing the log with the developer', () => {
     await vi.advanceTimersByTimeAsync(3_000)
     expect(written.filter(value => value.includes(old))).toEqual([])
     b.end()
+  })
+
+  it('lets no retry of an ended log write over a forget the next log saved after it was done', async () => {
+    await forgotten()
+    let refuseUntil = Infinity
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => {
+      if (key === 'earshot.log.share' && Date.now() < refuseUntil) return false
+      if (/^earshot\.log\.\d+$/.test(key) && Date.now() < refuseUntil + 10_000) await new Promise(done => setTimeout(done, 6_000))
+      return set(key, value)
+    }
+    const a = make()
+    await loadedOf(a)
+    a.add('sync.pull', { n: 2 })
+    refuseUntil = Date.now() + 3_000
+    a.end()
+    const b = make({ share: relay(never).transport })
+    b.add('sync.pull', { n: 4 })
+    void b.sharing(true)
+    const off = b.sharing(false)
+    await vi.advanceTimersByTimeAsync(30_000)
+    await off
+    b.end()
+    await vi.advanceTimersByTimeAsync(10_000)
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls().filter(n => n === 2 || n === 4)).toEqual([])
+    c.end()
+  })
+
+  it('hands its storage on in bounded time when every write of the share state fails slowly', async () => {
+    await forgotten()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = (key, value) =>
+      key === 'earshot.log.share' ? new Promise<boolean>((_, fail) => setTimeout(() => fail(new Error('slow')), 6_000)) : set(key, value)
+    const a = make()
+    await loadedOf(a)
+    a.add('sync.pull', { n: 2 })
+    a.end()
+    const b = make()
+    let loaded = false
+    void loadedOf(b).then(() => (loaded = true))
+    await vi.advanceTimersByTimeAsync(120_000)
+    expect(loaded).toBe(true)
+    storage.setLocalStorage = set
+    b.end()
+  })
+
+  it('counts a slot it could not read as in use while it cannot read the ring size, so it writes no slot past it', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    const line = JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.0', sealed(line))
+    storage.items.set('earshot.log.ring', sealed('2'))
+    const get = storage.getLocalStorage
+    let failing = true
+    storage.getLocalStorage = async key => {
+      if (failing && (key === 'earshot.log.ring' || key === 'earshot.log.0')) throw new Error('busy')
+      return get(key)
+    }
+    const set = storage.setLocalStorage
+    const written = new Set<string>()
+    storage.setLocalStorage = async (key, value) => (written.add(key), set(key, value))
+    const log = make({ maxEvents: 1_000 })
+    await loadedOf(log)
+    failing = false
+    for (let i = 0; i < 1_300; i++) log.add('sync.pull', { n: i })
+    await vi.advanceTimersByTimeAsync(20_000)
+    log.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect([...written].filter(key => /^earshot\.log\.[2-9]$/.test(key))).toEqual([])
+  })
+
+  it('keeps on the list of a forget a launch whose events a shorter age limit lets go, until they leave storage', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    const line = JSON.stringify({ t: Date.now() - 2 * 86_400_000, s: 'a'.repeat(16), n: 7, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.0', sealed(line))
+    storage.items.set(
+      'earshot.log.share',
+      sealed(JSON.stringify({ sent: {}, forgot: { session: 'b'.repeat(16), n: 0, after: ['a'.repeat(16)] } })),
+    )
+    const b = make({ maxDays: 1 })
+    await loadedOf(b)
+    await settle()
+    const held = new Map(storage.items)
+    held.set('earshot.log.0', sealed(line))
+    storage = {
+      items: held,
+      delay: 0,
+      getLocalStorage: async key => held.get(key) ?? '',
+      setLocalStorage: async (key, value) => (held.set(key, value), true),
+    }
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toContain(7)
+    c.end()
   })
 
   it('never sends from a test build', async () => {
