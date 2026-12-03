@@ -2080,3 +2080,106 @@ describe('batches', () => {
     ).toEqual(['b'])
   })
 })
+
+describe("the wearer's choice, kept across launches", () => {
+  const launch = async (transport: LogTransport) => {
+    const log = make({ share: transport })
+    await loadedOf(log)
+    await settle()
+    return log
+  }
+  const close = async (log: ReturnType<typeof make>) => {
+    log.end()
+    await vi.advanceTimersByTimeAsync(SEND_MS + 5_000)
+  }
+
+  it('turns sharing on by itself at the next launch when it was on at the last end, and sends what that launch logs', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    await close(first)
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    expect(next.shareStatus.on).toBe(true)
+    next.add('sync.pull', { n: 7 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toContain(7)
+    await close(next)
+  })
+
+  it('stays off at the next launch when the wearer turned it off', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    await first.sharing(false)
+    await close(first)
+    const { transport, sent } = relay()
+    const next = await launch(transport)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([next.shareStatus.on, sent]).toEqual([false, []])
+    await close(next)
+  })
+
+  it('stays off at the next launch when the forget of turning off could not be saved but the choice was', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    await first.sharing(false).catch(() => {})
+    first.end()
+    const { transport, sent } = relay()
+    const next = await launch(transport)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([next.shareStatus.on, sent]).toEqual([false, []])
+    storage.setLocalStorage = set
+    await close(next)
+  })
+
+  it('leaves the choice to an app that says it before the log has loaded', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    await close(first)
+    const { transport, sent } = relay()
+    const next = make({ share: transport })
+    const off = next.sharing(false)
+    await loadedOf(next)
+    await off
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([next.shareStatus.on, sent]).toEqual([false, []])
+    await close(next)
+  })
+
+  it('stays off when the share state is missing, so a choice of on alone resumes nothing', async () => {
+    storage.items.set('earshot.log.sharing', JSON.stringify({ earshot: 1, at: Date.now(), value: 'on' }))
+    const { transport, sent } = relay()
+    const next = await launch(transport)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([next.shareStatus.on, sent]).toEqual([false, []])
+    await close(next)
+  })
+})
+
+describe('the action to share, made by Earshot', () => {
+  it('says what tapping it does, asks first, turns sharing on and off, and is blocked with no transport', async () => {
+    const log = make({ share: relay().transport })
+    await loadedOf(log)
+    const share = log.shareAction()
+    expect([share.id, share.risk, share.say, share.blocked()]).toEqual(['earshot.share', 'confirm', 'Share logs', null])
+    expect(await share.run()).toEqual({ done: true })
+    expect([log.shareStatus.on, share.say]).toEqual([true, 'Stop sharing logs'])
+    await share.run()
+    expect([log.shareStatus.on, share.say]).toEqual([false, 'Share logs'])
+    await close(log)
+    const none = make()
+    expect(none.shareAction({ none: 'This build shares no logs' }).blocked()).toBe('This build shares no logs')
+    expect(await none.shareAction().run()).toEqual({ done: false, why: 'blocked', say: 'This app shares no logs' })
+    none.end()
+  })
+
+  async function close(log: ReturnType<typeof make>) {
+    log.end()
+    await vi.advanceTimersByTimeAsync(SEND_MS + 5_000)
+  }
+})

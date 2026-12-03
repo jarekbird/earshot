@@ -1081,6 +1081,89 @@ describe('the phone', () => {
   })
 })
 
+describe('errors nothing caught', () => {
+  const thrown = (error: unknown, at: { filename?: string; lineno?: number; colno?: number } = {}) =>
+    Object.assign(new Event('error'), { error, message: 'the message, with what the wearer said', ...at })
+  const refused = (reason: unknown) => Object.assign(new Event('unhandledrejection'), { reason })
+  const stackOf = (name: string, stack: string) => Object.assign(new TypeError('Cannot read the note "Buy milk"'), { name, stack })
+
+  it('logs one thrown with its name and where, and nothing of its message or its stack', async () => {
+    const log = make()
+    await loadedOf(log)
+    page.dispatchEvent(
+      thrown(new TypeError('Cannot read the note "Buy milk"'), {
+        filename: 'https://app.example/js/main.js?v=3#x',
+        lineno: 812,
+        colno: 14,
+      }),
+    )
+    const event = log.entries().find(e => e.k === 'app.error')!
+    expect(event).toMatchObject({ l: 'error', d: { from: 'thrown', err: 'TypeError', at: 'main.js:812:14' } })
+    expect(JSON.stringify(event)).not.toMatch(/milk|wearer|example|v=3/)
+    log.end()
+  })
+
+  it('logs a promise refused, with where from the first line of its stack that names a file', async () => {
+    const log = make()
+    await loadedOf(log)
+    const error = stackOf(
+      'TypeError',
+      'TypeError: Cannot read the note "Buy milk"\n    at open (https://app.example/js/notes.js:40:9)\n    at run (https://app.example/js/main.js:1:2)',
+    )
+    page.dispatchEvent(refused(Object.assign(error, { status: 503 })))
+    expect(log.entries().find(e => e.k === 'app.error')?.d).toEqual({ from: 'refused', err: 'TypeError', status: 503, at: 'notes.js:40:9' })
+    page.dispatchEvent(refused('no error at all'))
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'app.error')
+        .at(-1)?.d,
+    ).toEqual({ from: 'refused', err: 'other' })
+    log.end()
+  })
+
+  it('logs ten in a minute at most, and then how many it left out', async () => {
+    const log = make({ preset: 'production' })
+    await loadedOf(log)
+    for (let i = 0; i < 25; i++) page.dispatchEvent(thrown(new Error('again')))
+    expect(log.entries().filter(e => e.k === 'app.error')).toHaveLength(10)
+    await vi.advanceTimersByTimeAsync(61_000)
+    expect(log.entries().find(e => e.k === 'log.dropped')?.d).toMatchObject({ of: 'app.error', n: 15 })
+    log.end()
+  })
+
+  it('listens no more once the log has ended', async () => {
+    const log = make()
+    await loadedOf(log)
+    log.end()
+    const before = log.entries().length
+    page.dispatchEvent(thrown(new Error('late')))
+    expect(log.entries()).toHaveLength(before)
+  })
+})
+
+describe('actions', () => {
+  it("keeps every action of the app's in production, and only counts Earshot's own that were done", async () => {
+    const log = make({ preset: 'production' })
+    await loadedOf(log)
+    const ran = (id: string, outcome: 'done' | 'failed') =>
+      log.add('app.action', { id: scrub(id), via: 'touch', risk: 'safe', asked: false, outcome, ms: 3 })
+    ran('open', 'done')
+    ran('earshot.more', 'done')
+    ran('earshot.more', 'failed')
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'app.action')
+        .map(e => [e.d.id, e.d.outcome, e.l]),
+    ).toEqual([
+      ['open', 'done', 'info'],
+      ['earshot.more', 'failed', 'error'],
+    ])
+    log.end()
+  })
+})
+
 describe('a report', () => {
   it("takes nothing of the app's in its header: what the app adds goes in an event of its own", async () => {
     const log = make()

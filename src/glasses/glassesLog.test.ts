@@ -507,3 +507,50 @@ describe('what the glasses show stays out of the log', () => {
     expect(writes.length).toBeGreaterThan(0)
   })
 })
+
+describe('a log the glasses make', () => {
+  const storageOf = () => {
+    const items = new Map<string, string>()
+    return {
+      items,
+      getLocalStorage: async (key: string) => items.get(key) ?? '',
+      setLocalStorage: async (key: string, value: string) => (items.set(key, value), true),
+    }
+  }
+
+  it("makes one on the bridge's storage when the app passes none, which logs Earshot's events and ends with the glasses", async () => {
+    vi.useFakeTimers()
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const storage = storageOf()
+    const glasses = new Glasses(life, { ...fake.bridge, ...storage }, {})
+    const log = glasses.log!
+    await loadedOf(log)
+    expect(log.entries().find(e => e.k === 'app.boot')?.d).toEqual({ v: 'unknown', preset: 'production' })
+    life.end()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([...storage.items.keys()]).toEqual(expect.arrayContaining(['earshot.log.0', 'earshot.log.alive']))
+    const kept = log.entries().length
+    log.add('app.exit', { why: 'leave' })
+    expect(log.entries()).toHaveLength(kept)
+    vi.useRealTimers()
+  })
+
+  it("uses the app's log when it passes one, and makes none with null", () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const mine = createLog({ version: '2', storage: null, preset: 'test' })
+    expect(new Glasses(life, fake.bridge, { log: mine }).log).toBe(mine)
+    expect(new Glasses(life, { ...fake.bridge, ...storageOf() }, { log: null }).log).toBeUndefined()
+    life.end()
+    mine.end()
+  })
+
+  it('keeps the log it makes in memory when the bridge gives no storage', async () => {
+    const life = new Lifetime()
+    const log = new Glasses(life, fakeBridge().bridge).log!
+    await loadedOf(log)
+    expect(log.entries().map(e => e.k)).toContain('app.boot')
+    life.end()
+  })
+})

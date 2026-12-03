@@ -87,7 +87,9 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
   const blocked = () => spec.blocked?.() ?? null
   const made: Action = {
     id: spec.id,
-    say: spec.say,
+    get say() {
+      return spec.say
+    },
     ...(spec.hint === undefined ? {} : { hint: spec.hint }),
     risk: spec.risk,
     blocked,

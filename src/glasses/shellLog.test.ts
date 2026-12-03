@@ -4,7 +4,7 @@ import { Lifetime } from '../lifetime.js'
 import { createLog, type Log, type LogEvent } from '../log.js'
 import { Router } from '../router.js'
 import { RelayError } from '../say.js'
-import { list } from '../view.js'
+import { list, text } from '../view.js'
 import { fakeBridge } from './fake.js'
 import { Glasses } from './glasses.js'
 import { Shell, type VoiceOptions } from './shell.js'
@@ -46,8 +46,13 @@ function world(voice?: VoiceOptions, failing = false) {
       throw new Error('it broke')
     },
   })
+  const locked = action({ id: 'locked', say: 'Locked', risk: 'safe', blocked: () => 'Locked for now', run: () => {} })
   const router = new Router({
-    home: { id: 'people', actions: () => (failing ? [open, fail, risky] : [open]), view: () => list({ title: 'People', action: open }) },
+    home: {
+      id: 'people',
+      actions: () => (failing ? [open, fail, risky, locked] : [open]),
+      view: () => list({ title: 'People', action: open }),
+    },
   })
   new Shell(life, glasses, router, voice ? { voice } : {})
   return { fake, log, ran, router }
@@ -161,7 +166,8 @@ describe('a hold in the log', () => {
     await settle()
     await say(fake)
     await settle()
-    expect(of(log, 'voice.failed')[0]?.d).toEqual({ err: 'Error' })
+    expect(of(log, 'app.action')[0]?.d).toMatchObject({ id: 'fail', via: 'voice', outcome: 'failed', err: 'Error' })
+    expect(of(log, 'voice.failed')).toEqual([])
   })
 
   it("logs a failed transcription with the relay's status and no text of the error", async () => {
@@ -211,6 +217,65 @@ describe('a hold in the log', () => {
     await settle()
     fake.tap()
     await settle()
-    expect(of(log, 'voice.failed')[0]?.d).toEqual({ err: 'Error' })
+    expect(of(log, 'app.action')[0]?.d).toMatchObject({ id: 'risky', via: 'voice', asked: true, outcome: 'failed', err: 'Error' })
+    expect(of(log, 'voice.failed')).toEqual([])
+  })
+})
+
+describe('actions in the log', () => {
+  it('logs an action the wearer tapped with its id, how and how it ended, and nothing of its target', async () => {
+    const { fake, log, ran } = world()
+    await settle()
+    fake.tap()
+    await settle()
+    expect(ran).toEqual(['Ana'])
+    expect(of(log, 'app.action').map(e => e.d)).toEqual([
+      { id: 'open', via: 'touch', risk: 'safe', asked: false, outcome: 'done', ms: expect.any(Number) },
+    ])
+    expect(JSON.stringify(of(log, 'app.action'))).not.toMatch(/ana|Ana/)
+  })
+
+  it('logs an action that was blocked, and one the words chose that ran', async () => {
+    const { fake, log, ran } = world({ transcribe: async () => 'locked' }, true)
+    await settle()
+    await say(fake)
+    await settle()
+    expect(of(log, 'app.action').map(e => e.d)).toEqual([
+      { id: 'locked', via: 'voice', risk: 'safe', asked: false, outcome: 'blocked', ms: 0 },
+    ])
+    expect(ran).toEqual([])
+  })
+})
+
+describe('the action to share, on the glasses', () => {
+  it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: null,
+      preset: 'development',
+      share: { destination: 'relay', send: async () => 204 },
+    })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    const share = log.shareAction()
+    const router = new Router({ home: { id: 'home', actions: () => [share], view: () => text({ title: 'Home', body: 'Notes' }) } })
+    new Shell(life, glasses, router)
+    await settle()
+    fake.pick('Share logs')
+    await settle()
+    expect(fake.overlay()).toContain('Share logs?')
+    await log.sharing(true)
+    await settle()
+    fake.tap()
+    await settle()
+    expect(log.shareStatus.on).toBe(true)
+    expect(fake.overlay()).toContain('Stop sharing logs?')
+    fake.tap()
+    await settle()
+    expect(log.shareStatus.on).toBe(false)
+    expect(of(log, 'app.action').map(e => e.d.outcome)).toEqual(['changed', 'done'])
+    life.end()
+    log.end()
   })
 })

@@ -1,4 +1,4 @@
-import { action, madeHere, reading, unless, UNREAD, type Action, type TargetInfo, type Told, type Unless } from '../action.js'
+import { action, madeHere, reading, unless, UNREAD, type Action, type Risk, type TargetInfo, type Told, type Unless } from '../action.js'
 import { joinPcm, levelOf, problemWith, QUIET, secondsOf, type Audio, type Sound } from '../audio.js'
 import { Lifetime, LifetimeEnded, type Timer } from '../lifetime.js'
 import { ITEM_LIMIT } from '../context.js'
@@ -23,12 +23,14 @@ import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
 import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
-import { failureOf } from '../log.js'
+import { failureOf, scrub } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
 import { MAX_MENU_ITEMS } from './limits.js'
 import { HOLD, type Held } from './mic.js'
+
+type Acted = 'done' | 'failed' | 'blocked' | 'gone' | 'unknown' | 'changed' | 'left' | 'target'
 
 export interface ShellWords {
   gone: string
@@ -1139,7 +1141,10 @@ export class Shell {
     const showings = showingsOf(this.#router)
     const showing = showings.current
     const why = chosen.blocked()
-    if (why !== null) return this.notice(why)
+    if (why !== null) {
+      this.#acted(chosen, chosen.risk, said, false, 'blocked', 0)
+      return this.notice(why)
+    }
     const targets = chosen.targets()
     if (moves !== this.#moves || !showings.onPath(showing)) return
     if (targets !== null && targetId === undefined) {
@@ -1155,11 +1160,14 @@ export class Shell {
     const work = asTold && madeHere(chosen) ? reading(() => chosen.run) : UNREAD
     const through = work !== UNREAD && unless(chosen, work)
     if (moves !== this.#moves || (asTold && turn !== this.#turn)) return
-    if (asTold && !target) return this.notice(this.#words.gone)
+    if (asTold && !target) {
+      this.#acted(chosen, risk, said, false, 'gone', 0)
+      return this.notice(this.#words.gone)
+    }
     const still = () => showings.current === showing && showings.onPath(showing)
-    const ask = (row: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, row, pass, still, moves, turn, said)
+    const ask = (row: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, row, pass, still, moves, turn, said, risk)
     if (whole && (!asTold || through) && (risk === 'safe' || (risk === 'voice' && !said))) {
-      return this.#run(chosen, targetId, said, asTold && through ? { as: asTold, ask, through } : undefined)
+      return this.#run(chosen, targetId, said, risk, asTold && through ? { as: asTold, ask, through } : undefined)
     }
     ask(reading(() => target?.say))
   }
@@ -1173,6 +1181,7 @@ export class Shell {
     moves: number,
     turn: number,
     voiced: boolean,
+    risk: Risk,
   ): void {
     const instead = pass && this.#voice?.instead
     const label = reading(() => chosen.say)
@@ -1187,20 +1196,38 @@ export class Shell {
     ]
     this.#show(asked.join('\n'))
     const shown: Told = (_, now) => reading(() => twice(() => now?.say === row && chosen.say === label)) === true
-    const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced)
+    const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced, risk)
     this.#asking = {
-      yes: () => void (still() && this.#run(chosen, targetId, false, { as: shown, ask: again, through, run, voiced })),
+      yes: () => void (still() && this.#run(chosen, targetId, false, risk, { as: shown, ask: again, through, run, voiced, asked: true })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
     }
+  }
+
+  #acted(chosen: Action, risk: Risk, voiced: boolean, asked: boolean, outcome: Acted, ms: number, error?: unknown): void {
+    if (outcome === 'target') return
+    const id = scrub(chosen.id, 64)
+    const via = voiced ? 'voice' : 'touch'
+    this.#logged?.log.add('app.action', { id, via, risk, asked, outcome, ms, ...(outcome === 'failed' ? failureOf(error) : {}) })
   }
 
   // An action the shell made (choose, More, which one) starts another: it has to know the words chose it.
   async #run(
     chosen: Action,
-    targetId?: string,
-    said = false,
-    told?: { as: Told; ask: (row: string | undefined | typeof UNREAD) => void; through?: Unless; run?: Action['run']; voiced?: boolean },
+    targetId: string | undefined,
+    said: boolean,
+    risk: Risk,
+    told?: {
+      as: Told
+      ask: (row: string | undefined | typeof UNREAD) => void
+      through?: Unless
+      run?: Action['run']
+      voiced?: boolean
+      asked?: boolean
+    },
   ): Promise<void> {
+    const began = Date.now()
+    const ended = (outcome: Acted, error?: unknown) =>
+      this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error)
     try {
       const moves = this.#moves
       const turn = this.#turn
@@ -1220,6 +1247,7 @@ export class Shell {
       const running = jumps ? this.#router.jumping(act) : act()
       this.#said = false
       const outcome = await this.#life.guard(running)
+      ended(left ? 'left' : outcome.done ? 'done' : outcome.why)
       if (left) return
       if (outcome.done) return this.redraw()
       const clear = () => inputs === this.#inputs && shows === this.#shows && progressOf(this.#glasses).card() === this.#over
@@ -1228,7 +1256,7 @@ export class Shell {
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
       if (error instanceof LifetimeEnded) return
-      if (said || told?.voiced) this.#logged?.log.add('voice.failed', failureOf(error))
+      ended('failed', error)
       console.error(error)
       this.notice(this.#words.failed)
     }

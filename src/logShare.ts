@@ -8,6 +8,7 @@ export const BATCH_BYTES = 60_000
 export const SEND_MS = 30_000
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
+const CHOICE = 'earshot.log.sharing'
 const RETRY_MS = 5_000
 
 export interface LogTransport {
@@ -149,6 +150,7 @@ export class LogShare {
   #version = 0
   #busy = false
   #noticing = false
+  #called = false
   readonly #calls: Call[] = []
   readonly #listeners = new Set<() => void>()
 
@@ -171,10 +173,15 @@ export class LogShare {
 
   sharing(on: boolean): Promise<void> {
     if (this.#ended || !this.transport) return Promise.resolve()
+    this.#called = true
     return new Promise((done, fail) => {
       this.#calls.push({ on, cutoff: { session: this.source.session, n: this.source.seq(), after: [] }, done, fail })
       if (!this.#busy) void this.#take()
     })
+  }
+
+  get shares(): boolean {
+    return !!this.transport && !this.#ended
   }
 
   get saving(): boolean {
@@ -185,8 +192,9 @@ export class LogShare {
     return this.#busy || this.#saving > 0 || this.#reading || this.#flying > 0
   }
 
-  boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean): void {
+  boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean, chosen: boolean): void {
     if (this.#adopt(text, stored, earlier)) this.#save().catch(() => {})
+    if (chosen && !this.#called && this.#state?.install) void this.sharing(true)
   }
 
   retry(now: number): boolean {
@@ -216,6 +224,7 @@ export class LogShare {
   async #take(): Promise<void> {
     this.#busy = true
     for (let call = this.#calls.shift(); call; call = this.#calls.shift()) {
+      this.#choose(call.on)
       if (call.on) {
         this.#wanted = true
         this.#start()
@@ -231,6 +240,17 @@ export class LogShare {
     }
     this.#busy = false
     this.source.idle()
+  }
+
+  #choose(on: boolean): void {
+    this.#saving++
+    this.store
+      .set(CHOICE, on ? 'on' : 'off')
+      .catch(() => {})
+      .finally(() => {
+        this.#saving--
+        this.source.idle()
+      })
   }
 
   #start(): void {

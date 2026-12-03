@@ -1,3 +1,4 @@
+import { action, type Action } from './action.js'
 import { Lifetime } from './lifetime.js'
 import { isOrder, LogShare, SESSION, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
 import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
@@ -192,6 +193,30 @@ export function failureOf(error: unknown): { err: ErrorName; status?: number } {
   return typeof status === 'number' && Number.isInteger(status) ? { err, status } : { err }
 }
 
+const PLACE = /([^\s()@]*[A-Za-z][^\s()@]*\.[A-Za-z0-9]+(?:[?#][^\s()@]*)?):(\d+):(\d+)/
+const ERRORS_CAP: Cap = { max: 10, windowMs: 60_000 }
+
+function placeOf(file: unknown, line: unknown, column: unknown): Scrubbed | undefined {
+  if (typeof file !== 'string' || !Number.isInteger(line) || !Number.isInteger(column)) return undefined
+  const name = file.split(/[?#]/)[0].split('/').pop()
+  return name ? scrub(`${name}:${line as number}:${column as number}`, 80) : undefined
+}
+
+function thrownAt(event: unknown, error: unknown): Scrubbed | undefined {
+  const at = readOf(() => {
+    const { filename, lineno, colno } = event as { filename?: unknown; lineno?: unknown; colno?: unknown }
+    return placeOf(filename, lineno, colno)
+  })
+  if (at) return at as Scrubbed
+  const stack = readOf(() => (error as { stack?: unknown } | null)?.stack)
+  if (typeof stack !== 'string') return undefined
+  for (const line of stack.split('\n').filter(line => /^\s+at\s|@/.test(line))) {
+    const found = PLACE.exec(line)
+    if (found) return placeOf(found[1], Number(found[2]), Number(found[3]))
+  }
+  return undefined
+}
+
 const OPS = ['create', 'rebuild', 'update', 'picture'] as const
 const ACTED = ['tap', 'double', 'up', 'down', 'hold', 'release', 'menu'] as const
 const GOT = ['true', 'false', 'null', 'undefined', 'number', 'string', 'object', 'threw', 'other'] as const
@@ -210,6 +235,20 @@ const EARSHOT = {
   }),
   'app.stall': kind({ level: 'warn', fields: { ms: 'number' } }),
   'app.unclean': kind({ level: 'warn', fields: { 'aliveMinutesAgo?': 'number' } }),
+  'app.action': kind({
+    level: d => (d.outcome === 'failed' ? 'error' : d.outcome === 'done' ? 'info' : 'warn'),
+    detail: d => d.outcome === 'done' && d.id.startsWith('earshot.'),
+    fields: {
+      id: 'text',
+      via: ['touch', 'voice'],
+      risk: ['safe', 'confirm', 'voice'],
+      asked: 'boolean',
+      outcome: ['done', 'failed', 'blocked', 'gone', 'unknown', 'changed', 'left'],
+      ms: 'number',
+      ...ERR,
+    },
+  }),
+  'app.error': kind({ level: 'error', fields: { from: ['thrown', 'refused'], ...ERR, 'at?': 'text' } }),
   'net.online': kind({ level: 'info', fields: { 'type?': 'text', 'eff?': 'text', 'start?': 'boolean' } }),
   'net.offline': kind({ level: 'warn', fields: { 'start?': 'boolean' } }),
   'net.change': kind({ level: 'info', fields: { 'type?': 'text', 'eff?': 'text' } }),
@@ -296,6 +335,20 @@ interface Page {
   navigator: { onLine: boolean; connection?: EventTarget & { type?: string; effectiveType?: string } }
 }
 
+export interface ShareWords {
+  share: string
+  stop: string
+  hint: string
+  none: string
+}
+
+const SHARE_WORDS: ShareWords = {
+  share: 'Share logs',
+  stop: 'Stop sharing logs',
+  hint: "Turns sending this app's log to its developer on or off",
+  none: 'This app shares no logs',
+}
+
 export interface LogOptions<K extends Kinds> {
   version: string
   storage: EvenStorage | null
@@ -318,6 +371,7 @@ export interface Log<K extends Kinds = {}> {
   sharing(on: boolean): Promise<void>
   readonly shareStatus: ShareStatus
   onShareChange(listen: () => void): () => void
+  shareAction(words?: Partial<ShareWords>): Action
   end(): void
 }
 
@@ -349,6 +403,7 @@ const SEGMENT_KEY = 'earshot.log.'
 const ALIVE_KEY = 'earshot.log.alive'
 const RING_KEY = 'earshot.log.ring'
 const SHARE_KEY = 'earshot.log.share'
+const CHOICE_KEY = 'earshot.log.sharing'
 
 function quietPlace(
   place: ReturnType<typeof evenPlace>,
@@ -535,7 +590,11 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   capped<N extends Name<K>>(key: string, cap: Cap, k: N, d: Fields<K, N>): void {
-    const ready = this.#prepare(k, d as Record<string, unknown>)
+    this.#cap(key, cap, k, d as Record<string, unknown>)
+  }
+
+  #cap(key: string, cap: Cap, k: string, d: Record<string, unknown>): void {
+    const ready = this.#prepare(k, d)
     if (this.preset !== 'production' || !ready.kept) return this.#commit(ready)
     const now = Date.now()
     const window = `${k}\u0000${key}`
@@ -583,6 +642,20 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   onShareChange(listen: () => void): () => void {
     return this.#share?.onChange(listen) ?? (() => {})
+  }
+  shareAction(words: Partial<ShareWords> = {}): Action {
+    const said = { ...SHARE_WORDS, ...words }
+    const log = this
+    return action({
+      id: 'earshot.share',
+      get say() {
+        return log.shareStatus.on ? said.stop : said.share
+      },
+      hint: said.hint,
+      risk: 'confirm',
+      blocked: () => (this.#share?.shares ? null : said.none),
+      run: () => this.sharing(!this.shareStatus.on),
+    })
   }
 
   #follow(storage: object): void {
@@ -709,11 +782,12 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   async #load(): Promise<void> {
     const keys = Array.from({ length: this.#segments }, (_, i) => `${SEGMENT_KEY}${i}`)
-    const [read, alive, ring, shared] = await Promise.all([
+    const [read, alive, ring, shared, choice] = await Promise.all([
       Promise.all(keys.map(key => this.#store.get(key).catch(() => undefined))),
       this.#store.get(ALIVE_KEY).catch(() => null),
       this.#store.get(RING_KEY).catch(() => undefined),
       this.#store.get(SHARE_KEY).catch(() => undefined),
+      this.#store.get(CHOICE_KEY).catch(() => undefined),
     ])
     const sized = ringSize(ring) !== null
     const was = ringSize(ring) ?? 0
@@ -747,7 +821,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
     if (shared !== undefined)
-      this.#share?.boot(shared, unseen ? null : new Set(read.flatMap(text => parseLines(text).map(e => e.s))), earlier)
+      this.#share?.boot(shared, unseen ? null : new Set(read.flatMap(text => parseLines(text).map(e => e.s))), earlier, choice === 'on')
     const used = read.reduce((last, text, i) => (text ? i + 1 : last), 0)
     this.#inUse = Math.min(this.#segments, Math.max(2, used))
     let open = -1
@@ -834,6 +908,24 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#soon()
     })
     if (conn) life.listen(conn, 'change', () => this.#add('net.change', link()))
+    const uncaught = (from: 'thrown' | 'refused', event: unknown, error: unknown) => {
+      const at = thrownAt(event, error)
+      this.#cap('earshot', ERRORS_CAP, 'app.error', { from, ...failureOf(error), ...(at ? { at } : {}) })
+    }
+    life.listen(window, 'error', event =>
+      uncaught(
+        'thrown',
+        event,
+        readOf(() => (event as ErrorEvent).error),
+      ),
+    )
+    life.listen(window, 'unhandledrejection', event =>
+      uncaught(
+        'refused',
+        undefined,
+        readOf(() => (event as PromiseRejectionEvent).reason),
+      ),
+    )
   }
 
   #closeWindow(key: string, w: Window): void {

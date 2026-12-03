@@ -5,10 +5,11 @@ import type { EvenStorage } from './store.js'
 
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
+const CHOICE_KEY = 'earshot.log.sharing'
 const SEEDS = [
-  1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5,
-  8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155,
-  1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  761575114, 1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004,
+  7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063,
+  1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -187,6 +188,7 @@ async function run(seed: number): Promise<void> {
     const calls: Call[] = []
     const sends: Send[] = []
     const breaks: number[] = []
+    const choiceFaults: number[] = []
     const instances: Instance[] = []
     const lost = new Set<string>()
     const marked = new Set<string>()
@@ -209,6 +211,13 @@ async function run(seed: number): Promise<void> {
       return new Set([...marked, ...instances.flatMap(each => each.log.entries().map(idOf))].filter(id => !held.has(id)))
     }
 
+    const carried = () => {
+      const last = calls.filter(call => call.inst.shares).at(-1)
+      if (!last || last.on) return !!last
+      const lost = instances.some(each => each.crashed && each.endedAt > last.at) || choiceFaults.some(at => at > last.at)
+      return last.outcome !== 'fulfilled' && lost
+    }
+
     const transport = (inst: () => Instance, to: string): LogTransport => ({
       destination: to,
       send(install, lines, signal) {
@@ -224,7 +233,7 @@ async function run(seed: number): Promise<void> {
           }),
           ids: lines.map(line => idOf(JSON.parse(line) as { s: string; n: number })),
           step,
-          wanted: me.wanted,
+          wanted: me.wanted || (me.calls.length === 0 && carried()),
           ended: me.ended,
           answer: null,
           answeredAt: 0,
@@ -308,6 +317,7 @@ async function run(seed: number): Promise<void> {
     const faulted = (key: string | null) => {
       everFaulted = true
       if (key === SHARE_KEY) breaks.push(++clock)
+      if (key === CHOICE_KEY) choiceFaults.push(++clock)
     }
 
     const share = (inst: Instance, on: boolean) => {

@@ -19,7 +19,8 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
-import { quietWhen, type Log } from '../log.js'
+import { createLog, quietWhen, type Log } from '../log.js'
+import type { EvenStorage } from '../store.js'
 import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
 
@@ -67,7 +68,7 @@ export interface GlassesOptions {
   now?: () => number
   trace?: boolean | ((line: string) => void)
   watch?: (drawing: Drawing) => void
-  log?: Log
+  log?: Log | null
 }
 
 export const FRAME_TAG = '[earshot frame]'
@@ -288,14 +289,17 @@ export class Glasses {
   #over: string | null | undefined = null
   #waiting = 0
   readonly #logged: GlassesLog | undefined
+  readonly log: Log | undefined
 
-  constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
+  constructor(parent: Lifetime, bridge: GlassesBridge & Partial<EvenStorage>, options: GlassesOptions = {}) {
     this.#life = parent.child()
     PROGRESS.set(this, this.#telling())
     this.#bridge = bridge
     this.#now = options.now ?? Date.now
     this.#trace = options.trace === true ? line => console.info(line) : options.trace || undefined
-    const logged = (this.#logged = options.log && new GlassesLog(this.#life, options.log, this.#now))
+    const log = options.log === undefined ? this.#own(bridge) : (options.log ?? undefined)
+    this.log = log
+    const logged = (this.#logged = log && new GlassesLog(this.#life, log, this.#now))
     if (logged) LOGS.set(this, logged)
     const watch = options.watch
     this.#watch = logged
@@ -304,7 +308,7 @@ export class Glasses {
           watch?.(drawing)
         }
       : (watch ?? (() => {}))
-    if (options.log) quietWhen(options.log, () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0)))
+    if (log) quietWhen(log, () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0)))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0
@@ -320,6 +324,17 @@ export class Glasses {
       return opening
     }
     this.#mic = new Mic(this.#life, { open, close: () => this.#calls(bridge.audioControl(false)) }, this.#now)
+  }
+
+  #own(bridge: Partial<EvenStorage>): Log {
+    const { getLocalStorage, setLocalStorage } = bridge
+    const storage =
+      getLocalStorage && setLocalStorage
+        ? { getLocalStorage: getLocalStorage.bind(bridge), setLocalStorage: setLocalStorage.bind(bridge) }
+        : null
+    const log = createLog({ version: 'unknown', storage, preset: 'production' })
+    this.#life.own(() => log.end())
+    return log
   }
 
   get shown(): number {

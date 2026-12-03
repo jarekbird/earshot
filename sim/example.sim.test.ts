@@ -263,14 +263,13 @@ describe('the example app in the real Even Hub simulator', () => {
     const { flag } = await ownLogs()
     const sim = await start(`log&${flag}`, false, TYPED)
     await sim.pick('Share logs')
-    await sim.shows('Tap to confirm')
+    await sim.shows('Share logs?')
     await sim.input('tap')
-    await sim.logged(/sharing: on/, 10_000)
     await sim.logged(/shared: sent, [1-9]\d* events kept/, 20_000)
-    await sim.pick('Share logs')
-    await sim.shows('Tap to confirm')
+    await sim.pick('Stop sharing logs')
+    await sim.shows('Stop sharing logs?')
     await sim.input('tap')
-    await sim.logged(/sharing: off/, 10_000)
+    await sim.logged(/shared: off/, 10_000)
   })
 
   it("runs actions from Even's menu: says why one cannot run, and asks before one that needs it", async () => {

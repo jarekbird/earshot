@@ -149,23 +149,14 @@ life.own(
   log.onShareChange(() => {
     const { on, sentAt, problem } = log.shareStatus
     const kept = log.entries().length
+    sharing.checked = on
     shared.textContent = on
       ? `${problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''} ${kept} events kept`
       : ''
     if (EARSHOT_TRACE) console.info(`shared: ${on ? (problem ?? (sentAt ? 'sent' : 'on')) : 'off'}, ${kept} events kept`)
   }),
 )
-const sharer = action({
-  id: 'share',
-  say: 'Share logs',
-  risk: 'confirm',
-  hint: 'Turns sending this app’s log to its developer on or off',
-  blocked: () => (LOGS ? null : 'This build shares no logs'),
-  run: () => {
-    sharing.checked = !sharing.checked
-    sharing.dispatchEvent(new Event('change'))
-  },
-})
+const sharer = log.shareAction({ none: 'This build shares no logs' })
 const calls = (host: string, said: string) => ({ said, service: openRouter({ host, ...(said ? { secret: said } : {}) }) })
 const relayed = EARSHOT_RELAY ? { host: EARSHOT_RELAY, made: calls(EARSHOT_RELAY, secret.value) } : undefined
 const service = (from: NonNullable<typeof relayed>) => {

@@ -574,13 +574,19 @@ log.capped('pulls', { max: 10, windowMs: 10_000 }, 'sync.pull', { ms: 40, outcom
 - **It is kept in the Even app's storage, and only there**, so the log leaves the phone only when the wearer shares it, whatever your own store syncs. Pass `storage: null` to keep it in memory alone. It goes in segments of about 64 KB, written at most every five seconds and only while no call to the glasses waits, so it never holds up a draw. It is read back at the next launch, and what is older than `maxDays` is deleted then; a launch after a crash logs `app.unclean`.
 - **A report** is `await log.bundle()`, once the earlier launches have loaded: a line with the version and the preset, then every event, as JSON lines. Log what the report should say of your app as an event of your own first. Where it goes is yours.
 - **A kind's name** is `group.name`, in letters, digits, `_` and `-`, at most 64 long, as the relay takes it.
-- **No id of yours is logged by Earshot**: not a screen's (the glasses' events give how deep the screen is on the path instead), not a box's, not a key you pass to `capped`. Caps are counted for each kind apart, so your keys never use up Earshot's.
+- **Of your ids, Earshot logs only an action's**, a name in your code, when the wearer runs it (`app.action`). Never a target's, a screen's (the glasses' events give how deep the screen is on the path instead), a box's, or a key you pass to `capped`. Caps are counted for each kind apart, so your keys never use up Earshot's.
 
-What Earshot's own events hold, for your privacy text: when the app came to the front, went to the background or exited; the phone's network and its type; stalls of the app; the kind of each touchpad input and a menu item's number; how long each draw took, whether the glasses took it and how many boxes of a page changed; for each hold its length, whether speech-to-text and the navigator answered, how long they took and their status code, and what kind of answer the navigator gave. Never what was on the glasses, what was said, or what a target is.
+What Earshot's own events hold, for your privacy text: when the app came to the front, went to the background or exited; an error nothing caught, by its kind and the place in the code it came from, never its message; each action the wearer ran, by the action's name in the code, by touch or voice, whether it asked first, how it ended and how long it took; the phone's network and its type; stalls of the app; the kind of each touchpad input and a menu item's number; how long each draw took, whether the glasses took it and how many boxes of a page changed; for each hold its length, whether speech-to-text and the navigator answered, how long they took and their status code, and what kind of answer the navigator gave. Never what was on the glasses, what was said, or what a target is.
+
+### Without a line of logging
+
+- **A log is made for you.** `new Glasses(life, bridge)` with no `log` makes one on the bridge's storage, with the version `unknown` and the `production` preset, and ends it with the glasses; `glasses.log` is the log in use. Pass `log: null` for none. Make your own, as above, to name your version or preset, to add your own kinds, or to share.
+- **Errors nothing caught** are logged as `app.error`: thrown or a promise refused, the error's kind when it is a standard one, and the file, line and column it came from (`main.js:812:14`), never its message or its stack. In `production`, ten a minute at most.
+- **Every action the wearer runs** is logged as `app.action`, once it ends: its `id`, `via` touch or voice, its `risk`, whether it `asked` first, its `outcome` (`done`, `failed`, `blocked`, `gone`, `unknown`, `changed` or `left`) and `ms`; a failed one adds the error's kind. Nothing of its target. Earshot's own actions (More, a pick list) are counted in `production` when they went fine.
 
 ### Share it with the developer
 
-Off until the wearer turns it on. Give the log its transport when you make it, and the wearer a switch: an action on the glasses, or a setting on the phone. A relay's `secret` may be a function, read at each send, for one the wearer types or changes after the log is made.
+Off until the wearer turns it on. Give the log its transport when you make it, and the wearer a switch: `log.shareAction()`, an action you list with your others, or a setting on the phone, or both. A relay's `secret` may be a function, read at each send, for one the wearer types or changes after the log is made.
 
 ```ts
 import { createLog, relayLogs } from 'earshot'
@@ -590,7 +596,12 @@ await log.sharing(true) // when they turn it on: resolves at once
 await log.sharing(false) // when they turn it off: stops at once, also a batch on its way, and forgets
 log.shareStatus // { on, sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show
 log.onShareChange(() => showStatus(log.shareStatus))
+const share = log.shareAction() // 'Share logs' while off, 'Stop sharing logs' while on; asks first
 ```
+
+`shareAction(words?)` is `earshot.share`, risk `confirm`: tapping it, or saying it and tapping to confirm, turns sharing on or off. Without a transport it is blocked with "This app shares no logs". Change any of its words: `{ share, stop, hint, none }`.
+
+The wearer's choice is kept: a launch after one that ended with sharing on turns it on by itself once the log has loaded, unless your app called `sharing` first. Turning off saves the choice and the forget apart, so sharing comes back on only if neither could be saved. An app that restores the choice itself still can.
 
 Turned on, it makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A batch the relay refused as one it never takes (400, or 413 for a single event) is passed; a 413 for more events makes the batches smaller; any other answer but a 2xx, or none, sends it again, so a secret set right later loses nothing. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. A crash between a batch and the record of it sends that batch again at the next launch; `earshot-logs` drops the copies.
 
