@@ -9,6 +9,7 @@ export const SEND_MS = 30_000
 const BATCH_EVENTS = 500
 const KEY = 'earshot.log.share'
 const CHOICE = 'earshot.log.sharing'
+const NOBODY = '0000000000000000'
 const RETRY_MS = 5_000
 
 export interface LogTransport {
@@ -255,11 +256,14 @@ export class LogShare {
     this.#chosen = null
   }
 
-  #choose(choice: 'on' | 'off'): void {
+  #choose(choice: 'on' | 'off'): Promise<boolean> {
     this.#saving++
-    this.store
+    return this.store
       .set(CHOICE, choice)
-      .catch(() => {})
+      .then(
+        () => true,
+        () => false,
+      )
       .finally(() => {
         this.#saving--
         this.source.idle()
@@ -317,22 +321,22 @@ export class LogShare {
     if (kept && behind) for (const to of Object.keys(kept.sent)) kept.sent[to] = Math.min(kept.sent[to], first - 1)
     this.#guessed = !kept
     this.#state = kept ?? { install: null, sent: {}, forgot: { session: this.source.session, n: 0, after: [] } }
-    if (this.#chosen === 'off' || this.#chosen === undefined) {
+    if (this.#chosen !== null && this.#chosen !== 'on') {
       this.#chosen = null
-      this.#state = { install: null, sent: {}, forgot: { session: this.source.session, n: 0, after: [] } }
+      this.#state = { install: null, sent: {}, forgot: { session: NOBODY, n: 0, after: [] } }
       this.#guessed = false
       this.#owed = true
       return true
     }
-    return this.#join(stored) || !kept || !!behind || !text
+    return this.#join(stored, this.#chosen === 'on' && !!this.#state.install) || !kept || !!behind || !text
   }
 
-  #join(stored: ReadonlySet<string> | null): boolean {
+  #join(stored: ReadonlySet<string> | null, me: boolean): boolean {
     const forgot = this.#state?.forgot
     if (!forgot) return false
-    const me = this.source.session
+    const session = this.source.session
     const after = stored ? forgot.after.filter(s => stored.has(s)) : [...forgot.after]
-    if (me !== forgot.session && !after.includes(me)) after.push(me)
+    if (me && session !== forgot.session && !after.includes(session)) after.push(session)
     if (after.length === forgot.after.length && after.every((s, i) => s === forgot.after[i])) return false
     this.#state = { ...this.#state!, forgot: { ...forgot, after } }
     return true
@@ -381,15 +385,16 @@ export class LogShare {
     try {
       const text = this.#state ? null : await life.guard(this.store.get(KEY))
       if (life.ended) return
-      let changed = this.#adopt(text, null) || this.#join(null)
+      let changed = this.#adopt(text, null) || this.#join(null, true)
       if (this.#state!.install === null) {
         this.#state = { ...this.#state!, install: newInstall() }
         changed = true
       }
       if (changed || this.#dirty) await life.guard(this.#save())
+      if (life.ended) return
       if (!this.#onSaved) {
         this.#onSaved = true
-        this.#choose('on')
+        void this.#choose('on').then(saved => void (this.#onSaved &&= saved))
       }
     } catch (error) {
       if (error instanceof LifetimeEnded) throw error

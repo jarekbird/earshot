@@ -10,7 +10,8 @@ import {
   type PairingState,
 } from './alerts.js'
 import { SCREEN_WIDTH } from './glasses/limits.js'
-import { cleanText, wrapText } from './glasses/text.js'
+import { cleanText } from './clean.js'
+import { wrapText } from './glasses/text.js'
 import { Router } from './router.js'
 import { createStore, memoryPlace, type Store } from './store.js'
 

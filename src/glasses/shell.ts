@@ -23,7 +23,7 @@ import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
 import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
-import { actionNameOf, failureOf } from '../log.js'
+import { failureOf, type Scrubbed } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
@@ -110,7 +110,6 @@ const MORE = 'earshot.more'
 const UP = 'earshot.up'
 const DOWN = 'earshot.down'
 const CHOOSE = 'earshot.choose'
-const CHOOSER = 'earshot.actions'
 const INSTEAD = 'instead'
 const TURN_END = 'end of a voice turn'
 const TURN_SET = 'settings of a voice turn'
@@ -263,6 +262,10 @@ export class Shell {
   readonly #frames: Frames
   #pending: number[] = []
   #moves = 0
+  #handling = false
+  #acting = 0
+  #wearerLeaves = 0
+  readonly #pickers = new WeakSet<Action>()
   #draws = 0
 
   constructor(parent: Lifetime, glasses: Glasses, router: Router, options: ShellOptions = {}) {
@@ -289,6 +292,7 @@ export class Shell {
     this.#life.own(
       showingsOf(router).onLeave(lost => {
         this.#moves++
+        if (this.#handling && !this.#acting) this.#wearerLeaves++
         const { onPath, current } = showingsOf(router)
         this.#frames.left(onPath)
         const spoken = this.#recording?.showing ?? (this.#handed ? undefined : this.#decidingOn)
@@ -581,13 +585,19 @@ export class Shell {
   }
 
   #chooser(actions: readonly Action[]): Action {
-    return action({
-      id: CHOOSER,
+    return this.#picker({
+      id: 'earshot.actions',
       say: this.#words.more,
       risk: 'safe',
       targets: () => actions.map(a => ({ id: a.id, say: a.say, value: a })),
       run: chosen => this.#start(chosen, undefined, this.#said),
     })
+  }
+
+  #picker<T>(spec: Parameters<typeof action<T>>[0]): Action {
+    const made = action(spec)
+    this.#pickers.add(made)
+    return made
   }
 
   #shut(): boolean {
@@ -611,6 +621,15 @@ export class Shell {
   }
 
   #input(input: Input): void {
+    this.#handling = true
+    try {
+      this.#handleInput(input)
+    } finally {
+      this.#handling = false
+    }
+  }
+
+  #handleInput(input: Input): void {
     if (this.#life.ended) return
     this.#inputs++
     if (input.kind === 'foreground') return
@@ -1041,7 +1060,7 @@ export class Shell {
     const still = () => showings.current === showing && showings.onPath(showing)
     const instead = pass && this.#voice?.instead
     if (moves !== this.#moves || !still()) return
-    const which = action<Pick | null>({
+    const which = this.#picker<Pick | null>({
       id: 'earshot.which',
       say: this.#words.which,
       risk: 'safe',
@@ -1205,12 +1224,11 @@ export class Shell {
   }
 
   #acted(chosen: Action, risk: Risk, voiced: boolean, asked: boolean, outcome: Acted, ms: number, error?: unknown): void {
-    if (outcome === 'target' || chosen.id === CHOOSER) return
+    if (outcome === 'target' || this.#pickers.has(chosen)) return
     const log = this.#logged?.log
     if (!log) return
-    const id = actionNameOf(log, chosen.id)
     const via = voiced ? 'voice' : 'touch'
-    log.add('app.action', { ...(id ? { id } : {}), via, risk, asked, outcome, ms, ...(outcome === 'failed' ? failureOf(error) : {}) })
+    log.add('app.action', { id: chosen.id as Scrubbed, via, risk, asked, outcome, ms, ...(outcome === 'failed' ? failureOf(error) : {}) })
   }
 
   // An action the shell made (choose, More, which one) starts another: it has to know the words chose it.
@@ -1230,6 +1248,7 @@ export class Shell {
   ): Promise<void> {
     const began = Date.now()
     const from = showingsOf(this.#router).current
+    const wearerLeaves = this.#wearerLeaves
     const ended = (outcome: Acted, error?: unknown) =>
       this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error)
     try {
@@ -1248,10 +1267,16 @@ export class Shell {
         return asking ? asking(targetId, still, told?.as) : Reflect.apply(run, chosen, [targetId])
       }
       this.#said = said
-      const running = jumps ? this.#router.jumping(act) : act()
+      this.#acting++
+      let running: ReturnType<typeof act>
+      try {
+        running = jumps ? this.#router.jumping(act) : act()
+      } finally {
+        this.#acting--
+      }
       this.#said = false
       const outcome = await this.#life.guard(running)
-      const away = !jumps && !showingsOf(this.#router).onPath(from)
+      const away = this.#wearerLeaves !== wearerLeaves && !showingsOf(this.#router).onPath(from)
       ended(left || (outcome.done && away) ? 'left' : outcome.done ? 'done' : outcome.why)
       if (left) return
       if (outcome.done) return this.redraw()

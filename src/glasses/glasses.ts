@@ -40,7 +40,8 @@ import {
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
 } from './limits.js'
-import { cleanText, fitText, textWidth, wrapText } from './text.js'
+import { cleanText } from '../clean.js'
+import { fitText, textWidth, wrapText } from './text.js'
 
 export type GlassesBridge = Pick<
   EvenAppBridge,

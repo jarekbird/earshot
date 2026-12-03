@@ -1040,12 +1040,14 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   so neither old `off` nor new `on` can be undone by a write that was lost:
   - Turning off writes `off` before its forget, and only when there is something to forget, so an app that restores
     "off" for a wearer who never shared writes nothing, and the first turning on still sends what came before.
-  - Turning on writes `on` only once its first round has saved the share state, so `on` is never kept while a
-    forget it replaced is not saved.
-  - A launch that reads `off`, or cannot read the choice, starts clean the first time it knows its share state (at
-    load, on a read tried again, or in a round), whatever the app called first: it drops the install id and every
-    destination's number, keeps a forget with this launch's start as its cutoff, saves it, and adds nothing to the
-    list of launches a forget lets through. So turning on again shares from the launch that turns it on, never what
+  - Turning on writes `on` only once its first round has saved the share state and is still on, and again at the
+    next round if that write was refused, so `on` is never kept while a forget it replaced is not saved.
+  - A launch that reads `off`, anything but `on` or nothing, or cannot read the choice, starts clean the first time
+    it knows its share state (at load, on a read tried again, or in a round), whatever the app called first: it
+    drops the install id and every destination's number, keeps a forget that lets no launch through (its session is
+    `0000000000000000`, which no launch has), and saves it. A launch is added to the list of launches a forget lets through only when it turns sharing on, or
+    loads while the choice is `on` and the share state keeps an install id: so a turning off whose own write of
+    `off` was lost, but whose forget was saved, still lets no later launch through. So turning on again shares from the launch that turns it on, never what
     was logged while sharing was off, and never what came before a turning off whose forget was lost.
   - A launch that reads `on`, with an install id kept, turns sharing on once the log has loaded, as `sharing(true)`
     would, unless the app called `sharing` first. A share state read late turns it on then.
@@ -1123,14 +1125,14 @@ action on the glasses (E3, E9), a setting on the phone. Both call `log.sharing(o
 
 **States.**
 
-| State      | Sends                                                           | Left by                                                                                                        |
-| ---------- | --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| none       | never: no `share` given, or `test`                              | nothing: every call is a no-op and `on` stays false; without `share` a launch still joins a forget (below)     |
-| off        | nothing                                                         | `sharing(true)` to on; `sharing(false)` to forgetting, when there is something to forget                       |
-| on         | now, then every three minutes and when the phone is back online | `sharing(false)` to forgetting; `end` to ended                                                                 |
-| forgetting | nothing                                                         | the forget saved, to off; not saved, to owed                                                                   |
-| owed       | nothing, until the forget is saved                              | `sharing(true)` to on, whose rounds save the forget before anything else; `sharing(false)` to forgetting again |
-| ended      | never again                                                     | nothing: every call after `end` is a no-op                                                                     |
+| State      | Sends                                                           | Left by                                                                                                                        |
+| ---------- | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| none       | never: no `share` given, or `test`                              | nothing: every call is a no-op and `on` stays false; without `share` a launch still joins a forget while sharing is on (below) |
+| off        | nothing                                                         | `sharing(true)` to on; `sharing(false)` to forgetting, when there is something to forget                                       |
+| on         | now, then every three minutes and when the phone is back online | `sharing(false)` to forgetting; `end` to ended                                                                                 |
+| forgetting | nothing                                                         | the forget saved, to off; not saved, to owed                                                                                   |
+| owed       | nothing, until the forget is saved                              | `sharing(true)` to on, whose rounds save the forget before anything else; `sharing(false)` to forgetting again                 |
+| ended      | never again                                                     | nothing: every call after `end` is a no-op                                                                                     |
 
 **Transitions.**
 
@@ -1186,9 +1188,11 @@ refused batch.
   takes what the relay does, four days back less an hour and a day ahead, so an event out of that never gets a whole
   batch refused: for that destination it is settled unsent. A transport that says nothing is sent every event. Its
   reads and writes of `earshot.log.share` wait, as the log's own writes do, until no call to the glasses waits.
-- **A forget** keeps which sessions may be sent: this launch's events logged after the call, and every launch that
-  starts after it, each added as it loads, whether it shares or not, so what a later launch logs while off is sent
-  when the wearer turns sharing on again. No other session is sent again under any id, whatever the log could read
+- **A forget** keeps which sessions may be sent: this launch's events logged after the call, and each later launch
+  that shares: one that turns sharing on is added by its first round, and one that loads while sharing is on (the
+  kept choice is `on` and the share state keeps an install id) is added as it loads, whether it has a transport or
+  not. A launch that loads while sharing is off is never added, so what it logs is not sent when sharing is turned
+  on later (The choice is kept, above). No other session is sent again under any id, whatever the log could read
   and whatever the clock did: a session in a segment that could not be read, or one out of memory, is on no list. A
   launch that read every segment, and every slot an earlier ring had, keeps on the list only the sessions the
   storage still holds. While a ring size stays damaged nothing is pruned, and the list grows by a session id a
@@ -1197,7 +1201,7 @@ refused batch.
   it is; a launch after one whose storage would not keep the forget finishes it when it reads the kept choice `off` (The
   choice is kept, above); one whose storage kept neither has nothing to remember it by, the storage being all there
   is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it
-  loads (a launch that reads `off` writes a fresh forget instead of joining), and the log holds its own writes while a read or write of the share state is on its way, so a launch's
+  loads when it has something to add or to start clean, and the log holds its own writes while a read or write of the share state is on its way, so a launch's
   join is stored before its events are. A launch whose join could not be read or written tries again, at most once
   for each of the log's writes, which go ahead once that try is over. A state that cannot be read as one, lacks a
   field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or

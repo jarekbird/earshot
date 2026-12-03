@@ -1,6 +1,7 @@
 import { measureTextWrap } from '@evenrealities/pretext'
 import { describe, expect, it } from 'vitest'
-import { cleanText, fitText, hasGlyph, oneLine, textWidth, wrapText } from './text.js'
+import { cleanText, oneLine } from '../clean.js'
+import { fitText, hasGlyph, textWidth, wrapText } from './text.js'
 
 const PROSE = [
   'The quick brown fox jumps over the lazy dog, then stops to think about what it has just done.',

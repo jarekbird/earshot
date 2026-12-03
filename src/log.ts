@@ -1,4 +1,5 @@
 import { action, type Action } from './action.js'
+import { oneLine } from './clean.js'
 import { Lifetime } from './lifetime.js'
 import { isOrder, LogShare, SESSION, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
 import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
@@ -211,7 +212,7 @@ function framesOf(error: unknown): string[] {
   if (typeof stack !== 'string') return []
   const said = [readOf(() => (error as Error).name), readOf(() => (error as Error).message)]
   const head = said.filter(part => typeof part === 'string' && part).join(': ')
-  if (head && stack.startsWith(head)) return stack.slice(head.length).split('\n')
+  if (head && (stack === head || stack.startsWith(`${head}\n`))) return stack.slice(head.length).split('\n')
   return /\n\s+at\s/.test(`\n${stack}`) ? [] : stack.split('\n')
 }
 
@@ -353,13 +354,6 @@ export interface ShareWords {
   hint: string
   none: string
 }
-
-const seen = (words: string) =>
-  words
-    .normalize('NFKC')
-    .replace(/[\p{Cf}\p{Cc}\p{Z}\s]+/gu, ' ')
-    .trim()
-    .toLowerCase()
 
 const SHARE_WORDS: ShareWords = {
   share: 'Share logs',
@@ -525,7 +519,6 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #version: Scrubbed
   readonly #store: Store
   readonly #kinds: Record<string, AnyKind>
-  readonly #actions: ReadonlySet<string>
   readonly #groups: Partial<Record<string, Detail>>
   readonly #maxEvents: number
   readonly #maxMs: number
@@ -578,7 +571,6 @@ class EventLog<K extends Kinds> implements Log<K> {
     ])
     if (options.storage && this.preset !== 'test') this.#follow(options.storage)
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
-    this.#actions = new Set(options.actions ?? [])
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = line => console.info(line)
     this.#segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
@@ -590,6 +582,12 @@ class EventLog<K extends Kinds> implements Log<K> {
       throw new Error(`A kind is named group.name, in letters, digits, _ and -, at most ${MAX_NAME} long: ${unnamed.join(', ')}.`)
     this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, AnyKind>
     const names = Object.keys(this.#kinds)
+    const unworded = (options.actions ?? []).filter(id => typeof id !== 'string' || !WORD.test(id))
+    if (unworded.length) throw new Error(`An action's name in actions is up to 40 letters, digits, _ . or -: ${unworded.join(', ')}.`)
+    this.#kinds['app.action'] = {
+      ...this.#kinds['app.action'],
+      fields: { ...this.#kinds['app.action'].fields, 'id?': [...new Set([...OWN_ACTIONS, ...(options.actions ?? [])])] },
+    }
     this.#kinds['log.counts'] = {
       ...this.#kinds['log.counts'],
       fields: { windowMs: 'number', kinds: { each: { of: names, n: 'number' } } },
@@ -665,13 +663,10 @@ class EventLog<K extends Kinds> implements Log<K> {
   onShareChange(listen: () => void): () => void {
     return this.#share?.onChange(listen) ?? (() => {})
   }
-  nameOf(id: string): Scrubbed | undefined {
-    return OWN_ACTIONS.includes(id) || this.#actions.has(id) ? scrub(id, 64) : undefined
-  }
 
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
-    if (seen(said.share) === seen(said.stop))
+    if (oneLine(said.share) === oneLine(said.stop))
       throw new RangeError('Sharing and stopping need different words, so a tap confirms the one the wearer read.')
     const log = this
     return action({
@@ -1060,8 +1055,6 @@ class EventLog<K extends Kinds> implements Log<K> {
 export function createLog<K extends Kinds = {}>(options: LogOptions<K>): Log<K> {
   return new EventLog(options)
 }
-
-export const actionNameOf = (log: Log, id: string): Scrubbed | undefined => (log instanceof EventLog ? log.nameOf(id) : undefined)
 
 export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 

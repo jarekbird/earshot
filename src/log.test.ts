@@ -9,6 +9,7 @@ import {
   scrub,
   SEGMENT_CHARS,
   type Kind,
+  type Scrubbed,
   type LogEvent,
   type LogOptions,
   loadedOf,
@@ -1145,6 +1146,10 @@ describe('errors nothing caught', () => {
     const lines = v8('line one\n    at open (https://app.example/private-note.js:1:1)')
     lines.message = 'changed after it was thrown'
     page.dispatchEvent(refused(lines))
+    const cut = Object.assign(new Error('Missing'), {
+      stack: 'Error: Missing@private.js:4:7\n    at send (https://app.example/js/main.js:12:5)',
+    })
+    page.dispatchEvent(refused(cut))
     const unnamed = Object.assign(new Error('read@private.js:12:4'), {
       name: '',
       stack: 'read@private.js:12:4\n    at send (https://app.example/js/main.js:12:5)',
@@ -1158,7 +1163,7 @@ describe('errors nothing caught', () => {
         .entries()
         .filter(e => e.k === 'app.error')
         .map(e => e.d.at),
-    ).toEqual(['main.js:12:5', 'main.js:12:5', 'main.js:12:5', 'notes.js:40:9', undefined, undefined, 'main.js:12:5', undefined])
+    ).toEqual(['main.js:12:5', 'main.js:12:5', 'main.js:12:5', 'notes.js:40:9', undefined, undefined, undefined, 'main.js:12:5', undefined])
     log.end()
   })
 
@@ -1184,7 +1189,7 @@ describe('errors nothing caught', () => {
 
 describe('actions', () => {
   it("keeps every action in production, and only counts Earshot's own moves on a screen that were done", async () => {
-    const log = make({ preset: 'production' })
+    const log = make({ preset: 'production', actions: ['open'] })
     await loadedOf(log)
     const ran = (id: string, outcome: 'done' | 'failed') =>
       log.add('app.action', { id: scrub(id), via: 'touch', risk: 'safe', asked: false, outcome, ms: 3 })
@@ -1203,6 +1208,23 @@ describe('actions', () => {
       ['earshot.up', 'failed', 'error'],
     ])
     log.end()
+  })
+})
+
+describe('action names', () => {
+  it('keeps each declared name whole, also a long one, and refuses one that is not a word', async () => {
+    const log = make({ actions: ['record-temperature', 'calibrate-sensor'] })
+    await loadedOf(log)
+    for (const id of ['record-temperature', 'calibrate-sensor'])
+      log.add('app.action', { id: id as Scrubbed, via: 'touch', risk: 'safe', asked: false, outcome: 'done', ms: 1 })
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'app.action')
+        .map(e => e.d.id),
+    ).toEqual(['record-temperature', 'calibrate-sensor'])
+    log.end()
+    expect(() => make({ actions: ['a place name'] })).toThrow(/action's name/)
   })
 })
 

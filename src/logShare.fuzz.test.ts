@@ -6,11 +6,12 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const CHOICE_KEY = 'earshot.log.sharing'
+const startsClean = (choice: string | undefined) => choice === 'unread' || (!!choice && !/"value":"on"/.test(choice))
 const SEEDS = [
-  41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747, 761575114, 1630549847, 1630549847, 1671, 1699,
-  1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21,
-  34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456,
-  1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  1871000010, 1551808206, 1861001490, 47026199, 41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747,
+  761575114, 1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004,
+  7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063,
+  1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -64,7 +65,7 @@ interface Faults {
 
 class Disk {
   dead = false
-  reader: { choice?: string } | undefined
+  readonly readers: { choice?: string }[] = []
   busy = 0
   #tail: Promise<unknown> = Promise.resolve()
   readonly storage: EvenStorage
@@ -77,15 +78,16 @@ class Disk {
   ) {
     this.storage = {
       getLocalStorage: key => {
-        const reader = this.reader
+        const reader = key === CHOICE_KEY ? this.readers.shift() : undefined
         return this.#queue(() => {
+          if (reader) reader.choice = 'unread'
           if (this.dead) throw new Error('The phone is gone.')
-          const text = this.items.get(key) ?? ''
-          if (key === CHOICE_KEY && reader) reader.choice = text
           if (this.chance() < this.faults.failReads) {
             this.faulted(null)
             throw new Error('The read failed.')
           }
+          const text = this.items.get(key) ?? ''
+          if (reader) reader.choice = text
           return text
         })
       },
@@ -307,13 +309,13 @@ async function run(seed: number): Promise<void> {
         calls: [],
       })
       instances.push(inst)
-      disk.reader = inst
+      disk.readers.push(inst)
       if (fromCrash) inst.knownAt = inst.createdAt
       void loadedOf(log).then(() => {
         if (!fromCrash) inst.knownAt = ++clock
-        if (/"value":"off"/.test(inst.choice ?? '')) {
+        if (startsClean(inst.choice)) {
           const before = new Set([...earlier, ...marked, ...instances.flatMap(each => each.log.entries().map(idOf))])
-          for (const id of before) finished.add(id)
+          for (const id of before) if (!id.startsWith(`${inst.session}:`)) finished.add(id)
           restores.push({ inst, at: ++clock, before: new Set([...before].filter(id => !id.startsWith(`${inst.session}:`))) })
         }
         for (const id of idsIn(disk.items, slotsOf(size))) lost.add(id)
@@ -506,6 +508,12 @@ async function run(seed: number): Promise<void> {
         page.dispatchEvent(new Event('online'))
         await vi.advanceTimersByTimeAsync(SEND_MS)
       }
+      const turnedOn = (inst: Instance) => inst.shares && inst.calls.some(call => call.on)
+      const afterOff = (inst: Instance) => calls.some(call => !call.on && call.inst.shares && call.at < inst.createdAt)
+      const owes = (id: string) => {
+        const from = instances.find(each => id.startsWith(`${each.session}:`))
+        return !from || turnedOn(from) || !afterOff(from)
+      }
       const owed = new Set(
         instances.flatMap(each =>
           each.log
@@ -529,16 +537,19 @@ async function run(seed: number): Promise<void> {
       if (pending.length) fail(`${pending.length} sharing() calls never settled`)
 
       const kindOf = (id: string) => instances.flatMap(each => each.log.entries()).find(e => idOf(e) === id)?.k ?? '?'
-      const restoredOff = (inst: Instance) => inst.shares && /"value":"off"/.test(inst.choice ?? '')
+      const restoredOff = (inst: Instance) => inst.shares && startsClean(inst.choice)
       const forgets = (call: Call) =>
         call.inst.shares &&
         (call.prev ? call.prev.on : !restoredOff(call.inst) && ((call.installOnDisk && call.inst.calm) || call.inst.guessed))
       const mayForget = (call: Call) =>
-        call.inst.shares && (forgets(call) || call.prev?.outcome === 'rejected' || (!call.prev && (call.installOnDisk || !call.inst.calm)))
+        call.inst.shares &&
+        (forgets(call) ||
+          call.prev?.outcome === 'rejected' ||
+          (!call.prev && (call.installOnDisk || !call.inst.calm || restoredOff(call.inst))))
       for (const off of calls.filter(call => !call.on && forgets(call))) {
         const bound = (inst: Instance) =>
           inst === off.inst ||
-          (inst.shares && inst.createdAt > off.at && /"value":"off"/.test(inst.choice ?? '') && true) ||
+          (inst.shares && inst.createdAt > off.at && startsClean(inst.choice) && true) ||
           off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.knownAt)
         for (const sent of sends.filter(s => s.at > off.at && bound(s.inst))) {
           const leaked = sent.ids.filter(id => off.before.has(id))
@@ -548,6 +559,19 @@ async function run(seed: number): Promise<void> {
             )
         }
       }
+
+      const joined = (inst: Instance) => (inst.shares && inst.calls.some(call => call.on)) || /"value":"on"/.test(inst.choice ?? '')
+      for (const off of calls.filter(call => !call.on && forgets(call) && call.outcome === 'fulfilled'))
+        for (const sent of sends) {
+          const quiet = sent.ids.filter(id => {
+            const from = instances.find(each => id.startsWith(`${each.session}:`))
+            return from && from !== sent.inst && from.createdAt > off.at && !joined(from)
+          })
+          if (quiet.length)
+            fail(
+              `I5: events ${quiet.join(', ')} of a launch that never turned sharing on after a turning off at step ${off.step} were sent at step ${sent.step}`,
+            )
+        }
 
       for (const restore of restores)
         for (const sent of sends.filter(s => s.inst === restore.inst && s.at > restore.at)) {
@@ -591,6 +615,7 @@ async function run(seed: number): Promise<void> {
           sends.filter(s => s.to === final.to && typeof s.answer === 'number' && s.answer < 300).flatMap(s => [...s.passed]),
         )
         const missing = [...new Set([...owed, ...marked, ...earlier])]
+          .filter(owes)
           .filter(id => !evictable(id) || ((retained.has(id) || settled.has(id)) && !passed.has(id)))
           .filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)

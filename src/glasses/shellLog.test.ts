@@ -362,6 +362,80 @@ describe('actions in the log, as the shell runs them', () => {
   })
 })
 
+describe('the outcome of an action, from what moved', () => {
+  it('is done when an action of the screen jumps away itself, and left when the wearer goes back while an app-wide one runs', async () => {
+    let finish = () => {}
+    let router: Router | undefined
+    const summary = { id: 'summary', view: () => text({ title: 'Summary', body: '' }) }
+    const jump = action({ id: 'jump', say: 'Jump', risk: 'safe', run: () => router!.jump(summary) })
+    const slow = action({ id: 'slow', say: 'Slow', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
+    const child = { id: 'child', actions: () => [jump], view: () => text({ title: 'Child', body: '' }) }
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => router!.open(child) })
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['jump', 'slow', 'go'] })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    router = new Router({ home: { id: 'home', actions: () => [go], view: () => text({ title: 'Home', body: '' }) }, actions: () => [slow] })
+    new Shell(life, glasses, router)
+    await settle()
+    fake.pick('Go')
+    await settle()
+    fake.pick('Jump')
+    await settle()
+    router.open(child)
+    await settle()
+    fake.pick('Slow')
+    await settle()
+    fake.double()
+    await settle()
+    finish()
+    await settle()
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
+      ['go', 'done'],
+      ['jump', 'done'],
+      ['slow', 'left'],
+    ])
+    life.end()
+  })
+
+  it("logs an app's action whose id is the one Earshot's chooser has, and the action picked from Which one once", async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['earshot.actions', 'open'] })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    const mine = action({ id: 'earshot.actions', say: 'Mine', risk: 'safe', run: () => {} })
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => ['Ana', 'Ben'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
+      run: () => {},
+    })
+    const router = new Router({ home: { id: 'people', actions: () => [mine, open], view: () => list({ title: 'People', action: open }) } })
+    new Shell(life, glasses, router, {
+      voice: {
+        transcribe: async () => 'open one of them',
+        model: {
+          choose: async question => {
+            const [ana, ben] = ['ana', 'ben'].map(target => question.options.find(option => option.target === target))
+            return ana && ben ? { [ana.id]: 0.5, [ben.id]: 0.5 } : {}
+          },
+        },
+      },
+    })
+    await settle()
+    await say(fake)
+    await settle()
+    const asked = fake.lines()[0]
+    fake.tap()
+    await settle()
+    fake.pick('Mine')
+    await settle()
+    expect([asked, of(log, 'app.action').map(e => e.d.id)]).toEqual(['Which one?', ['open', 'earshot.actions']])
+    life.end()
+  })
+})
+
 describe('the action to share, on the glasses', () => {
   it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
     const life = new Lifetime()
