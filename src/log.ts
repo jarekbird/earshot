@@ -331,6 +331,10 @@ const QUIET_CHECK_MS = 100
 const CLOSING_TRIES = 2
 const LAUNCH_GAP = 2 ** 32
 const MAX_RING = 10_000
+const RETRY_MS = 5_000
+
+const ringSize = (ring: unknown): number | null =>
+  typeof ring === 'string' && /^[1-9]\d{0,4}$/.test(ring) && Number(ring) <= MAX_RING ? Number(ring) : null
 const CHARS_PER_EVENT = 240
 const MAX_EVENTS = 8_000
 const MAX_DAYS = 3
@@ -480,6 +484,9 @@ class EventLog<K extends Kinds> implements Log<K> {
   #online: EventTarget | null = null
   #share: LogShare | null = null
   #forcing = false
+  #ringUnknown = false
+  #ringReading = false
+  #ringTried = -Infinity
   readonly #using = { calls: 0, settled: () => this.#idle() }
   #finished = () => {}
   #after: Promise<void> = Promise.resolve()
@@ -577,6 +584,28 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (before?.ended()) this.#after = before.done
     users.set(storage, { ended: () => this.#closed, done: new Promise<void>(done => (this.#finished = done)) })
     this.#life.own(() => this.#idle())
+  }
+
+  #ringFrom(ring: string | null | undefined): void {
+    const was = ringSize(ring)
+    for (let i = this.#segments; i < (was ?? 0); i++) this.#dirty.set(i, '')
+    this.#ringDirty = was !== null ? was !== this.#segments : ring === null
+    this.#ringUnknown = ring === undefined
+  }
+
+  #readRing(now: number): void {
+    this.#ringTried = now
+    this.#ringReading = true
+    this.#store
+      .get(RING_KEY)
+      .then(
+        ring => this.#ringFrom(ring),
+        () => {},
+      )
+      .finally(() => {
+        this.#ringReading = false
+        this.#idle()
+      })
   }
 
   #idle(): void {
@@ -690,10 +719,9 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#store.get(RING_KEY).catch(() => undefined),
       this.#store.get(SHARE_KEY).catch(() => undefined),
     ])
-    const sized = typeof ring === 'string' && /^[1-9]\d{0,4}$/.test(ring) && Number(ring) <= MAX_RING
-    const was = sized ? Number(ring) : 0
-    for (let i = this.#segments; i < was; i++) this.#dirty.set(i, '')
-    this.#ringDirty = sized ? was !== this.#segments : ring === null
+    const sized = ringSize(ring) !== null
+    const was = ringSize(ring) ?? 0
+    this.#ringFrom(ring)
     const cutoff = Date.now() - this.#maxMs
     const texts = read.map((text, i) => {
       if (!text) return text
@@ -836,7 +864,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #tick(): void {
     if (this.#closing) {
-      if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.saving || this.#life.ended) return
+      if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.busy || this.#life.ended) return
       if (this.#share?.retry(Date.now())) return
       if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
         return this.#flush(true)
@@ -863,6 +891,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const changed = this.#openDirty || this.#dirty.size > 0 || this.#ringDirty
     const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
+    if (!force && this.#ringUnknown && !this.#ringReading && now - this.#ringTried >= RETRY_MS) this.#readRing(now)
+    if (!force && this.#ringReading) return
     if (!force && !this.#closing && this.#share?.retry(now)) return
     if (!force && this.#share?.saving) return
     const writes = new Map(changed && due ? this.#dirty : [])

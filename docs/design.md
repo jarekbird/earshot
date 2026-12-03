@@ -1032,8 +1032,9 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   of it the storage holds, not only those kept in memory.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
-  tried again by the next launch. A size that could not be read, or is not a whole number from 1 to 10,000, is
-  never written over: which slots it named is not known, so every launch after takes earlier launches as possible.
+  tried again by the next launch. A size that could not be read is read again before the log's next write, which
+  waits for that read, so a launch whose first read failed still records a larger ring. A size that is not a whole
+  number from 1 to 10,000 is never written over: which slots it named is not known, so every launch after takes earlier launches as possible.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
   thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
   session was last alive.
@@ -1079,7 +1080,8 @@ action on the glasses (E3, E9), a setting on the phone. Both call `log.sharing(o
 - `end` stops sharing with no forget, logs nothing more, and nothing of the log sends after it. A forget already
   being saved, or made before `end` and waiting, is still saved. A batch on its way is aborted, but an answer the
   transport already had is still kept, so a batch the relay took is not sent again next launch. The log waits for
-  that answer at most thirty seconds after `end`, and the next log on its storage waits with it.
+  that answer at most thirty seconds after `end`, the next log on its storage waits with it, and what the answer
+  saves waits, as every write does, until no call to the glasses waits.
 - A notice is given on a later tick, never inside a call of the log or of the transport, and the changes of one
   moment give one notice. A listener that throws is reported (`serve`) and stops nothing.
 
@@ -1122,7 +1124,8 @@ refused batch.
   when the wearer turns sharing on again. No other session is sent again under any id, whatever the log could read
   and whatever the clock did: a session in a segment that could not be read, or one out of memory, is on no list. A
   launch that read every segment, and every slot an earlier ring had, keeps on the list only the sessions the
-  storage still holds. The list keeps the last thousand launches at most. A forget is kept
+  storage still holds. While a ring size stays damaged nothing is pruned, and the list grows by a session id a
+  launch. A forget is kept
   once its `sharing(false)` resolved. One that could not be saved is owed, and nothing is sent in this launch until
   it is; a launch after one whose storage would not keep the forget has nothing to remember it by, the storage being
   all there is: a phone whose storage refuses writes keeps no log either. Every launch writes the share state as it

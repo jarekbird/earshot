@@ -6,8 +6,8 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091,
-  1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083,
+  1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -528,7 +528,9 @@ async function run(seed: number): Promise<void> {
         const kept = first.graceful && !first.inst.calls.some(call => !call.on && call.at > first.at)
         if (first.abortedAt && first.answeredAt > first.abortedAt && !kept) continue
         for (const again of sends.slice(i + 1)) {
-          if (again.to !== first.to || again.at < first.answeredAt || breaks.some(at => at > first.answeredAt && at < again.at)) continue
+          const handoff = kept && again.inst !== first.inst
+          if (again.to !== first.to || (!handoff && again.at < first.answeredAt)) continue
+          if (breaks.some(at => at > Math.min(first.answeredAt, again.at) && at < again.at)) continue
           const twice = again.ids.filter(id => first.ids.includes(id))
           if (twice.length)
             fail(`I3: events ${twice.join(', ')} ${first.to} took at step ${first.step} were sent to it again at step ${again.step}`)
