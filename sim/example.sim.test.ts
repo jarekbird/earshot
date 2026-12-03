@@ -191,10 +191,11 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.input('tap')
     await sim.shows('Earshot draws this list')
     expect((await sim.event('notes.open')).d).toEqual({ notes: 3 })
+    expect((await sim.event('app.action')).d).toMatchObject({ id: 'open', via: 'touch', risk: 'safe', outcome: 'done' })
     expect(sim.events().some(e => e.k === 'glasses.input' && e.d.kind === 'tap')).toBe(true)
     const kinds = sim.events().map(e => e.k)
     expect(kinds).toEqual(expect.arrayContaining(['app.boot', 'glasses.draw']))
-    expect(JSON.stringify(sim.events())).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+    expect(JSON.stringify(sim.events())).not.toMatch(/Earshot draws|Welcome|welcome|Earshot example/)
   })
 
   it('sends its log to the relay only once the wearer turns sharing on, also a detail its group keeps in a shipped build, and nothing of what the glasses show', async () => {

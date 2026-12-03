@@ -23,7 +23,7 @@ import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
 import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
-import { failureOf, scrub } from '../log.js'
+import { actionNameOf, failureOf } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
@@ -1205,9 +1205,11 @@ export class Shell {
 
   #acted(chosen: Action, risk: Risk, voiced: boolean, asked: boolean, outcome: Acted, ms: number, error?: unknown): void {
     if (outcome === 'target') return
-    const id = scrub(chosen.id, 64)
+    const log = this.#logged?.log
+    if (!log) return
+    const id = actionNameOf(log, chosen.id)
     const via = voiced ? 'voice' : 'touch'
-    this.#logged?.log.add('app.action', { id, via, risk, asked, outcome, ms, ...(outcome === 'failed' ? failureOf(error) : {}) })
+    log.add('app.action', { ...(id ? { id } : {}), via, risk, asked, outcome, ms, ...(outcome === 'failed' ? failureOf(error) : {}) })
   }
 
   // An action the shell made (choose, More, which one) starts another: it has to know the words chose it.
@@ -1247,7 +1249,8 @@ export class Shell {
       const running = jumps ? this.#router.jumping(act) : act()
       this.#said = false
       const outcome = await this.#life.guard(running)
-      ended(left ? 'left' : outcome.done ? 'done' : outcome.why)
+      const moved = moves !== this.#moves && inputs !== this.#inputs
+      ended(left || (outcome.done && moved) ? 'left' : outcome.done ? 'done' : outcome.why)
       if (left) return
       if (outcome.done) return this.redraw()
       const clear = () => inputs === this.#inputs && shows === this.#shows && progressOf(this.#glasses).card() === this.#over

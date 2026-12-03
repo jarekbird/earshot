@@ -68,7 +68,7 @@ export interface GlassesOptions {
   now?: () => number
   trace?: boolean | ((line: string) => void)
   watch?: (drawing: Drawing) => void
-  log?: Log | null
+  log?: Log
 }
 
 export const FRAME_TAG = '[earshot frame]'
@@ -288,8 +288,7 @@ export class Glasses {
   #calling = 0
   #over: string | null | undefined = null
   #waiting = 0
-  readonly #logged: GlassesLog | undefined
-  readonly log: Log | undefined
+  readonly #logged: GlassesLog
 
   constructor(parent: Lifetime, bridge: GlassesBridge & Partial<EvenStorage>, options: GlassesOptions = {}) {
     this.#life = parent.child()
@@ -297,9 +296,8 @@ export class Glasses {
     this.#bridge = bridge
     this.#now = options.now ?? Date.now
     this.#trace = options.trace === true ? line => console.info(line) : options.trace || undefined
-    const log = options.log === undefined ? this.#own(bridge) : (options.log ?? undefined)
-    this.log = log
-    const logged = (this.#logged = log && new GlassesLog(this.#life, log, this.#now))
+    const log = options.log ?? this.#own(bridge)
+    const logged = (this.#logged = new GlassesLog(this.#life, log, this.#now))
     if (logged) LOGS.set(this, logged)
     const watch = options.watch
     this.#watch = logged
@@ -327,12 +325,8 @@ export class Glasses {
   }
 
   #own(bridge: Partial<EvenStorage>): Log {
-    const { getLocalStorage, setLocalStorage } = bridge
-    const storage =
-      getLocalStorage && setLocalStorage
-        ? { getLocalStorage: getLocalStorage.bind(bridge), setLocalStorage: setLocalStorage.bind(bridge) }
-        : null
-    const log = createLog({ version: 'unknown', storage, preset: 'production' })
+    const stored = (has: Partial<EvenStorage>): has is EvenStorage => !!has.getLocalStorage && !!has.setLocalStorage
+    const log = createLog({ version: 'unknown', storage: stored(bridge) ? bridge : null, preset: 'production' })
     this.#life.own(() => log.end())
     return log
   }

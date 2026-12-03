@@ -1122,6 +1122,38 @@ describe('errors nothing caught', () => {
     log.end()
   })
 
+  it('takes where only from a frame of the stack, never from a message that looks like one', async () => {
+    const log = make()
+    await loadedOf(log)
+    const v8 = (message: string) =>
+      Object.assign(new Error(message), {
+        stack: `Error: ${message}\n    at send (https://app.example/js/main.js:12:5)`,
+      })
+    page.dispatchEvent(refused(v8('Could not open me@PrivateNote.txt:12:3')))
+    page.dispatchEvent(refused(v8('Mail to jo@clinic.org failed, see biopsy-results.pdf:2:7')))
+    page.dispatchEvent(refused(v8('line one\n    at forged (https://app.example/Ana.js:1:1)')))
+    page.dispatchEvent(
+      refused(
+        Object.assign(new Error('Ana@x.js:1:1'), {
+          stack: 'open@https://app.example/js/notes.js:40:9\n@https://app.example/js/main.js:1:2',
+        }),
+      ),
+    )
+    const changed = v8('see notes@private.js:3:4')
+    changed.message = 'changed after it was thrown'
+    page.dispatchEvent(refused(changed))
+    page.dispatchEvent(
+      thrown(Object.assign(new Error('no place'), { stack: '' }), { filename: 'data:text/javascript,alert("Ana")', lineno: 1, colno: 1 }),
+    )
+    expect(
+      log
+        .entries()
+        .filter(e => e.k === 'app.error')
+        .map(e => e.d.at),
+    ).toEqual(['main.js:12:5', 'main.js:12:5', 'main.js:12:5', 'notes.js:40:9', 'main.js:12:5', undefined])
+    log.end()
+  })
+
   it('logs ten in a minute at most, and then how many it left out', async () => {
     const log = make({ preset: 'production' })
     await loadedOf(log)
@@ -1143,14 +1175,15 @@ describe('errors nothing caught', () => {
 })
 
 describe('actions', () => {
-  it("keeps every action of the app's in production, and only counts Earshot's own that were done", async () => {
+  it("keeps every action in production, and only counts Earshot's own moves on a screen that were done", async () => {
     const log = make({ preset: 'production' })
     await loadedOf(log)
     const ran = (id: string, outcome: 'done' | 'failed') =>
       log.add('app.action', { id: scrub(id), via: 'touch', risk: 'safe', asked: false, outcome, ms: 3 })
     ran('open', 'done')
-    ran('earshot.more', 'done')
-    ran('earshot.more', 'failed')
+    ran('earshot.up', 'done')
+    ran('earshot.share', 'done')
+    ran('earshot.up', 'failed')
     expect(
       log
         .entries()
@@ -1158,7 +1191,8 @@ describe('actions', () => {
         .map(e => [e.d.id, e.d.outcome, e.l]),
     ).toEqual([
       ['open', 'done', 'info'],
-      ['earshot.more', 'failed', 'error'],
+      ['earshot.share', 'done', 'info'],
+      ['earshot.up', 'failed', 'error'],
     ])
     log.end()
   })

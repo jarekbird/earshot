@@ -151,6 +151,8 @@ export class LogShare {
   #busy = false
   #noticing = false
   #called = false
+  #chosen: string | undefined
+  #settling = false
   readonly #calls: Call[] = []
   readonly #listeners = new Set<() => void>()
 
@@ -192,9 +194,13 @@ export class LogShare {
     return this.#busy || this.#saving > 0 || this.#reading || this.#flying > 0
   }
 
-  boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean, chosen: boolean): void {
+  chose(choice: string | undefined): void {
+    this.#chosen = choice
+  }
+
+  boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean): void {
     if (this.#adopt(text, stored, earlier)) this.#save().catch(() => {})
-    if (chosen && !this.#called && this.#state?.install) void this.sharing(true)
+    this.#restore()
   }
 
   retry(now: number): boolean {
@@ -206,7 +212,10 @@ export class LogShare {
     this.store
       .get(KEY)
       .then(
-        text => void (this.#adopt(text, null) && this.#save().catch(() => {})),
+        text => {
+          if (this.#adopt(text, null)) this.#save().catch(() => {})
+          this.#restore()
+        },
         () => {},
       )
       .finally(() => {
@@ -224,7 +233,7 @@ export class LogShare {
   async #take(): Promise<void> {
     this.#busy = true
     for (let call = this.#calls.shift(); call; call = this.#calls.shift()) {
-      this.#choose(call.on)
+      this.#choose(call.on ? 'on' : 'off')
       if (call.on) {
         this.#wanted = true
         this.#start()
@@ -233,6 +242,7 @@ export class LogShare {
       }
       try {
         await this.#forget(call.cutoff)
+        this.#choose('forgotten')
         call.done()
       } catch (error) {
         call.fail(error)
@@ -242,10 +252,16 @@ export class LogShare {
     this.source.idle()
   }
 
-  #choose(on: boolean): void {
+  #restore(): void {
+    const chosen = this.#chosen
+    this.#chosen = undefined
+    if (!this.#called && chosen === 'on' && this.#state?.install) void this.sharing(true)
+  }
+
+  #choose(choice: 'on' | 'off' | 'forgotten'): void {
     this.#saving++
     this.store
-      .set(CHOICE, on ? 'on' : 'off')
+      .set(CHOICE, choice)
       .catch(() => {})
       .finally(() => {
         this.#saving--
@@ -304,6 +320,13 @@ export class LogShare {
     if (kept && behind) for (const to of Object.keys(kept.sent)) kept.sent[to] = Math.min(kept.sent[to], first - 1)
     this.#guessed = !kept
     this.#state = kept ?? { install: null, sent: {}, forgot: { session: this.source.session, n: 0, after: [] } }
+    if (this.#chosen === 'off') {
+      this.#chosen = undefined
+      this.#state = { install: null, sent: {}, forgot: { session: this.source.session, n: this.source.seq(), after: [] } }
+      this.#guessed = false
+      this.#owed = this.#settling = true
+      return true
+    }
     return this.#join(stored) || !kept || !!behind || !text
   }
 
@@ -327,7 +350,10 @@ export class LogShare {
     return this.store
       .set(KEY, text)
       .then(() => {
-        if (this.#version === version) this.#dirty = this.#owed = false
+        if (this.#version !== version) return
+        this.#dirty = this.#owed = false
+        if (this.#settling) this.#choose('forgotten')
+        this.#settling = false
       })
       .finally(() => {
         this.#saving--

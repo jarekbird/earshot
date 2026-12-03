@@ -193,13 +193,25 @@ export function failureOf(error: unknown): { err: ErrorName; status?: number } {
   return typeof status === 'number' && Number.isInteger(status) ? { err, status } : { err }
 }
 
-const PLACE = /([^\s()@]*[A-Za-z][^\s()@]*\.[A-Za-z0-9]+(?:[?#][^\s()@]*)?):(\d+):(\d+)/
+const V8_FRAME = /^\s+at\s+(?:[^()]*\()?([^()\s]+):(\d+):(\d+)\)?$/
+const AT_FRAME = /^[^\s@]*@(\S+):(\d+):(\d+)$/
+const SCRIPT = /^[\w.-]+\.(?:[cm]?js|jsx|tsx?|html?)$/
+const MOVES: readonly string[] = ['earshot.up', 'earshot.down', 'earshot.choose']
 const ERRORS_CAP: Cap = { max: 10, windowMs: 60_000 }
 
 function placeOf(file: unknown, line: unknown, column: unknown): Scrubbed | undefined {
   if (typeof file !== 'string' || !Number.isInteger(line) || !Number.isInteger(column)) return undefined
-  const name = file.split(/[?#]/)[0].split('/').pop()
-  return name ? scrub(`${name}:${line as number}:${column as number}`, 80) : undefined
+  const name = file.split(/[?#]/)[0].split('/').pop() ?? ''
+  return SCRIPT.test(name) ? scrub(`${name}:${line as number}:${column as number}`, 80) : undefined
+}
+
+function framesOf(error: unknown): string[] {
+  const stack = readOf(() => (error as { stack?: unknown } | null)?.stack)
+  if (typeof stack !== 'string') return []
+  const name = readOf(() => (error as Error).name)
+  const message = readOf(() => (error as Error).message)
+  const head = typeof message === 'string' && message ? `${String(name)}: ${message}` : String(name)
+  return (stack.startsWith(head) ? stack.slice(head.length) : stack).split('\n')
 }
 
 function thrownAt(event: unknown, error: unknown): Scrubbed | undefined {
@@ -208,11 +220,10 @@ function thrownAt(event: unknown, error: unknown): Scrubbed | undefined {
     return placeOf(filename, lineno, colno)
   })
   if (at) return at as Scrubbed
-  const stack = readOf(() => (error as { stack?: unknown } | null)?.stack)
-  if (typeof stack !== 'string') return undefined
-  for (const line of stack.split('\n').filter(line => /^\s+at\s|@/.test(line))) {
-    const found = PLACE.exec(line)
-    if (found) return placeOf(found[1], Number(found[2]), Number(found[3]))
+  for (const line of framesOf(error)) {
+    const found = V8_FRAME.exec(line) ?? AT_FRAME.exec(line)
+    const place = found && placeOf(found[1], Number(found[2]), Number(found[3]))
+    if (place) return place
   }
   return undefined
 }
@@ -237,9 +248,9 @@ const EARSHOT = {
   'app.unclean': kind({ level: 'warn', fields: { 'aliveMinutesAgo?': 'number' } }),
   'app.action': kind({
     level: d => (d.outcome === 'failed' ? 'error' : d.outcome === 'done' ? 'info' : 'warn'),
-    detail: d => d.outcome === 'done' && d.id.startsWith('earshot.'),
+    detail: d => d.outcome === 'done' && MOVES.includes(d.id ?? ''),
     fields: {
-      id: 'text',
+      'id?': 'text',
       via: ['touch', 'voice'],
       risk: ['safe', 'confirm', 'voice'],
       asked: 'boolean',
@@ -357,6 +368,7 @@ export interface LogOptions<K extends Kinds> {
   groups?: Partial<Record<string, Detail>>
   maxEvents?: number
   maxDays?: number
+  actions?: readonly string[]
   share?: LogTransport
 }
 
@@ -505,6 +517,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #version: Scrubbed
   readonly #store: Store
   readonly #kinds: Record<string, AnyKind>
+  readonly #actions: ReadonlySet<string>
   readonly #groups: Partial<Record<string, Detail>>
   readonly #maxEvents: number
   readonly #maxMs: number
@@ -557,6 +570,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     ])
     if (options.storage && this.preset !== 'test') this.#follow(options.storage)
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
+    this.#actions = new Set(options.actions ?? [])
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = line => console.info(line)
     this.#segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
@@ -643,8 +657,14 @@ class EventLog<K extends Kinds> implements Log<K> {
   onShareChange(listen: () => void): () => void {
     return this.#share?.onChange(listen) ?? (() => {})
   }
+  nameOf(id: string): Scrubbed | undefined {
+    return id.startsWith('earshot.') || this.#actions.has(id) ? scrub(id, 64) : undefined
+  }
+
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
+    if (said.share === said.stop)
+      throw new RangeError('Sharing and stopping need different words, so a tap confirms the one the wearer read.')
     const log = this
     return action({
       id: 'earshot.share',
@@ -820,8 +840,9 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#first = this.#g + 1
     const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
+    this.#share?.chose(choice ?? undefined)
     if (shared !== undefined)
-      this.#share?.boot(shared, unseen ? null : new Set(read.flatMap(text => parseLines(text).map(e => e.s))), earlier, choice === 'on')
+      this.#share?.boot(shared, unseen ? null : new Set(read.flatMap(text => parseLines(text).map(e => e.s))), earlier)
     const used = read.reduce((last, text, i) => (text ? i + 1 : last), 0)
     this.#inUse = Math.min(this.#segments, Math.max(2, used))
     let open = -1
@@ -1031,6 +1052,8 @@ class EventLog<K extends Kinds> implements Log<K> {
 export function createLog<K extends Kinds = {}>(options: LogOptions<K>): Log<K> {
   return new EventLog(options)
 }
+
+export const actionNameOf = (log: Log, id: string): Scrubbed | undefined => (log instanceof EventLog ? log.nameOf(id) : undefined)
 
 export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 

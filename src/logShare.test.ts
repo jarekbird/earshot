@@ -2151,6 +2151,131 @@ describe("the wearer's choice, kept across launches", () => {
     await close(next)
   })
 
+  it('finishes at the next launch a turning off whose forget could not be saved, so nothing from before it is ever sent', async () => {
+    const first = await launch(relay(never).transport)
+    first.add('sync.pull', { n: 1 })
+    await first.sharing(true)
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    await first.sharing(false).catch(() => {})
+    await close(first)
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    next.add('sync.pull', { n: 2 })
+    await next.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([2])
+    await close(next)
+  })
+
+  it('forgets at the next launch what was logged before a turning off it could not save, also when no install id was ever saved', async () => {
+    const first = await launch(relay(never).transport)
+    await first.sharing(true)
+    await settle()
+    await first.sharing(false)
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    first.add('sync.pull', { n: 1 })
+    await first.sharing(true)
+    await settle()
+    await first.sharing(false).catch(() => {})
+    await close(first)
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    next.add('sync.pull', { n: 2 })
+    await next.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([2])
+    await close(next)
+  })
+
+  it('sends at the next turning on what later launches logged while off, once a turning off was saved', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    await first.sharing(false)
+    await close(first)
+    const quiet = await launch(relay().transport)
+    quiet.add('sync.pull', { n: 5 })
+    await close(quiet)
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    await next.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([5])
+    await close(next)
+  })
+
+  it('finishes a turning off it could not save before anything is sent, also when the share state is read late and the app turned sharing on first', async () => {
+    const first = await launch(relay(never).transport)
+    first.add('sync.pull', { n: 1 })
+    await first.sharing(true)
+    await settle()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? false : set(key, value))
+    await first.sharing(false).catch(() => {})
+    await close(first)
+    storage.setLocalStorage = set
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('The read failed.')
+      }
+      return get(key)
+    }
+    const { transport, pulls } = relay()
+    const next = make({ share: transport })
+    void next.sharing(true)
+    await loadedOf(next)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    next.add('sync.pull', { n: 3 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([3])
+    storage.getLocalStorage = get
+    await close(next)
+  })
+
+  it('turns sharing on once a share state it could not read at first is read, when the choice kept was on', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    await close(first)
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('The read failed.')
+      }
+      return get(key)
+    }
+    const { transport, pulls } = relay()
+    const next = await launch(transport)
+    expect(next.shareStatus.on).toBe(false)
+    next.add('sync.pull', { n: 3 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([next.shareStatus.on, pulls()]).toEqual([true, [3]])
+    storage.getLocalStorage = get
+    await close(next)
+  })
+
+  it('turns off at once for an app that restores its own off after the log has loaded', async () => {
+    const first = await launch(relay().transport)
+    await first.sharing(true)
+    await settle()
+    await close(first)
+    const { transport } = relay()
+    const next = await launch(transport)
+    await next.sharing(false)
+    expect(next.shareStatus.on).toBe(false)
+    await close(next)
+  })
+
   it('stays off when the share state is missing, so a choice of on alone resumes nothing', async () => {
     storage.items.set('earshot.log.sharing', JSON.stringify({ earshot: 1, at: Date.now(), value: 'on' }))
     const { transport, sent } = relay()
@@ -2175,6 +2300,7 @@ describe('the action to share, made by Earshot', () => {
     const none = make()
     expect(none.shareAction({ none: 'This build shares no logs' }).blocked()).toBe('This build shares no logs')
     expect(await none.shareAction().run()).toEqual({ done: false, why: 'blocked', say: 'This app shares no logs' })
+    expect(() => none.shareAction({ share: 'Log sharing', stop: 'Log sharing' })).toThrow(/different words/)
     none.end()
   })
 

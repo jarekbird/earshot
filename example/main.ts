@@ -121,6 +121,7 @@ const log = createLog({
   groups: { notes: 'detail' },
   maxEvents: 2_000,
   maxDays: 7,
+  actions: ['open', 'delete', 'send', 'count', 'counter', 'listen', 'alerts'],
   ...(share ? { share } : {}),
 })
 life.own(() => log.end())

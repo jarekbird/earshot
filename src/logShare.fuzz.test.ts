@@ -7,9 +7,10 @@ const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const CHOICE_KEY = 'earshot.log.sharing'
 const SEEDS = [
-  761575114, 1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004,
-  7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063,
-  1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747, 761575114, 1630549847, 1630549847, 1671, 1699,
+  1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21,
+  34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456,
+  1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -63,6 +64,7 @@ interface Faults {
 
 class Disk {
   dead = false
+  reader: { choice?: string } | undefined
   busy = 0
   #tail: Promise<unknown> = Promise.resolve()
   readonly storage: EvenStorage
@@ -74,15 +76,19 @@ class Disk {
     readonly chance: () => number,
   ) {
     this.storage = {
-      getLocalStorage: key =>
-        this.#queue(() => {
+      getLocalStorage: key => {
+        const reader = this.reader
+        return this.#queue(() => {
           if (this.dead) throw new Error('The phone is gone.')
           if (this.chance() < this.faults.failReads) {
             this.faulted(null)
             throw new Error('The read failed.')
           }
-          return this.items.get(key) ?? ''
-        }),
+          const text = this.items.get(key) ?? ''
+          if (key === CHOICE_KEY && reader) reader.choice = text
+          return text
+        })
+      },
       setLocalStorage: (key, value) =>
         this.#queue(() => {
           if (this.dead) throw new Error('The phone is gone.')
@@ -143,6 +149,7 @@ interface Instance {
   crashed: boolean
   endedAt: number
   calls: Call[]
+  choice?: string
 }
 
 interface Call {
@@ -188,10 +195,11 @@ async function run(seed: number): Promise<void> {
     const calls: Call[] = []
     const sends: Send[] = []
     const breaks: number[] = []
-    const choiceFaults: number[] = []
     const instances: Instance[] = []
     const lost = new Set<string>()
     const marked = new Set<string>()
+    const finished = new Set<string>()
+    const restores: { inst: Instance; at: number; before: Set<string> }[] = []
     let healing = false
     const faults: Faults = { failReads: 0, refuseWrites: 0, throwWrites: 0, delay: 0 }
     const page = new FakePage()
@@ -211,13 +219,6 @@ async function run(seed: number): Promise<void> {
       return new Set([...marked, ...instances.flatMap(each => each.log.entries().map(idOf))].filter(id => !held.has(id)))
     }
 
-    const carried = () => {
-      const last = calls.filter(call => call.inst.shares).at(-1)
-      if (!last || last.on) return !!last
-      const lost = instances.some(each => each.crashed && each.endedAt > last.at) || choiceFaults.some(at => at > last.at)
-      return last.outcome !== 'fulfilled' && lost
-    }
-
     const transport = (inst: () => Instance, to: string): LogTransport => ({
       destination: to,
       send(install, lines, signal) {
@@ -233,7 +234,7 @@ async function run(seed: number): Promise<void> {
           }),
           ids: lines.map(line => idOf(JSON.parse(line) as { s: string; n: number })),
           step,
-          wanted: me.wanted || (me.calls.length === 0 && carried()),
+          wanted: me.wanted || (me.calls.length === 0 && /"value":"on"/.test(me.choice ?? '')),
           ended: me.ended,
           answer: null,
           answeredAt: 0,
@@ -306,9 +307,15 @@ async function run(seed: number): Promise<void> {
         calls: [],
       })
       instances.push(inst)
+      disk.reader = inst
       if (fromCrash) inst.knownAt = inst.createdAt
       void loadedOf(log).then(() => {
         if (!fromCrash) inst.knownAt = ++clock
+        if (/"value":"off"/.test(inst.choice ?? '')) {
+          const before = new Set([...earlier, ...marked, ...instances.flatMap(each => each.log.entries().map(idOf))])
+          for (const id of before) finished.add(id)
+          restores.push({ inst, at: ++clock, before: new Set([...before].filter(id => !id.startsWith(`${inst.session}:`))) })
+        }
         for (const id of idsIn(disk.items, slotsOf(size))) lost.add(id)
       })
       return inst
@@ -317,7 +324,6 @@ async function run(seed: number): Promise<void> {
     const faulted = (key: string | null) => {
       everFaulted = true
       if (key === SHARE_KEY) breaks.push(++clock)
-      if (key === CHOICE_KEY) choiceFaults.push(++clock)
     }
 
     const share = (inst: Instance, on: boolean) => {
@@ -523,13 +529,19 @@ async function run(seed: number): Promise<void> {
       if (pending.length) fail(`${pending.length} sharing() calls never settled`)
 
       const kindOf = (id: string) => instances.flatMap(each => each.log.entries()).find(e => idOf(e) === id)?.k ?? '?'
+      const restoredOff = (inst: Instance) => inst.shares && /"value":"off"/.test(inst.choice ?? '')
       const forgets = (call: Call) =>
-        call.inst.shares && (call.prev ? call.prev.on : (call.installOnDisk && call.inst.calm) || call.inst.guessed)
+        call.inst.shares &&
+        (call.prev ? call.prev.on : !restoredOff(call.inst) && ((call.installOnDisk && call.inst.calm) || call.inst.guessed))
       const mayForget = (call: Call) =>
         call.inst.shares && (forgets(call) || call.prev?.outcome === 'rejected' || (!call.prev && (call.installOnDisk || !call.inst.calm)))
       for (const off of calls.filter(call => !call.on && forgets(call))) {
         const bound = (inst: Instance) =>
           inst === off.inst ||
+          (inst.shares &&
+            inst.createdAt > off.at &&
+            /"value":"off"/.test(inst.choice ?? '') &&
+            !calls.some(call => call.on && call.at > off.at && call.at < inst.createdAt)) ||
           off.inst.calls.some(later => !later.on && later.at >= off.at && later.fulfilledAt && later.fulfilledAt < inst.knownAt)
         for (const sent of sends.filter(s => s.at > off.at && bound(s.inst))) {
           const leaked = sent.ids.filter(id => off.before.has(id))
@@ -539,6 +551,15 @@ async function run(seed: number): Promise<void> {
             )
         }
       }
+
+      for (const restore of restores)
+        for (const sent of sends.filter(s => s.inst === restore.inst && s.at > restore.at)) {
+          const leaked = sent.ids.filter(id => restore.before.has(id))
+          if (leaked.length)
+            fail(
+              `I1: events ${leaked.join(', ')} logged before launch ${restore.inst.id} finished a turning off were sent by it, at step ${sent.step}`,
+            )
+        }
 
       for (const sent of sends) {
         const shown = sent.ids.filter(id => hidden.has(id))
@@ -563,7 +584,7 @@ async function run(seed: number): Promise<void> {
       }
 
       if (!everFaulted) {
-        const forgotten = new Set(calls.filter(call => !call.on && mayForget(call)).flatMap(call => [...call.before]))
+        const forgotten = new Set([...finished, ...calls.filter(call => !call.on && mayForget(call)).flatMap(call => [...call.before])])
         const settled = new Set(
           sends
             .filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || (s.answer === 413 && s.ids.length === 1)))

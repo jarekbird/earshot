@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { action } from '../action.js'
+import { action, type Action } from '../action.js'
 import { Lifetime } from '../lifetime.js'
 import { createLog, type Log, type LogEvent } from '../log.js'
 import { Router } from '../router.js'
@@ -20,7 +20,7 @@ const of = (log: Log, k: string): LogEvent[] => log.entries().filter(e => e.k ==
 function world(voice?: VoiceOptions, failing = false) {
   const life = new Lifetime()
   const fake = fakeBridge()
-  const log = createLog({ version: '1', storage: null, preset: 'development' })
+  const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['open', 'fail', 'risky'] })
   const glasses = new Glasses(life, fake.bridge, { log })
   const ran: string[] = []
   const open = action({
@@ -235,15 +235,68 @@ describe('actions in the log', () => {
     expect(JSON.stringify(of(log, 'app.action'))).not.toMatch(/ana|Ana/)
   })
 
-  it('logs an action that was blocked, and one the words chose that ran', async () => {
+  it('logs an action that was blocked, without the id of an action the app did not list', async () => {
     const { fake, log, ran } = world({ transcribe: async () => 'locked' }, true)
     await settle()
     await say(fake)
     await settle()
-    expect(of(log, 'app.action').map(e => e.d)).toEqual([
-      { id: 'locked', via: 'voice', risk: 'safe', asked: false, outcome: 'blocked', ms: 0 },
-    ])
+    expect(of(log, 'app.action').map(e => e.d)).toEqual([{ via: 'voice', risk: 'safe', asked: false, outcome: 'blocked', ms: 0 }])
     expect(ran).toEqual([])
+  })
+})
+
+describe('the names of actions in the log', () => {
+  it('names only the actions the app listed, so an id made from a private target never leaves the phone', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['open'] })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    const place = { id: 'home', say: 'Home', value: 'home', private: true }
+    const go = action({ id: place.id, say: 'Go to Home', risk: 'safe', run: () => {} })
+    const open = action({ id: 'open', say: 'Open', risk: 'safe', run: () => {} })
+    const router = new Router({ home: { id: 'places', actions: () => [go, open], view: () => text({ title: 'Places', body: '' }) } })
+    new Shell(life, glasses, router)
+    await settle()
+    fake.pick('Go to Home')
+    await settle()
+    fake.pick('Open')
+    await settle()
+    expect(of(log, 'app.action').map(e => e.d.id)).toEqual([undefined, 'open'])
+    expect(JSON.stringify(log.entries()).toLowerCase()).not.toContain('home')
+    life.end()
+  })
+})
+
+describe('an action the wearer left', () => {
+  it('is left when the wearer moved off its screen while it ran, and done when it moved on by itself', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['wait', 'next'] })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    let finish = () => {}
+    const wait = action({ id: 'wait', say: 'Wait', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
+    const router: Router = new Router({ home: { id: 'home', actions: () => [next], view: () => text({ title: 'Home', body: '' }) } })
+    const next: Action = action({
+      id: 'next',
+      say: 'Next',
+      risk: 'safe',
+      run: () => router.open({ id: 'job', actions: () => [wait], view: () => text({ title: 'Job', body: '' }) }),
+    })
+    new Shell(life, glasses, router)
+    await settle()
+    fake.pick('Next')
+    await settle()
+    fake.pick('Wait')
+    await settle()
+    fake.double()
+    await settle()
+    finish()
+    await settle()
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
+      ['next', 'done'],
+      ['wait', 'left'],
+    ])
+    life.end()
   })
 })
 
@@ -274,7 +327,10 @@ describe('the action to share, on the glasses', () => {
     fake.tap()
     await settle()
     expect(log.shareStatus.on).toBe(false)
-    expect(of(log, 'app.action').map(e => e.d.outcome)).toEqual(['changed', 'done'])
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
+      ['earshot.share', 'changed'],
+      ['earshot.share', 'done'],
+    ])
     life.end()
     log.end()
   })

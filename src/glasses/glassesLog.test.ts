@@ -511,20 +511,30 @@ describe('what the glasses show stays out of the log', () => {
 describe('a log the glasses make', () => {
   const storageOf = () => {
     const items = new Map<string, string>()
+    const reads: string[] = []
+    const held: (() => void)[] = []
+    let holding = false
     return {
       items,
-      getLocalStorage: async (key: string) => items.get(key) ?? '',
-      setLocalStorage: async (key: string, value: string) => (items.set(key, value), true),
+      reads,
+      hold: (on: boolean) => {
+        holding = on
+        if (!on) for (const go of held.splice(0)) go()
+      },
+      getLocalStorage: async (key: string) => (reads.push(key), items.get(key) ?? ''),
+      setLocalStorage: async (key: string, value: string) => {
+        if (holding) await new Promise<void>(go => held.push(go))
+        items.set(key, value)
+        return true
+      },
     }
   }
 
   it("makes one on the bridge's storage when the app passes none, which logs Earshot's events and ends with the glasses", async () => {
     vi.useFakeTimers()
     const life = new Lifetime()
-    const fake = fakeBridge()
     const storage = storageOf()
-    const glasses = new Glasses(life, { ...fake.bridge, ...storage }, {})
-    const log = glasses.log!
+    const log = logOf(new Glasses(life, { ...fakeBridge().bridge, ...storage }))!.log
     await loadedOf(log)
     expect(log.entries().find(e => e.k === 'app.boot')?.d).toEqual({ v: 'unknown', preset: 'production' })
     life.end()
@@ -536,19 +546,34 @@ describe('a log the glasses make', () => {
     vi.useRealTimers()
   })
 
-  it("uses the app's log when it passes one, and makes none with null", () => {
-    const life = new Lifetime()
-    const fake = fakeBridge()
-    const mine = createLog({ version: '2', storage: null, preset: 'test' })
-    expect(new Glasses(life, fake.bridge, { log: mine }).log).toBe(mine)
-    expect(new Glasses(life, { ...fake.bridge, ...storageOf() }, { log: null }).log).toBeUndefined()
-    life.end()
+  it('makes the next log on the same bridge wait until the last one has written its last', async () => {
+    vi.useFakeTimers()
+    const storage = storageOf()
+    const bridge = { ...fakeBridge().bridge, ...storage }
+    const first = new Lifetime()
+    const old = logOf(new Glasses(first, bridge))!.log
+    await loadedOf(old)
+    storage.hold(true)
+    first.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    const read = storage.reads.length
+    const second = new Lifetime()
+    const mine = createLog({ version: '2', storage: bridge, preset: 'development' })
+    new Glasses(second, bridge, { log: mine })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(storage.reads).toHaveLength(read)
+    storage.hold(false)
+    await loadedOf(mine)
+    expect(storage.reads.length).toBeGreaterThan(read)
+    expect(mine.entries().some(e => e.k === 'app.boot' && e.s === old.entries()[0].s)).toBe(true)
+    second.end()
     mine.end()
+    vi.useRealTimers()
   })
 
   it('keeps the log it makes in memory when the bridge gives no storage', async () => {
     const life = new Lifetime()
-    const log = new Glasses(life, fakeBridge().bridge).log!
+    const log = logOf(new Glasses(life, fakeBridge().bridge))!.log
     await loadedOf(log)
     expect(log.entries().map(e => e.k)).toContain('app.boot')
     life.end()

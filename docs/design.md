@@ -1001,37 +1001,57 @@ is kept as `code`; any other answer by its kind alone, and a throw as `threw`, n
 ### What an app gets without a line of its own
 
 An app that writes no logging code still has a log worth reading: the log is made for it, it says what crashed and
-what the wearer did, and the wearer can turn sharing on from the glasses.
+what the wearer did, and an app that shares gives the wearer Earshot's own switch.
 
-- **A log by default.** `Glasses` makes one on the bridge's storage when the app passes none, with the version
-  `unknown` and the preset `production`, and ends it with itself; `glasses.log` is the log in use, the app's or its
-  own. `log: null` makes none. An app that names its version or its preset, or shares, makes its own, as above.
+- **A log by default.** `Glasses` makes one when the app passes none: on the bridge itself as its storage (so it
+  takes its turn with any other log on that bridge, One log on a storage at a time below), in memory when the bridge
+  has no storage calls, with the version `unknown` and the preset `production`, and ends it with itself. It adds no
+  API: an app that wants its log, its version, its preset, its own kinds or sharing makes its own and passes it, and
+  one that wants nothing kept passes its own made with `storage: null`.
 - **Errors nothing caught.** The log listens on the page for `error` and `unhandledrejection` and logs `app.error`:
   `from` (`thrown` or `refused`), the error's name when it is on the fixed list (`failureOf`), its status, and
-  `at`, the file, line and column it came from (the file's name alone, without its folder, query or fragment, from the
-  event or the first line of the stack that names one). Never the message or the stack itself, which may hold what
-  the wearer said or saw. In `production` at most ten in a minute; past that, `log.dropped`. The page still reports them as it does.
-- **Every action the wearer ran.** The shell logs `app.action` once an action it started is over: `id` (the action's
-  id, a name in the app's code; never a target's id or anything of the target), `via` (`touch` or `voice`), `risk`,
-  `asked` (whether the wearer was asked to confirm first), `outcome` (`done`, `failed`, `blocked`, `gone`, `unknown`,
-  `changed`, `left`), `ms` from the run to its end, and for `failed` the error's name and status (`failureOf`).
-  Earshot's own actions (`earshot.`, such as More or a pick list) are detail when done; the app's are kept. An action
-  that leaves the screen before its end is `left`: what it went on to do is the app's.
+  `at`, the script, line and column it came from: from the event, or else from the first frame of the stack, read
+  only as a frame (`    at …(file:line:col)` or `name@file:line:col`) after the error's own first line, so a
+  message that looks like a frame is never taken for one. Only a script's file name (`.js`, `.mjs`, `.cjs`, `.jsx`,
+  `.ts`, `.tsx`, `.html`), without its folder, query or fragment; anything else gives no `at`. Never the message or
+  the stack itself, which may hold what the wearer said or saw. In `production` at most ten in a minute; past that,
+  `log.dropped`. The page still reports them as it does.
+- **Every action the wearer ran.** The shell logs `app.action` once an action it started is over: `via` (`touch` or
+  `voice`), `risk`, `asked` (whether the wearer was asked to confirm first), `outcome` (`done`, `failed`, `blocked`,
+  `gone`, `unknown`, `changed`, `left`), `ms` from the run to its end, for `failed` the error's name and status
+  (`failureOf`), and `id` only for an action the app named. Never a target's id or anything of the target.
+- **Action names, as a route table.** An action's id is the app's, and may be made from data: one action for each
+  saved place, with the place's id, which may be private (E6). Earshot cannot tell a name from data, as a web log
+  cannot tell `/places/home` from its route, so it does what web logs do with routes: the app declares its names,
+  `createLog({ actions: ['open', 'delete'] })`, and `id` is logged only for an action whose id is on that list, and for
+  Earshot's own (`earshot.`). Any other action is logged without it.
+- **Outcomes.** `left` is an action whose screen the wearer moved off before it ran, or while it ran (an input came
+  and the screen changed): what it went on to do is the app's. An action that opened a screen itself is `done`.
+  Earshot's own moves on a screen (`earshot.up`, `earshot.down`, `earshot.choose`) are detail when done; every other
+  action is kept. Opening More or a pick list is a screen, not an action: the action picked there is the one logged.
 - **A switch to share, made by Earshot.** `log.shareAction(words?)` is an action the app lists with its others
   (E3, E9): `earshot.share`, risk `confirm` (E21), saying "Share logs" while off and "Stop sharing logs" while on,
   each asked first. It turns sharing on or off; blocked, it says "This app shares no logs" when the log has no
   `share` (or is `test`). The label is read again when the wearer taps yes, so a choice that changed while it asked
-  is asked again, never turned the other way. The words are the app's to change.
-- **The choice is kept.** `sharing(on)` keeps the wearer's choice under `earshot.log.sharing`, and a launch whose
-  last choice was on, and whose share state keeps an install id, turns sharing on by itself once the log has loaded,
-  as a `sharing(true)` would. Turning off writes the choice and the forget apart, so a launch resumes only when
-  neither was saved; then storage takes no writes at all, and nothing is sent until it does. An app that restores
-  the choice itself still may: a second `sharing(true)` does nothing, and a `sharing(false)` turns off as before.
+  is asked again, never turned the other way; the two labels must differ, or `shareAction` throws, since only the
+  label says which way a tap goes. The words are the app's to change.
+- **The choice is kept.** Each `sharing` call writes the wearer's choice under `earshot.log.sharing`: `on`, or `off`
+  as it is asked and `forgotten` once its forget is saved (or there was nothing to forget). A launch reads it with the
+  rest of the log. `off` is a turning off whose forget may never have been saved, so the first time the launch knows
+  its share state (at load, or later when a read that failed is tried again or a round reads it), it forgets before
+  anything else, with that moment as its cutoff, whatever the app called first; once saved, the choice becomes
+  `forgotten`. So nothing logged before a turning off is ever sent, even when the forget of it was lost, and what a
+  later launch logs while off is still sent at the next turning on. `on` with an install id kept turns sharing on once
+  the share state is known, as `sharing(true)` would, unless the app called `sharing` first. A choice that could not be
+  read restores nothing. Turning off writes `off` before the forget, so a launch turns sharing back on only when
+  neither was saved, and storage then takes no writes at all. An app that keeps the choice itself calls `sharing`
+  before the log has loaded; a call after it still turns sharing off at once, but a round restored to on may have sent
+  a batch by then.
 
-A note app and a timer: the note app passes nothing and lists `log.shareAction()` in its menu; a wearer says a note
-would not open, and the log shows `app.action` `open` `failed` with `TypeError` at `main.js:812:14`. The timer makes
-its own log to name its version, logs its own `timer.fired`, and never shares: its log is the report it attaches
-to a support mail, and it has `app.error` and `app.action` there too.
+A note app and a timer: the note app makes its log with `actions: ['open', 'delete']` and a relay, and lists
+`log.shareAction()` in its menu; a wearer says a note would not open, and the log shows `app.action` `open` `failed`
+with `TypeError` at `main.js:812:14`. The timer passes no log at all: the one `Glasses` makes keeps its errors and its
+actions, unnamed, for the next launch's `app.unclean` and for a debugging build.
 
 ### How much
 
