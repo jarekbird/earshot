@@ -367,6 +367,29 @@ describe('presets', () => {
     log.end()
   })
 
+  it('names the kind whole in what it says it dropped, found too large or could not fit, however long its parts', async () => {
+    const own = {
+      'inventory.reconciliationStarted': kind({ level: 'info', fields: { n: 'number' } }),
+      'inventory.reconciliationFinished': kind({ level: 'info', fields: { xs: { each: 'number' } } }),
+    }
+    const log = createLog({ version: '1', storage: null, preset: 'production', kinds: own })
+    for (let i = 0; i < 3; i++) log.capped('scan', { max: 1, windowMs: 1_000 }, 'inventory.reconciliationStarted', { n: i })
+    log.add('inventory.reconciliationFinished', { xs: Array.from({ length: 2_000 }, (_, i) => i) })
+    log.add('inventory.reconciliationStarted', {} as never)
+    await vi.advanceTimersByTimeAsync(2_000)
+    const named = (k: string) =>
+      log
+        .entries()
+        .filter(e => e.k === k)
+        .map(e => e.d.of)
+    expect([named('log.dropped'), named('log.large'), named('log.unfit')]).toEqual([
+      ['inventory.reconciliationStarted'],
+      ['inventory.reconciliationFinished'],
+      ['inventory.reconciliationStarted'],
+    ])
+    log.end()
+  })
+
   it('in development keeps every detail event', async () => {
     const log = make()
     log.add('sync.tick', { n: 1 })

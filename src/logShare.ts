@@ -189,7 +189,7 @@ export class LogShare {
   }
 
   retry(now: number): boolean {
-    if (this.#ended || this.#saving > 0 || this.#reading || now - this.#retried < RETRY_MS) return false
+    if (this.#saving > 0 || this.#reading || now - this.#retried < RETRY_MS) return false
     if (this.#state && !this.#dirty) return false
     this.#retried = now
     if (this.#state) return (this.#save().catch(() => {}), true)
@@ -366,12 +366,12 @@ export class LogShare {
       const stop = life.own(() => control.abort())
       let status: number
       try {
-        status = await life.guard(
-          Promise.race([
-            transport.send(install, batch, control.signal),
-            new Promise<never>((_, fail) => control.signal.addEventListener('abort', () => fail(new Error('No answer in time.')))),
-          ]),
-        )
+        status = await Promise.race([
+          transport.send(install, batch, control.signal),
+          new Promise<never>((_, fail) =>
+            control.signal.addEventListener('abort', () => void (this.#ended || fail(new Error('No answer in time.')))),
+          ),
+        ])
       } catch (error) {
         if (!life.ended) this.#failed(undefined, error)
         return
@@ -379,8 +379,10 @@ export class LogShare {
         timer.cancel()
         stop()
       }
-      if (life.ended) return
+      const ended = life.ended
+      if (ended && this.#state?.install !== install) return
       const took = status >= 200 && status < 300
+      if (ended && !took && status !== 400 && !(status === 413 && batch.length === 1)) return
       if (status === 413 && batch.length > 1) {
         this.#most = Math.max(1, Math.floor(batch.length / 2))
         return this.#failed(status)
@@ -394,6 +396,7 @@ export class LogShare {
         reached = order(e)
       }
       this.#state = { ...this.#state!, sent: { ...this.#state!.sent, [to]: reached } }
+      if (ended) return void this.#save().catch(() => {})
       try {
         await life.guard(this.#save())
       } catch (error) {

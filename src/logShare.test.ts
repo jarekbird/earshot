@@ -1494,6 +1494,95 @@ describe('sharing the log with the developer', () => {
     expect(writes.filter(key => /^earshot\.log\.\d+$/.test(key)).length).toBeGreaterThan(0)
   })
 
+  it('sends nothing of an earlier launch past a smaller ring, when the share record is lost and the ring size damaged', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.2', JSON.stringify({ earshot: 1, at: Date.now(), value: line }))
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: 'bad' }))
+    const b = make({ share: relay().transport, maxEvents: 10 })
+    await loadedOf(b)
+    await settle()
+    const held = new Map(storage.items)
+    storage = {
+      items: held,
+      delay: 0,
+      getLocalStorage: async key => held.get(key) ?? '',
+      setLocalStorage: async (key, value) => (held.set(key, value), true),
+    }
+    const { transport, pulls } = relay()
+    const c = make({ share: transport, maxEvents: 500 })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([])
+    c.end()
+  })
+
+  it('joins a forget at its end also when its first read of the share state failed and no retry came before', async () => {
+    await forgotten()
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 2 })
+    b.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    const { transport, pulls } = relay()
+    const c = make({ share: transport })
+    await loadedOf(c)
+    void c.sharing(true)
+    await settle()
+    expect(pulls()).toEqual([2])
+    c.end()
+  })
+
+  it('keeps what the relay took when its answer comes as the log ends, so the next launch sends none of it again', async () => {
+    let answer = (_: number) => {}
+    const first = relay(() => new Promise<number>(done => (answer = done)))
+    const a = make({ share: first.transport })
+    await loadedOf(a)
+    a.add('sync.pull', { n: 1 })
+    void a.sharing(true)
+    await settle()
+    answer(204)
+    a.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    const { transport, pulls } = relay()
+    const b = make({ share: transport })
+    await loadedOf(b)
+    void b.sharing(true)
+    await settle()
+    expect(first.pulls()).toEqual([1])
+    expect(pulls()).toEqual([])
+    b.end()
+  })
+
+  it('records a smaller ring only once the slots it retires are cleared', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { n: 7 }, g: 5 })
+    storage.items.set('earshot.log.2', JSON.stringify({ earshot: 1, at: Date.now(), value: line }))
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '3' }))
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.2' ? false : set(key, value))
+    const b = make({ maxEvents: 10 })
+    await loadedOf(b)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await store.get('earshot.log.ring')).toBe('3')
+    b.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    storage.setLocalStorage = set
+    const c = make({ maxEvents: 10 })
+    await loadedOf(c)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect([await store.get('earshot.log.2'), await store.get('earshot.log.ring')]).toEqual(['', '2'])
+    c.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

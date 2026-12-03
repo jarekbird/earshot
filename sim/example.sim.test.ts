@@ -149,12 +149,18 @@ describe('the example app in the real Even Hub simulator', () => {
   const TYPED_YET = '/is-the-secret-typed-yet'
   const SHARE_LATER = '/with-sharing-later'
   const SHARE_NOW = '/share-now'
-  const batches = (): string[] => {
+  const files = (dir: string): Set<string> =>
+    new Set(
+      readdirSync(dir, { withFileTypes: true }).flatMap(entry =>
+        entry.isDirectory() ? [...files(join(dir, entry.name))] : [join(dir, entry.name)],
+      ),
+    )
+  const batches = (seen: ReadonlySet<string> = new Set()): string[] => {
     const files: string[] = []
     const walk = (dir: string) => {
       for (const entry of readdirSync(dir, { withFileTypes: true }))
         if (entry.isDirectory()) walk(join(dir, entry.name))
-        else files.push(readFileSync(join(dir, entry.name), 'utf8'))
+        else if (!seen.has(join(dir, entry.name))) files.push(readFileSync(join(dir, entry.name), 'utf8'))
     }
     walk(shared)
     return files
@@ -191,18 +197,19 @@ describe('the example app in the real Even Hub simulator', () => {
   })
 
   it('sends its log to the relay only once the wearer turns sharing on, also a detail its group keeps in a shipped build, and nothing of what the glasses show', async () => {
+    const seen = files(shared)
     const sim = await start('shipped', false, SHARE_LATER)
     await sim.input('tap')
     await sim.shows('Earshot draws this list')
     await new Promise(wait => setTimeout(wait, 2_000))
-    expect(batches()).toEqual([])
+    expect(batches(seen)).toEqual([])
     shareNow = true
     onTestFinished(() => void (shareNow = false))
-    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
-    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
+    await vi.waitFor(() => expect(batches(seen).join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
+    await vi.waitFor(() => expect(batches(seen).join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     const report = await sim.logged(/report: /, 10_000)
     expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"production"\} with notes\.report/)
-    expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+    expect(batches(seen).join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
     const read = await command(['--dir', shared, '--jsonl'], { env: {} })
     expect(read.code).toBe(0)
     expect(read.out.map(line => JSON.parse(line).k)).toContain('notes.open')

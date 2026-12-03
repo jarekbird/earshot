@@ -428,7 +428,7 @@ interface Window {
   n: number
   dropped: number
   cap: Cap
-  of: Scrubbed
+  of: string
 }
 
 function frozen<T>(value: T): T {
@@ -503,10 +503,13 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (unnamed.length)
       throw new Error(`A kind is named group.name, in letters, digits, _ and -, at most ${MAX_NAME} long: ${unnamed.join(', ')}.`)
     this.#kinds = { ...EARSHOT, ...own } as unknown as Record<string, AnyKind>
+    const names = Object.keys(this.#kinds)
     this.#kinds['log.counts'] = {
       ...this.#kinds['log.counts'],
-      fields: { windowMs: 'number', kinds: { each: { of: Object.keys(this.#kinds), n: 'number' } } },
+      fields: { windowMs: 'number', kinds: { each: { of: names, n: 'number' } } },
     }
+    for (const k of ['log.dropped', 'log.large', 'log.unfit'])
+      this.#kinds[k] = { ...this.#kinds[k], fields: { ...this.#kinds[k].fields, of: names } }
     if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
     this.#groups = options.groups ?? {}
     this.#numbered = this.preset === 'test'
@@ -532,7 +535,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#closeWindow(window, w)
       w = undefined
     }
-    if (!w) this.#windows.set(window, (w = { start: now, n: 0, dropped: 0, cap, of: scrub(k, MAX_NAME) }))
+    if (!w) this.#windows.set(window, (w = { start: now, n: 0, dropped: 0, cap, of: k }))
     if (w.n++ < cap.max) this.#commit(ready)
     else w.dropped++
   }
@@ -644,7 +647,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#away = this.#wasAway = true
       queueMicrotask(() => this.#soon())
     }
-    if (unfit) return this.#add('log.unfit', { of: scrub(k, MAX_NAME) })
+    if (unfit) return this.#add('log.unfit', { of: k })
     if (group === 'off') return
     if (!kept) {
       this.#held.set(k, (this.#held.get(k) ?? 0) + 1)
@@ -652,7 +655,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     }
     const l = levelOf(spec, own)
     const fields = JSON.stringify(own)
-    if (fields.length > MAX_EVENT_CHARS) return this.#add('log.large', { of: scrub(k, MAX_NAME), chars: fields.length })
+    if (fields.length > MAX_EVENT_CHARS) return this.#add('log.large', { of: k, chars: fields.length })
     const line = JSON.stringify({ t: at, s: this.session, n: ++this.#seq, k, l, d: own })
     const event = frozen(JSON.parse(line)) as LogEvent
     if (this.#numbered) this.#orders.set(event, ++this.#g)
@@ -717,6 +720,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#first = this.#g + 1
     const earlier =
       ring === undefined ||
+      (ring !== null && !(Number.isSafeInteger(Number(ring)) && Number(ring) >= 1)) ||
       was > this.#segments ||
       read.includes(undefined) ||
       read.some(text => parseLines(text).some(e => e.s !== this.session))
@@ -835,6 +839,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #tick(): void {
     if (this.#closing) {
       if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.saving || this.#life.ended) return
+      if (this.#share?.retry(Date.now())) return
       if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
         return this.#flush(true)
       return this.#life.end()
@@ -857,7 +862,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     }
     if (!force && !this.#quiet()) return
     const now = Date.now()
-    const changed = this.#openDirty || this.#dirty.size > 0
+    const changed = this.#openDirty || this.#dirty.size > 0 || this.#ringDirty
     const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
     if (!force && !this.#closing && this.#share?.retry(now)) return
@@ -873,12 +878,14 @@ class EventLog<K extends Kinds> implements Log<K> {
     const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)
     const all = [...writes].map(([i, text]) => this.#store.set(`${SEGMENT_KEY}${i}`, text))
     all.push(this.#store.set(ALIVE_KEY, `${this.session}:${now}:${this.#g}`))
-    const ringing = this.#ringDirty && writes.size > 0
+    const retiring = [...writes.keys()].some(i => i >= this.#segments)
+    const ringing = this.#ringDirty && !retiring
     if (ringing) all.push(this.#store.set(RING_KEY, String(this.#segments)))
     void Promise.all(all).then(
       () => {
         this.#writing = false
         if (ringing) this.#ringDirty = false
+        if (retiring && this.#ringDirty) this.#urgent = true
         if (this.#urgent) this.#flush(this.#forcing)
         this.#idle()
         const ms = Date.now() - now

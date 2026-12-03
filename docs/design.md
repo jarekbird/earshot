@@ -948,7 +948,7 @@ One line of JSON for each event:
   so whether an event is a problem is decided in one place. A level is for reading (`earshot-logs --level warn`),
   never for deciding what is kept. A kind marked `detail`, by itself or by its fields, is kept only where its group is
   at `detail`; elsewhere it is counted, and `log.counts` gives the counts every ten minutes, each kind by its whole
-  name, in as many events as their size takes. An app's kinds cannot
+  name, in as many events as their size takes; `log.dropped`, `log.large` and `log.unfit` name a kind whole too. An app's kinds cannot
   start with Earshot's groups (`app.`, `net.`, `glasses.`, `voice.`, `log.`), by the types and when the log is made.
 
 - The app hands the log to its `Glasses`, and the shell over them finds it there: Earshot's events and the app's
@@ -1029,7 +1029,8 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   takes no write, it gives up after two. `app.unclean` looks at the session the alive key names, and at every event
   of it the storage holds, not only those kept in memory.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
-  longer uses.
+  longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
+  tried again by the next launch.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
   thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
   session was last alive.
@@ -1073,7 +1074,8 @@ action on the glasses (E3, E9), a setting on the phone. Both call `log.sharing(o
   it. A `sharing(false)` that waits still keeps its cutoff from its call. A status listener that calls
   `sharing` only queues a call.
 - `end` stops sharing with no forget, logs nothing more, and nothing of the log sends after it. A forget already
-  being saved, or made before `end` and waiting, is still saved.
+  being saved, or made before `end` and waiting, is still saved. A batch on its way is aborted, but an answer the
+  transport already had is still kept, so a batch the relay took is not sent again next launch.
 - A notice is given on a later tick, never inside a call of the log or of the transport, and the changes of one
   moment give one notice. A listener that throws is reported (`serve`) and stops nothing.
 
@@ -1123,14 +1125,15 @@ refused batch.
   for each of the log's writes, which go ahead once that try is over. A state that cannot be read as one, lacks a
   field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or
   is missing while storage holds an earlier launch's events of any age (or could not all be read, or once had more
-  slots than this launch reads), is taken as a
+  slots than this launch reads, or keeps a ring size that is not one), is taken as a
   forget made before this launch: only
   this launch and later ones are sent, and turning off then forgets. Turning off restored at a launch while its join
   is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed
   is something to forget.
 - Turning off while sharing is off waits for the log to load before it decides whether there is anything to
   forget, so a fresh launch that restores "off" forgets nothing. The log's last write at `end` waits for a write of
-  the share state on its way, as its other writes do; only the write as the page goes does not wait.
+  the share state on its way, as its other writes do, and first tries again a join that could not be read or
+  written; only the write as the page goes does not wait.
 - Turning off forgets on the phone. What the relay was sent stays there for its `logDays`; a forget deletes nothing
   on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still

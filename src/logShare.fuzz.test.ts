@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createLog, kind, loadedOf, type Log } from './log.js'
+import { createLog, kind, loadedOf, SEGMENT_CHARS, type Log } from './log.js'
 import { SEND_MS, SHARE_EVERY_MS, type LogTransport } from './logShare.js'
 import type { EvenStorage } from './store.js'
 
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1008, 1009, 1011, 1032, 1043, 1073, 1092, 1094, 1105, 1107, 1301,
-  1330, 1368, 1461, 1597, 2584, 4181, 6765, 10946,
+  1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1002, 1006, 1007, 1009, 1018, 1062, 1083, 1092, 1212, 1330, 1402, 1436,
+  1458, 1597, 2584, 4181, 6765, 10946, 207181245,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -28,10 +28,12 @@ const guessedFrom = (items: ReadonlyMap<string, string>) => {
   return typeof value !== 'string'
 }
 
-const idsIn = (items: ReadonlyMap<string, string>) =>
+const slotsOf = (size = 8_000) => Math.max(2, Math.ceil((size * 240) / SEGMENT_CHARS) + 1)
+
+const idsIn = (items: ReadonlyMap<string, string>, from = 0) =>
   new Set(
     [...items]
-      .filter(([key]) => /^earshot\.log\.\d+$/.test(key))
+      .filter(([key]) => /^earshot\.log\.\d+$/.test(key) && Number(key.slice('earshot.log.'.length)) >= from)
       .flatMap(([, text]) => ((JSON.parse(text) as { value?: string }).value ?? '').split('\n').filter(Boolean))
       .map(line => idOf(JSON.parse(line) as { s: string; n: number })),
   )
@@ -242,12 +244,14 @@ async function run(seed: number): Promise<void> {
 
     const launch = (disk: Disk, shares: boolean, calm = true, fromCrash = false) => {
       const inst = {} as Instance
+      const size = r.pick([800, 1_500, undefined])
       const to = r.next() < 0.8 ? 'relay' : 'other'
       const log = createLog({
         version: '1',
         storage: disk.storage,
         kinds,
         preset: 'development',
+        ...(size === undefined ? {} : { maxEvents: size }),
         ...(shares ? { share: transport(() => inst, to) } : {}),
       })
       Object.assign(inst, {
@@ -269,7 +273,10 @@ async function run(seed: number): Promise<void> {
       })
       instances.push(inst)
       if (fromCrash) inst.knownAt = inst.createdAt
-      else void loadedOf(log).then(() => (inst.knownAt = ++clock))
+      void loadedOf(log).then(() => {
+        if (!fromCrash) inst.knownAt = ++clock
+        for (const id of idsIn(disk.items, slotsOf(size))) lost.add(id)
+      })
       return inst
     }
 
@@ -334,12 +341,23 @@ async function run(seed: number): Promise<void> {
 
     const first = new Map<string, string>()
     const earlier = new Set<string>()
-    if (r.next() < 0.5) {
+    const hidden = new Set<string>()
+    const seeding = r.next()
+    if (seeding < 0.6) {
       const lines = [1, 2].map(n => JSON.stringify({ t: Date.now(), s: 'e'.repeat(16), n, k: 'fuzz.mark', l: 'info', d: { m: 0 }, g: n }))
-      for (const line of lines) earlier.add(idOf(JSON.parse(line) as { s: string; n: number }))
-      first.set('earshot.log.0', JSON.stringify({ earshot: 1, at: Date.now(), value: lines.join('\n') }))
-      first.set(SHARE_KEY, JSON.stringify({ earshot: 1, at: Date.now(), value: JSON.stringify({ sent: {}, forgot: null }) }))
-      steps.push('storage holds two events of an earlier session, never shared')
+      const ids = lines.map(line => idOf(JSON.parse(line) as { s: string; n: number }))
+      const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+      if (seeding < 0.35) {
+        for (const id of ids) earlier.add(id)
+        first.set('earshot.log.0', sealed(lines.join('\n')))
+        first.set(SHARE_KEY, sealed(JSON.stringify({ sent: {}, forgot: null })))
+        steps.push('storage holds two events of an earlier session, never shared')
+      } else {
+        for (const id of ids) hidden.add(id)
+        first.set('earshot.log.5', sealed(lines.join('\n')))
+        first.set('earshot.log.ring', sealed('31'))
+        steps.push('storage holds two events of an earlier session in slot 5 of a ring of 31, and no share state')
+      }
     }
     live = launch(new Disk(first, faults, faulted, r.next), true)
     try {
@@ -482,6 +500,8 @@ async function run(seed: number): Promise<void> {
       }
 
       for (const sent of sends) {
+        const shown = sent.ids.filter(id => hidden.has(id))
+        if (shown.length) fail(`I1: events ${shown.join(', ')} of an earlier session with no share state were sent at step ${sent.step}`)
         if (sent.ended) fail(`I2: launch ${sent.inst.id} sent after its end, at step ${sent.step}`)
         if (!sent.wanted) fail(`I2: launch ${sent.inst.id} sent while sharing was off, at step ${sent.step}`)
       }
@@ -503,7 +523,7 @@ async function run(seed: number): Promise<void> {
             .filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || (s.answer === 413 && s.ids.length === 1)))
             .flatMap(s => s.ids),
         )
-        const missing = [...owed].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
+        const missing = [...owed, ...earlier].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)
           fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)
       }
