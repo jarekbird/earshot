@@ -14,6 +14,7 @@ const options = {
   define: {
     EARSHOT_RELAY: JSON.stringify(relay),
     EARSHOT_TRACE: 'false',
+    EARSHOT_LOGS: JSON.stringify(process.env.EARSHOT_RELAY_KEEPS_LOGS === '1'),
     EARSHOT_CLOUD: JSON.stringify(alerts.host),
     EARSHOT_CLOUD_APP: JSON.stringify(alerts.app),
   },

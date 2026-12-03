@@ -1764,6 +1764,46 @@ describe('sharing the log with the developer', () => {
     c.end()
   })
 
+  it('records a larger ring also when its first read of the ring size failed and it ends at once, so a smaller launch after prunes nothing it holds', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    const full = Array.from({ length: 700 }, (_, i) =>
+      JSON.stringify({ t: Date.now(), s: 'c'.repeat(16), n: i + 1, k: 'sync.pull', l: 'info', d: { n: 1_000 + i }, g: i + 1 }),
+    )
+    storage.items.set('earshot.log.1', sealed(full.join('\n')))
+    storage.items.set('earshot.log.ring', sealed('2'))
+    storage.items.set('earshot.log.share', sealed(JSON.stringify({ sent: {}, forgot: { session: 'b'.repeat(16), n: 0, after: [] } })))
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.ring' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const larger = make({ maxEvents: 500 })
+    await loadedOf(larger)
+    larger.add('sync.pull', { n: 42 })
+    larger.end()
+    await vi.advanceTimersByTimeAsync(20_000)
+    await vi.advanceTimersByTimeAsync(3_000)
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.2' ? false : set(key, value))
+    const smaller = make({ maxEvents: 10 })
+    await loadedOf(smaller)
+    await vi.advanceTimersByTimeAsync(20_000)
+    smaller.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const c = make({ share: transport, maxEvents: 1_500 })
+    await loadedOf(c)
+    void c.sharing(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(pulls()).toContain(42)
+    c.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

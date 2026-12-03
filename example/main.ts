@@ -44,6 +44,7 @@ import {
 } from 'earshot'
 
 declare const EARSHOT_RELAY: string
+declare const EARSHOT_LOGS: boolean
 declare const EARSHOT_TRACE: boolean
 declare const EARSHOT_CLOUD: string
 declare const EARSHOT_CLOUD_APP: string
@@ -110,7 +111,7 @@ const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
 const preset = flags.has('log') ? 'development' : EARSHOT_TRACE && !flags.has('shipped') ? 'test' : 'production'
-const LOGS = (EARSHOT_TRACE && flags.get('logs')) || EARSHOT_RELAY
+const LOGS = EARSHOT_LOGS ? (EARSHOT_TRACE && flags.get('logs')) || EARSHOT_RELAY : ''
 const share: LogTransport | undefined = LOGS ? relayLogs({ host: LOGS, secret: () => secret.value || undefined }) : undefined
 const log = createLog({
   version: 'example',
@@ -159,7 +160,7 @@ const sharer = action({
   say: 'Share logs',
   risk: 'confirm',
   hint: 'Turns sending this app’s log to its developer on or off',
-  blocked: () => (LOGS ? null : 'This build has no relay'),
+  blocked: () => (LOGS ? null : 'This build shares no logs'),
   run: () => {
     sharing.checked = !sharing.checked
     sharing.dispatchEvent(new Event('change'))

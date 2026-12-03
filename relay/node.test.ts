@@ -2,8 +2,21 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, sy
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { serve, settings } from './node.js'
+
+const disk = vi.hoisted(() => ({ full: false }))
+vi.mock('node:fs/promises', async real => {
+  const fs = await real<typeof import('node:fs/promises')>()
+  return {
+    ...fs,
+    writeFile: async (...args: Parameters<typeof fs.writeFile>) => {
+      if (!disk.full) return fs.writeFile(...args)
+      await fs.writeFile(args[0], String(args[1]).slice(0, 10), args[2])
+      throw new Error('The disk is full.')
+    },
+  }
+})
 
 async function running(maxBytes?: number) {
   const sent: string[] = []
@@ -116,6 +129,19 @@ describe('its log store, a folder', () => {
       expect(statSync(join(root, written[0])).mode & 0o777).toBe(0o600)
       expect(statSync(dirname(join(root, written[0]))).mode & 0o777).toBe(0o700)
     }
+  })
+
+  it('leaves no batch under its name, whole or in part, when the write of it failed', async () => {
+    const root = folder()
+    const server = await serve({ ...settings({ EARSHOT_RELAY_LOGS: root }), port: 0, hostname: '127.0.0.1' })
+    onTestFinished(() => void server.close())
+    const at = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    const event = { t: Date.now(), s: 'k3f9', n: 1, k: 'app.boot', l: 'info', d: {} }
+    disk.full = true
+    onTestFinished(() => void (disk.full = false))
+    const answer = await fetch(`${at}/v1/logs/${INSTALL}`, { method: 'POST', body: JSON.stringify({ events: [event] }) })
+    expect(answer.status).toBe(500)
+    expect(readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())).toEqual([])
   })
 
   it('deletes the days before the first it keeps, and nothing else in the folder', async () => {

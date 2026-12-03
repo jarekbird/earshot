@@ -741,7 +741,8 @@ The line, as states:
 - The app lists the relay twice in its whitelist: `https://` for a hold and `wss://` for live speech. The store
   check cannot see a missing `wss://` entry, because the address is made from the host as the app runs.
 - A shipped build of the example takes every host from its build (`EARSHOT_RELAY`); only a trace build, as the
-  simulator tests make, takes its log relay from the page's `logs` flag.
+  simulator tests make, takes its log relay from the page's `logs` flag. It offers to share its log only when built
+  with `EARSHOT_RELAY_KEEPS_LOGS=1`: a relay set up for voice alone answers every batch with 404.
 - The example takes the relay's secret from a field on its phone page only, and says it with its three calls as with live speech. It reads the field at each call and makes a new caller only when the secret differs, so what a caller knows of a refusal (the thirty seconds it holds back) outlasts an edit that changed nothing. What the glasses show is written to the
   console only in the build the simulator tests make, never in the packed one: with live speech a frame holds what
   was said.
@@ -1033,7 +1034,8 @@ phone only when the wearer shares it. Not the web view's either, which may be em
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
   tried again by the next launch. A size that could not be read is read again before the log's next write, which
-  waits for that read, so a launch whose first read failed still records a larger ring. A size that is not a whole
+  waits for that read, and before its last at `end`, so a launch whose first read failed still records a larger
+  ring. A size that is not a whole
   number from 1 to 10,000 is never written over: which slots it named is not known, so every launch after takes earlier launches as possible.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
   thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
@@ -1178,7 +1180,8 @@ lists: no new host.
 - **Where it writes is the host's.** A host gives the relay a log store, `LogStore`: `put(key, body)`,
   `admit(install, bytes, day)` for the day's counts and `prune(keepFrom)`. Both hosts count with the relay's own
   `count`, over a storage of their own: so the caps are one piece of code, and the store only keeps a day's counts
-  whole. The Node server's store is a folder, with the counts in memory (a restart starts the day's counts again);
+  whole. The Node server's store is a folder, each batch written under a passing name and renamed once whole, so
+  `earshot-logs` never reads half of one and a write that failed leaves nothing, with the counts in memory (a restart starts the day's counts again);
   the example's Worker's is an R2 bucket, `LOGS`, and a Durable Object, `LOG_COUNTS`, for the counts, which takes
   one request at a time while it reads and writes them. A Worker with one of the two and not the other makes no
   relay. The two hosts are one server (above), so both take the same settings. Each batch goes to

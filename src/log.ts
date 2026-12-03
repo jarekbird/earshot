@@ -604,6 +604,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       )
       .finally(() => {
         this.#ringReading = false
+        if (this.#closing && !this.#life.ended) this.#tick()
         this.#idle()
       })
   }
@@ -865,6 +866,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   #tick(): void {
     if (this.#closing) {
       if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.busy || this.#life.ended) return
+      if (this.#ringReading) return
+      if (this.#ringUnknown && Date.now() - this.#ringTried >= RETRY_MS) return this.#readRing(Date.now())
       if (this.#share?.retry(Date.now())) return
       if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
         return this.#flush(true)

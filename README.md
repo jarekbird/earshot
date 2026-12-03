@@ -53,7 +53,7 @@ npm run sim    # in a second terminal: Even's simulator, on that address
 - To try a voice command with no service at all, give the page the words it should hear: open `http://127.0.0.1:5173/#say=open voice|go back` in the simulator, hold, make any sound and let go. Each hold hears the next of those lines.
 - `main.ts` is the app: its actions, its screens and what it does with the words. `app.json` is what the Even Hub reads; give it your own `package_id` and `name`. `package.json` has the version, which the build writes into the app.
 - `npm run typecheck` checks the types, `npm run check` runs the store check below on what was built, and `npm run pack` makes the package for the Even Hub in `build/`, which Even's own `evenhub` command then creates the app from or uploads.
-- For voice from a real service, run the relay below and build with its address: `EARSHOT_RELAY=https://relay.example.com npm run build`. `worker.ts` and `wrangler.toml` are that relay as a Cloudflare Worker.
+- For voice from a real service, run the relay below and build with its address: `EARSHOT_RELAY=https://relay.example.com npm run build`, and add `EARSHOT_RELAY_KEEPS_LOGS=1` when that relay keeps logs, so the example offers to share its log there. `worker.ts` and `wrangler.toml` are that relay as a Cloudflare Worker.
 - For alerts, build with the address of the alerts service and your app's id there: `EARSHOT_CLOUD=https://alerts.example.com EARSHOT_CLOUD_APP=app_... npm run build`. The home screen then has an Alerts action. To try its screen with no service, open `http://127.0.0.1:5173/#alerts=waiting|paired`: each check of the code gets the next of those states, and the last one for good.
 
 ## Actions

@@ -187,6 +187,7 @@ async function run(seed: number): Promise<void> {
     const breaks: number[] = []
     const instances: Instance[] = []
     const lost = new Set<string>()
+    const marked = new Set<string>()
     let healing = false
     const faults: Faults = { failReads: 0, refuseWrites: 0, throwWrites: 0, delay: 0 }
     const page = new FakePage()
@@ -398,6 +399,9 @@ async function run(seed: number): Promise<void> {
           markers.push({ m, at: ++clock })
           live.log.add('fuzz.mark', { m })
           steps.push(`mark ${m}`)
+          const kept = live.log.entries().at(-1)
+          if (kept?.k !== 'fuzz.mark' || kept.d.m !== m) fail(`the log did not keep marker ${m} as it was logged`)
+          else marked.add(idOf(kept))
         } else if (roll < 30) {
           steps.push('sharing(true)')
           share(live, true)
@@ -530,7 +534,8 @@ async function run(seed: number): Promise<void> {
         for (const again of sends.slice(i + 1)) {
           const handoff = kept && again.inst !== first.inst
           if (again.to !== first.to || (!handoff && again.at < first.answeredAt)) continue
-          if (breaks.some(at => at > Math.min(first.answeredAt, again.at) && at < again.at)) continue
+          const from = handoff ? first.at : first.answeredAt
+          if (breaks.some(at => at > from && at < again.at)) continue
           const twice = again.ids.filter(id => first.ids.includes(id))
           if (twice.length)
             fail(`I3: events ${twice.join(', ')} ${first.to} took at step ${first.step} were sent to it again at step ${again.step}`)
@@ -544,7 +549,7 @@ async function run(seed: number): Promise<void> {
             .filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || (s.answer === 413 && s.ids.length === 1)))
             .flatMap(s => s.ids),
         )
-        const missing = [...owed, ...earlier].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
+        const missing = [...new Set([...owed, ...marked, ...earlier])].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)
           fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)
       }

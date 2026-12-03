@@ -1,4 +1,5 @@
-import { lstat, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer, STATUS_CODES, type IncomingMessage, type Server } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { Readable, type Duplex } from 'node:stream'
@@ -49,7 +50,14 @@ function folderLogs(folder: string): LogStore {
       }
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
       if ((await realpath(dirname(file))) !== join(await realpath(root), dirname(key))) throw new Error('The log folder holds a link.')
-      await writeFile(file, body, { flag: 'wx', mode: 0o600 })
+      const part = `${file}.${randomUUID()}.part`
+      try {
+        await writeFile(part, body, { flag: 'wx', mode: 0o600 })
+        await rename(part, file)
+      } catch (error) {
+        await rm(part, { force: true })
+        throw error
+      }
     },
     admit(install, bytes, day) {
       const admission = counting.then(() => count(storage, install, bytes, day))
