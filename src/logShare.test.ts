@@ -1804,6 +1804,66 @@ describe('sharing the log with the developer', () => {
     c.end()
   })
 
+  it('writes no slot past the ring it found in use while it cannot read the ring size, so a smaller launch after prunes nothing it holds', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    const full = Array.from({ length: 700 }, (_, i) =>
+      JSON.stringify({ t: Date.now(), s: 'c'.repeat(16), n: i + 1, k: 'sync.pull', l: 'info', d: { n: 1_000 + i }, g: i + 1 }),
+    )
+    storage.items.set('earshot.log.1', sealed(full.join('\n')))
+    storage.items.set('earshot.log.ring', sealed('2'))
+    storage.items.set('earshot.log.share', sealed(JSON.stringify({ sent: {}, forgot: { session: 'b'.repeat(16), n: 0, after: [] } })))
+    const get = storage.getLocalStorage
+    let failed = false
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.ring' && !failed) throw new Error('busy')
+      return get(key)
+    }
+    const larger = make({ maxEvents: 500 })
+    await loadedOf(larger)
+    larger.add('sync.pull', { n: 42 })
+    larger.end()
+    await vi.advanceTimersByTimeAsync(20_000)
+    failed = true
+    await vi.advanceTimersByTimeAsync(3_000)
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.2' ? false : set(key, value))
+    const smaller = make({ maxEvents: 10 })
+    await loadedOf(smaller)
+    await vi.advanceTimersByTimeAsync(20_000)
+    smaller.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    storage.setLocalStorage = set
+    const { transport, pulls } = relay()
+    const c = make({ share: transport, maxEvents: 1_500 })
+    await loadedOf(c)
+    void c.sharing(true)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(pulls()).toContain(42)
+    c.end()
+  })
+
+  it('writes nothing once it has ended and the next log on its storage has loaded, also as the page goes', async () => {
+    let busy = false
+    const a = make()
+    quietWhen(a, () => !busy)
+    await loadedOf(a)
+    await vi.advanceTimersByTimeAsync(6_000)
+    const old = a.entries().at(-1)!.s
+    busy = true
+    a.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    const b = make()
+    await loadedOf(b)
+    const set = storage.setLocalStorage
+    const written: string[] = []
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.alive' && written.push(value), set(key, value))
+    await vi.advanceTimersByTimeAsync(31_000)
+    page.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(written.filter(value => value.includes(old))).toEqual([])
+    b.end()
+  })
+
   it('never sends from a test build', async () => {
     const { transport, sent } = relay()
     vi.spyOn(console, 'info').mockImplementation(() => {})

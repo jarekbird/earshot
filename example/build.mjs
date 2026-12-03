@@ -6,6 +6,7 @@ import { cloud, relayAddress } from './address.mjs'
 const here = (...path) => join(import.meta.dirname, ...path)
 const relay = relayAddress(process.env.EARSHOT_RELAY)
 const alerts = cloud(process.env.EARSHOT_CLOUD, process.env.EARSHOT_CLOUD_APP)
+const keepsLogs = Boolean(relay) && process.env.EARSHOT_RELAY_KEEPS_LOGS === '1'
 const options = {
   entryPoints: [here('main.ts')],
   bundle: true,
@@ -14,7 +15,7 @@ const options = {
   define: {
     EARSHOT_RELAY: JSON.stringify(relay),
     EARSHOT_TRACE: 'false',
-    EARSHOT_LOGS: JSON.stringify(process.env.EARSHOT_RELAY_KEEPS_LOGS === '1'),
+    EARSHOT_LOGS: JSON.stringify(keepsLogs),
     EARSHOT_CLOUD: JSON.stringify(alerts.host),
     EARSHOT_CLOUD_APP: JSON.stringify(alerts.app),
   },
@@ -31,7 +32,11 @@ const reached = [
   ...(relay
     ? [
         {
-          says: "Sends your voice commands, and what the Listen screen hears, to this app's server, which turns them into words and actions.",
+          says: `Sends your voice commands, and what the Listen screen hears, to this app's server, which turns them into words and actions.${
+            keepsLogs
+              ? " When you turn on log sharing, it also sends this app's log there: counts, timings and outcomes, never what you see or say. The server keeps it for 30 days, and turning sharing off deletes nothing it has."
+              : ''
+          }`,
           hosts: [new URL(relay).origin, new URL(relay).origin.replace(/^http/, 'ws')],
         },
       ]

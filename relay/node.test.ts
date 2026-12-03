@@ -144,6 +144,16 @@ describe('its log store, a folder', () => {
     expect(readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())).toEqual([])
   })
 
+  it('keeps the first batch under a name two batches were given, and refuses the second', async () => {
+    const root = folder()
+    const logs = settings({ EARSHOT_RELAY_LOGS: root }).logs!
+    const key = `d/2026-12-02/${INSTALL}/120000000-0123abcd.jsonl`
+    await logs.put(key, 'first\n')
+    await expect(logs.put(key, 'second\n')).rejects.toThrow()
+    expect(readFileSync(join(root, key), 'utf8')).toBe('first\n')
+    expect(readdirSync(root, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile())).toHaveLength(1)
+  })
+
   it('deletes the days before the first it keeps, and nothing else in the folder', async () => {
     const root = folder()
     for (const day of ['2026-10-31', '2026-11-02', '2026-11-03', '2026-12-02']) {

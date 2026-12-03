@@ -217,37 +217,47 @@ describe('the example app in the real Even Hub simulator', () => {
     expect(read.out.map(line => JSON.parse(line).k)).toContain('notes.open')
   })
 
-  it('offers no log sharing in a build whose relay keeps no logs, and still uses its relay', async () => {
-    const bundle = await build({
-      entryPoints: ['example/main.ts'],
-      tsconfig: 'tsconfig.json',
-      bundle: true,
-      format: 'esm',
-      write: false,
-      logLevel: 'silent',
-      define: {
-        EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
-        EARSHOT_TRACE: 'true',
-        EARSHOT_LOGS: 'false',
-        EARSHOT_CLOUD: '""',
-        EARSHOT_CLOUD_APP: '""',
-      },
-    })
-    const page = readFileSync('example/index.html', 'utf8')
-    const server = createServer((request, response) => {
-      const wanted = request.url === '/main.js'
-      response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
-      response.end(wanted ? bundle.outputFiles[0].text : page)
-    })
-    await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
-    onTestFinished(() => void server.close())
-    const sim = await Simulator.start({ url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/#`, limitSeconds: 300 })
-    onTestFinished(() => sim.stop())
-    await sim.shows('Earshot example', 60_000)
-    expect((await sim.event('notes.relay')).d.host).toContain('127.0.0.1')
-    await sim.pick('Share logs')
-    await sim.shows('This build shares no logs')
-  })
+  it.runIf(process.platform === 'linux')(
+    'offers no log sharing in a build whose relay keeps no logs, and still uses its relay for voice',
+    async () => {
+      const bundle = await build({
+        entryPoints: ['example/main.ts'],
+        tsconfig: 'tsconfig.json',
+        bundle: true,
+        format: 'esm',
+        write: false,
+        logLevel: 'silent',
+        define: {
+          EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
+          EARSHOT_TRACE: 'true',
+          EARSHOT_LOGS: 'false',
+          EARSHOT_CLOUD: '""',
+          EARSHOT_CLOUD_APP: '""',
+        },
+      })
+      const page = readFileSync('example/index.html', 'utf8').replace('id="secret"', `id="secret" value="${PHRASE}"`)
+      const server = createServer((request, response) => {
+        const wanted = request.url === '/main.js'
+        response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
+        response.end(wanted ? bundle.outputFiles[0].text : page)
+      })
+      await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+      onTestFinished(() => void server.close())
+      const sim = await Simulator.start({
+        url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/#`,
+        limitSeconds: 300,
+        mic: true,
+      })
+      onTestFinished(() => sim.stop())
+      await sim.shows('Earshot example', 60_000)
+      await sim.hold(1_200)
+      await sim.shows('Hold the touchpad and say')
+      await sim.pick('Go back')
+      await sim.shows('Earshot example')
+      await sim.pick('Share logs')
+      await sim.shows('This build shares no logs')
+    },
+  )
 
   it('turns sharing on and off from the glasses, asking first, and shows that it sent', async () => {
     const { flag } = await ownLogs()

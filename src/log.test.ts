@@ -501,6 +501,25 @@ describe('how much', () => {
     log.end()
   })
 
+  it('remembers the last value of a thousand keys at most, the oldest let go first', () => {
+    const log = make({ maxEvents: 5_000 })
+    for (let i = 0; i <= 1_000; i++) log.changed(`interval ${i}`, 'sync.state', { on: true })
+    log.changed('interval 0', 'sync.state', { on: true })
+    log.changed('interval 1000', 'sync.state', { on: true })
+    expect(log.entries().filter(e => e.k === 'sync.state')).toHaveLength(1_002)
+    log.end()
+  })
+
+  it('remembers no value it could not log, so the same one too large is said again', () => {
+    const own = { 'sync.blob': kind({ level: 'info', fields: { xs: { each: 'number' } } }) }
+    const log = createLog({ version: '1', storage: null, preset: 'development', kinds: own })
+    const xs = Array.from({ length: 2_000 }, (_, i) => i)
+    log.changed('blob', 'sync.blob', { xs })
+    log.changed('blob', 'sync.blob', { xs })
+    expect(log.entries().filter(e => e.k === 'log.large')).toHaveLength(2)
+    log.end()
+  })
+
   it('keeps no more events and no older ones than it was told', async () => {
     const log = make({ maxEvents: 10, maxDays: 1 })
     await loadedOf(log)

@@ -327,11 +327,11 @@ const MAX_NAME = 64
 export const LOG_TAG = '[earshot log]'
 export const SEGMENT_CHARS = 64_000
 const MAX_EVENT_CHARS = 4_000
+const MAX_CHANGED = 1_000
 const QUIET_CHECK_MS = 100
 const CLOSING_TRIES = 2
 const LAUNCH_GAP = 2 ** 32
 const MAX_RING = 10_000
-const RETRY_MS = 5_000
 
 const ringSize = (ring: unknown): number | null =>
   typeof ring === 'string' && /^[1-9]\d{0,4}$/.test(ring) && Number(ring) <= MAX_RING ? Number(ring) : null
@@ -485,8 +485,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   #share: LogShare | null = null
   #forcing = false
   #ringUnknown = false
-  #ringReading = false
-  #ringTried = -Infinity
+  #over = false
+  #inUse = 2
   readonly #using = { calls: 0, settled: () => this.#idle() }
   #finished = () => {}
   #after: Promise<void> = Promise.resolve()
@@ -551,8 +551,11 @@ class EventLog<K extends Kinds> implements Log<K> {
   changed<N extends Name<K>>(key: string, k: N, d: Fields<K, N>): void {
     const ready = this.#prepare(k, d as Record<string, unknown>)
     const value = JSON.stringify(ready.own)
-    if (this.#last.get(`${k}|${key}`) === value) return
-    this.#last.set(`${k}|${key}`, value)
+    const at = `${k}|${key}`
+    if (this.#last.get(at) === value) return
+    this.#last.delete(at)
+    if (!ready.unfit && value.length <= MAX_EVENT_CHARS) this.#last.set(at, value)
+    if (this.#last.size > MAX_CHANGED) this.#last.delete(this.#last.keys().next().value!)
     this.#commit(ready)
   }
 
@@ -582,8 +585,13 @@ class EventLog<K extends Kinds> implements Log<K> {
   #follow(storage: object): void {
     const before = users.get(storage)
     if (before?.ended()) this.#after = before.done
-    users.set(storage, { ended: () => this.#closed, done: new Promise<void>(done => (this.#finished = done)) })
+    const done = new Promise<void>(finish => (this.#finished = () => ((this.#over = true), finish())))
+    users.set(storage, { ended: () => this.#closed, done })
     this.#life.own(() => this.#idle())
+  }
+
+  #wrap(): number {
+    return this.#ringUnknown ? this.#inUse : this.#segments
   }
 
   #ringFrom(ring: string | null | undefined): void {
@@ -591,22 +599,6 @@ class EventLog<K extends Kinds> implements Log<K> {
     for (let i = this.#segments; i < (was ?? 0); i++) this.#dirty.set(i, '')
     this.#ringDirty = was !== null ? was !== this.#segments : ring === null
     this.#ringUnknown = ring === undefined
-  }
-
-  #readRing(now: number): void {
-    this.#ringTried = now
-    this.#ringReading = true
-    this.#store
-      .get(RING_KEY)
-      .then(
-        ring => this.#ringFrom(ring),
-        () => {},
-      )
-      .finally(() => {
-        this.#ringReading = false
-        if (this.#closing && !this.#life.ended) this.#tick()
-        this.#idle()
-      })
   }
 
   #idle(): void {
@@ -703,7 +695,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #append(line: string): void {
     if (this.#lines.length && this.#chars + line.length + 1 > SEGMENT_CHARS) {
       this.#dirty.set(this.#open, this.#lines.join('\n'))
-      this.#open = (this.#open + 1) % this.#segments
+      this.#open = (this.#open + 1) % this.#wrap()
       this.#lines = []
       this.#chars = 0
     }
@@ -752,6 +744,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
     if (shared !== undefined) this.#share?.boot(shared, unseen ? null : new Set(segments.flat().map(e => e.s)), earlier)
+    const used = read.reduce((last, text, i) => (text ? i + 1 : last), 0)
+    this.#inUse = used ? Math.min(this.#segments, Math.max(2, used)) : this.#segments
     let open = -1
     let newest = -Infinity
     segments.forEach((events, i) => {
@@ -761,7 +755,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     await this.#boot(segments.flat(), alive)
     if (open >= 0) {
       const text = texts[open] ?? ''
-      this.#open = text.length < SEGMENT_CHARS ? open : (open + 1) % this.#segments
+      this.#open = text.length < SEGMENT_CHARS ? open : (open + 1) % this.#wrap()
       this.#lines = this.#open === open ? text.split('\n').filter(Boolean) : []
       this.#chars = this.#lines.reduce((n, line) => n + line.length + 1, 0)
       this.#dirty.delete(this.#open)
@@ -866,8 +860,6 @@ class EventLog<K extends Kinds> implements Log<K> {
   #tick(): void {
     if (this.#closing) {
       if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.busy || this.#life.ended) return
-      if (this.#ringReading) return
-      if (this.#ringUnknown && Date.now() - this.#ringTried >= RETRY_MS) return this.#readRing(Date.now())
       if (this.#share?.retry(Date.now())) return
       if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
         return this.#flush(true)
@@ -884,7 +876,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #flush(force: boolean): void {
-    if (this.preset === 'test' || !this.#ready) return
+    if (this.preset === 'test' || !this.#ready || this.#over) return
     if (this.#writing) {
       if (force) this.#urgent = true
       return
@@ -894,8 +886,6 @@ class EventLog<K extends Kinds> implements Log<K> {
     const changed = this.#openDirty || this.#dirty.size > 0 || this.#ringDirty
     const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
-    if (!force && this.#ringUnknown && !this.#ringReading && now - this.#ringTried >= RETRY_MS) this.#readRing(now)
-    if (!force && this.#ringReading) return
     if (!force && !this.#closing && this.#share?.retry(now)) return
     if (!force && this.#share?.saving) return
     const writes = new Map(changed && due ? this.#dirty : [])

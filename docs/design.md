@@ -1001,7 +1001,9 @@ is kept as `code`; any other answer by its kind alone, and a throw as `threw`, n
 - `log.capped(key, { max, windowMs }, kind, d)` logs at most `max` events of one key in a window, and then one
   `log.dropped` with how many it left out.
 - `log.changed(key, kind, d)` logs only when `d` differs from the last one logged for the key: a state, a count, a
-  failure that repeats. A first value is logged, each change after it, and nothing while it holds.
+  failure that repeats. A first value is logged, each change after it, and nothing while it holds. It remembers
+  the last value of a thousand keys at most, the oldest let go first, and only a value it logged, so a key it let go
+  of, or a value too large to log, is said again.
 - The log keeps 8,000 events or 3 days, whichever ends first, in memory. Its storage holds about 240 characters an
   event on average (about 1.9 MB for 8,000), so a launch after one with wider events finds fewer. Idle, an app logs a few events an hour,
   and an hour on the glasses about a thousand, so three days of two hours each fit. More detail keeps fewer days, and
@@ -1033,9 +1035,9 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   of it the storage holds, not only those kept in memory.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
-  tried again by the next launch. A size that could not be read is read again before the log's next write, which
-  waits for that read, and before its last at `end`, so a launch whose first read failed still records a larger
-  ring. A size that is not a whole
+  tried again by the next launch. A launch that could not read the size writes only within the slots it found in
+  use (two at least, all of its own on empty storage) and records no size, so it never writes past a ring it does
+  not know. A size that is not a whole
   number from 1 to 10,000 is never written over: which slots it named is not known, so every launch after takes earlier launches as possible.
 - **Alive.** A small key, `earshot.log.alive`, holds the session and the time, written with each write and every
   thirty seconds while the glasses are quiet, so a boot after a crash or a kill logs `app.unclean` with when the last
@@ -1110,7 +1112,8 @@ refused batch.
   that destination would never take. Events go out in order, one batch at a time, and that number moves only over a
   run of settled events, so an event the relay asked for again is sent again, a clock set back sends nothing twice,
   and a new destination is sent what an earlier one could not take. The launch keeps what it knows in memory too,
-  so a save that failed never sends a batch twice within it. A crash, or an end whose saves the storage would not
+  so a save that failed never sends a batch twice within it. An event the launch let go of for its size is settled
+  for a destination it sends past: a larger log that finds it again in storage does not send it. A crash, or an end whose saves the storage would not
   take, between a batch and its saved number sends that batch again in a later launch; so does a launch whose reads
   of the segment, the alive key and the share state failed at once, since it cannot know which numbers went and
   sends again rather than lose. Sharing is at least once across launches, and `earshot-logs` drops the copies by
@@ -1149,7 +1152,8 @@ refused batch.
   on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still
   writes its last, touches the storage only once that one is done, so neither its segments nor a forget it saves are
-  written over by the older one. A log dropped without `end` is a page that crashed: the next does not wait for it.
+  written over by the older one. A log that is done writes nothing more, also as the page goes. A log dropped
+  without `end` is a page that crashed: the next does not wait for it.
 - An event in a segment that could not be read while a later one went to the same destination is not sent when it
   is read again: a destination's number has passed it. That loses an event; it never sends one twice or after a
   forget.
@@ -1180,8 +1184,9 @@ lists: no new host.
 - **Where it writes is the host's.** A host gives the relay a log store, `LogStore`: `put(key, body)`,
   `admit(install, bytes, day)` for the day's counts and `prune(keepFrom)`. Both hosts count with the relay's own
   `count`, over a storage of their own: so the caps are one piece of code, and the store only keeps a day's counts
-  whole. The Node server's store is a folder, each batch written under a passing name and renamed once whole, so
-  `earshot-logs` never reads half of one and a write that failed leaves nothing, with the counts in memory (a restart starts the day's counts again);
+  whole. The Node server's store is a folder, each batch written under a passing name and linked to its own once
+  whole, so `earshot-logs` never reads half of one, a write that failed leaves nothing, and no batch replaces one
+  already kept, with the counts in memory (a restart starts the day's counts again);
   the example's Worker's is an R2 bucket, `LOGS`, and a Durable Object, `LOG_COUNTS`, for the counts, which takes
   one request at a time while it reads and writes them. A Worker with one of the two and not the other makes no
   relay. The two hosts are one server (above), so both take the same settings. Each batch goes to

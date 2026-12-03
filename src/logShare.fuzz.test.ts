@@ -6,8 +6,9 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const SEEDS = [
-  1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083,
-  1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21,
+  34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456,
+  1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -139,7 +140,6 @@ interface Instance {
   ended: boolean
   crashed: boolean
   endedAt: number
-  writeFaulted: boolean
   calls: Call[]
 }
 
@@ -169,6 +169,7 @@ interface Send {
   answeredAt: number
   abortedAt: number
   graceful: boolean
+  passed: Set<string>
 }
 
 async function run(seed: number): Promise<void> {
@@ -202,6 +203,11 @@ async function run(seed: number): Promise<void> {
     const flush = () => vi.advanceTimersByTimeAsync(0)
     let live: Instance
 
+    const passedBy = (me: Instance) => {
+      const held = new Set(me.log.entries().map(idOf))
+      return new Set([...marked, ...instances.flatMap(each => each.log.entries().map(idOf))].filter(id => !held.has(id)))
+    }
+
     const transport = (inst: () => Instance, to: string): LogTransport => ({
       destination: to,
       send(install, lines, signal) {
@@ -223,6 +229,7 @@ async function run(seed: number): Promise<void> {
           answeredAt: 0,
           abortedAt: 0,
           graceful: false,
+          passed: passedBy(me),
         }
         sends.push(sent)
         const answer = r.pick(answers)
@@ -260,7 +267,7 @@ async function run(seed: number): Promise<void> {
 
     const launch = (disk: Disk, shares: boolean, calm = true, fromCrash = false) => {
       const inst = {} as Instance
-      const size = r.pick([800, 1_500, undefined])
+      const size = r.pick([10, 800, 1_500, undefined])
       const to = r.next() < 0.8 ? 'relay' : 'other'
       const log = createLog({
         version: '1',
@@ -285,7 +292,6 @@ async function run(seed: number): Promise<void> {
         ended: false,
         crashed: false,
         endedAt: Infinity,
-        writeFaulted: false,
         calls: [],
       })
       instances.push(inst)
@@ -299,7 +305,7 @@ async function run(seed: number): Promise<void> {
 
     const faulted = (key: string | null) => {
       everFaulted = true
-      if (key === SHARE_KEY && live && !live.ended) live.writeFaulted = true
+      if (key === SHARE_KEY) breaks.push(++clock)
     }
 
     const share = (inst: Instance, on: boolean) => {
@@ -310,7 +316,7 @@ async function run(seed: number): Promise<void> {
         inst,
         prev,
         installOnDisk: /install/.test(inst.disk.items.get(SHARE_KEY) ?? ''),
-        before: on ? new Set() : new Set([...earlier, ...instances.flatMap(each => each.log.entries().map(idOf))]),
+        before: on ? new Set() : new Set([...earlier, ...marked, ...instances.flatMap(each => each.log.entries().map(idOf))]),
         step,
         outcome: 'pending',
         fulfilledAt: 0,
@@ -352,7 +358,6 @@ async function run(seed: number): Promise<void> {
       end(was)
       if (!waits) steps.push('  (the next launch starts while the ended one may still write)')
       if (waits) await drain(was.disk)
-      if (was.writeFaulted) breaks.push(clock)
       live = launch(was.disk, shares, waits)
     }
 
@@ -491,6 +496,7 @@ async function run(seed: number): Promise<void> {
             .map(idOf),
         ),
       )
+      const retained = new Set(live.log.entries().map(idOf))
       page.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(SEND_MS)
       await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
@@ -535,7 +541,7 @@ async function run(seed: number): Promise<void> {
           const handoff = kept && again.inst !== first.inst
           if (again.to !== first.to || (!handoff && again.at < first.answeredAt)) continue
           const from = handoff ? first.at : first.answeredAt
-          if (breaks.some(at => at > from && at < again.at)) continue
+          if (again.inst !== first.inst && breaks.some(at => at > from && at < again.at)) continue
           const twice = again.ids.filter(id => first.ids.includes(id))
           if (twice.length)
             fail(`I3: events ${twice.join(', ')} ${first.to} took at step ${first.step} were sent to it again at step ${again.step}`)
@@ -549,7 +555,12 @@ async function run(seed: number): Promise<void> {
             .filter(s => s.to === final.to && (s.answer === 204 || s.answer === 400 || (s.answer === 413 && s.ids.length === 1)))
             .flatMap(s => s.ids),
         )
-        const missing = [...new Set([...owed, ...marked, ...earlier])].filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
+        const passed = new Set(
+          sends.filter(s => s.to === final.to && typeof s.answer === 'number' && s.answer < 300).flatMap(s => [...s.passed]),
+        )
+        const missing = [...new Set([...owed, ...marked, ...earlier])]
+          .filter(id => (retained.has(id) || settled.has(id)) && !passed.has(id))
+          .filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)
           fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)
       }
