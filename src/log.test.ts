@@ -1069,6 +1069,20 @@ describe('kept across launches', () => {
     expect(() => make({ maxEvents: 2_666_401 })).toThrow(RangeError)
   })
 
+  it.each([NaN, 0, -1, 1.5, Infinity])(
+    'is refused a maxEvents of %s, and leaves the ring size kept on the phone alone',
+    async maxEvents => {
+      await store.set('earshot.log.ring', '5')
+      expect(() => make({ maxEvents })).toThrow(RangeError)
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(await store.get('earshot.log.ring')).toBe('5')
+    },
+  )
+
+  it.each([NaN, 0, -1, Infinity])('is refused a maxDays of %s', maxDays => {
+    expect(() => make({ maxDays })).toThrow(RangeError)
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

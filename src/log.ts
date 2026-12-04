@@ -459,6 +459,12 @@ const most = (values: Iterable<number>, from: number): number => {
   return top
 }
 
+interface Stored {
+  top: number
+  newest?: LogEvent
+  lifecycle: LogEvent[]
+}
+
 const orderOf = (e: LogEvent): number => {
   const g = (e as { g?: unknown }).g
   return isOrder(g) ? g : 0
@@ -595,7 +601,11 @@ class EventLog<K extends Kinds> implements Log<K> {
         : memoryPlace(),
     ])
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
-    this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
+    if (!Number.isSafeInteger(this.#maxEvents) || this.#maxEvents < 1)
+      throw new RangeError('maxEvents is a whole number of events, 1 or more.')
+    const days = options.maxDays ?? MAX_DAYS
+    if (!Number.isFinite(days) || days <= 0) throw new RangeError('maxDays is a number of days above 0.')
+    this.#maxMs = days * DAY_MS
     this.#console = line => console.info(line)
     this.#segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
     if (this.#segments > MAX_RING) throw new RangeError(`maxEvents is too many to keep: its ring would need over ${MAX_RING} slots.`)
@@ -890,20 +900,22 @@ class EventLog<K extends Kinds> implements Log<K> {
     const sized = ringSize(ring) !== null
     const was = ringSize(ring) ?? 0
     this.#ringFrom(ring)
-    const retired = (
-      await inTurn(
-        Array.from(
-          { length: Math.max(0, was - this.#segments) },
-          (_, i) => () => this.#store.get(`${SEGMENT_KEY}${this.#segments + i}`).catch(() => undefined),
-        ),
-      )
-    ).flatMap(text => parseLines(text))
     const valid = (e: LogEvent) => {
       const spec = Object.hasOwn(this.#kinds, e.k) ? this.#kinds[e.k] : undefined
       return !!spec && whole(project(e.d, spec.fields) as Record<string, unknown>, spec.fields)
     }
-    const lines = [...read.flatMap(text => parseLines(text)), ...retired]
-    const stored = lines.filter(valid)
+    const stored: Stored = { top: 0, lifecycle: [] }
+    const take = (text: string | null | undefined) => {
+      for (const e of parseLines(text)) {
+        stored.top = Math.max(stored.top, orderOf(e))
+        if (!valid(e)) continue
+        const newest = stored.newest
+        if (e.s !== this.session && (!newest || (orderOf(e) - orderOf(newest) || e.t - newest.t) > 0)) stored.newest = e
+        if (LIFECYCLE.includes(e.k)) stored.lifecycle.push(e)
+      }
+    }
+    for (const text of read) take(text)
+    for (let i = this.#segments; i < was; i++) take(await this.#store.get(`${SEGMENT_KEY}${i}`).catch(() => undefined))
     const cutoff = Date.now() - this.#maxMs
     const texts = read.map((text, i) => {
       if (!text) return text
@@ -926,7 +938,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     })
     const segments = texts.map(parseLines)
     const aliveG = Number((alive ?? '').split(':')[2])
-    this.#g = most([...segments.flat(), ...lines].map(orderOf), most(sentOrders(shared ?? null), isOrder(aliveG) ? aliveG : 0)) + LAUNCH_GAP
+    this.#g =
+      most(segments.flat().map(orderOf), most(sentOrders(shared ?? null), Math.max(stored.top, isOrder(aliveG) ? aliveG : 0))) + LAUNCH_GAP
     this.#first = this.#g + 1
     const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
@@ -959,7 +972,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#idle()
   }
 
-  async #boot(kept: LogEvent[], alive: string | null, lines: readonly LogEvent[] = []): Promise<void> {
+  async #boot(kept: LogEvent[], alive: string | null, stored: Stored = { top: 0, lifecycle: [] }): Promise<void> {
     const cutoff = Date.now() - this.#maxMs
     const seen = new Set<string>()
     const all = kept.filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e))).sort(byTime)
@@ -973,10 +986,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
     const [aliveSession, aliveAt] = (alive ?? '').split(':')
     const named = SESSION.test(aliveSession ?? '') && aliveSession !== this.session
-    const newest = lines
-      .filter(e => e.s !== this.session)
-      .reduce<LogEvent | undefined>((a, e) => (!a || (orderOf(e) - orderOf(a) || e.t - a.t) > 0 ? e : a), undefined)
-    const session = named && aliveSession ? aliveSession : newest?.s
+    const session = named && aliveSession ? aliveSession : stored.newest?.s
     const cleanly = (events: readonly LogEvent[]) => {
       const state = events
         .filter(e => e.s === session)
@@ -984,7 +994,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         .findLast(e => LIFECYCLE.includes(e.k))
       return state !== undefined && CLEAN_ENDS.includes(state.k)
     }
-    if (session && !cleanly(lines)) {
+    if (session && !cleanly(stored.lifecycle)) {
       const ago = session === aliveSession && Number(aliveAt) > 0 ? Math.round((Date.now() - Number(aliveAt)) / 60_000) : NaN
       this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }

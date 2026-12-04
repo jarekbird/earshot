@@ -531,7 +531,7 @@ async function run(seed: number): Promise<void> {
         await vi.advanceTimersByTimeAsync(SEND_MS)
       }
       const turnedOn = (inst: Instance) => inst.shares && inst.calls.some(call => call.on)
-      const afterOff = (inst: Instance) => calls.some(call => !call.on && call.inst.shares && call.at < inst.createdAt)
+      const afterOff = (inst: Instance) => calls.some(call => !call.on && mayForget(call) && call.at < inst.createdAt)
       const afterGuess = (inst: Instance) => instances.some(each => each.guessed && each.createdAt <= inst.createdAt)
       const savedOn = (inst: Instance) => inst.disk.joined.has(inst.session) || sends.some(sent => sent.inst === inst)
       const owes = (id: string) => {

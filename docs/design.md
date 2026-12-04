@@ -1203,7 +1203,7 @@ refused batch.
   take, between a batch and its saved number sends that batch again in a later launch; so does a launch whose reads
   of the segment, the alive key and the share state failed at once, since it cannot know which numbers went and
   sends again rather than lose. Sharing is at least once across launches, and `earshot-logs` drops the copies by
-  `s:n`. An order number read back is taken only as a whole number from 0 to 2^52, so counting on from it always
+  install and `s:n`. An order number read back is taken only as a whole number from 0 to 2^52, so counting on from it always
   counts. Each launch adds 2^32, so that bound is a million launches away; a number past it only comes from damaged
   storage: in the share state it makes the state guessed (a forget that lets no launch through); in a segment's line
   or the alive key it is read as 0, so that event is never sent and counting goes on from the others.
