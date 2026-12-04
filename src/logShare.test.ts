@@ -2436,6 +2436,48 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('as the page goes while it ends, tries a share state again only after the open segment, also when a retired slot is cleared first', async () => {
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '3' }))
+    const set = storage.setLocalStorage
+    const get = storage.getLocalStorage
+    let refusing = true
+    let busy = false
+    let release = () => {}
+    const reads = new Map<string, number>()
+    const started: string[] = []
+    storage.getLocalStorage = async key => {
+      const n = (reads.get(key) ?? 0) + 1
+      reads.set(key, n)
+      if ((key === 'earshot.log.0' || key === 'earshot.log.1') && n === 1) throw new Error('The read failed.')
+      if (key === 'earshot.log.0' && n === 2) await new Promise<void>(go => (release = go))
+      return get(key)
+    }
+    storage.setLocalStorage = async (key, value) => {
+      if (refusing) return key === 'earshot.log.share' || key === 'earshot.log.2' ? false : set(key, value)
+      started.push(key)
+      return set(key, value)
+    }
+    const log = make({ share: relay(never).transport, maxEvents: 10 })
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await settle()
+    busy = true
+    await vi.advanceTimersByTimeAsync(6_000)
+    log.add('sync.pull', { n: 7 })
+    refusing = false
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect([started.includes('earshot.log.2'), started.includes('earshot.log.share')]).toEqual([true, false])
+    release()
+    await settle()
+    expect([started.indexOf('earshot.log.share') > started.indexOf('earshot.log.0'), started.includes('earshot.log.0')]).toEqual([
+      true,
+      true,
+    ])
+    expect((JSON.parse(storage.items.get('earshot.log.0') ?? '{}') as { value?: string }).value).toContain('"n":7')
+  })
+
   it('as the page goes while it ends, tries a share state again only once every segment write has reached the storage', async () => {
     storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '2' }))
     const set = storage.setLocalStorage
