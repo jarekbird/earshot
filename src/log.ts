@@ -752,6 +752,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   wake(): void {
     for (const check of [...this.#waking]) check()
+    this.#flush(false)
   }
 
   setQuiet(quiet: () => boolean): void {
@@ -1029,7 +1030,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
     if (!force && !this.#closing && this.#share?.retry(now)) return
     if (!force && this.#share?.saving) return
-    const writes = new Map(changed && due ? [...this.#dirty].slice(0, WRITES_AT_ONCE) : [])
+    const kept = [...this.#dirty].sort(([a], [b]) => Number(a >= this.#segments) - Number(b >= this.#segments))
+    const writes = new Map(changed && due ? (force ? kept : kept.slice(0, WRITES_AT_ONCE)) : [])
     if (changed && due && this.#openDirty) writes.set(this.#open, this.#lines.join('\n'))
     for (const i of writes.keys()) this.#dirty.delete(i)
     this.#openDirty = false
@@ -1041,7 +1043,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const chars = [...writes.values()].reduce((n, text) => n + text.length, 0)
     const all = [...writes].map(([i, text]) => this.#store.set(`${SEGMENT_KEY}${i}`, text))
     all.push(this.#store.set(ALIVE_KEY, `${this.session}:${now}:${this.#g}`))
-    const retiring = [...writes.keys()].some(i => i >= this.#segments)
+    const retiring = [...writes.keys(), ...this.#dirty.keys()].some(i => i >= this.#segments)
     const ringing = this.#ringDirty && !retiring
     if (ringing) all.push(this.#store.set(RING_KEY, String(this.#segments)))
     void Promise.all(all).then(

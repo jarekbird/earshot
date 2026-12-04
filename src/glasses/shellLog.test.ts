@@ -694,6 +694,34 @@ describe('the name an action is logged by', () => {
     expect(of(log, 'app.action').map(e => e.d.id)).toEqual(['preview'])
     life.end()
   })
+
+  it('has no name when it had none as it started, whatever name its id takes by its end', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['archive'] })
+    let name = 'unlisted'
+    let finish = () => {}
+    const hand: Action = {
+      get id() {
+        return name
+      },
+      say: 'Later',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => null,
+      run: () => new Promise(done => (finish = () => done({ done: true }))),
+    }
+    const router = new Router({ home: { id: 'home', actions: () => [hand], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Later')
+    await settle()
+    name = 'archive'
+    finish()
+    await settle()
+    expect(of(log, 'app.action').map(e => e.d.id)).toEqual([undefined])
+    life.end()
+  })
 })
 
 describe('an action its screen called off', () => {

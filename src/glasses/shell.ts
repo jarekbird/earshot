@@ -1247,8 +1247,9 @@ export class Shell {
     outcome: Acted,
     ms: number,
     error?: unknown,
-    id = this.#named(chosen),
+    named: { id: Scrubbed | undefined } = { id: this.#named(chosen) },
   ): void {
+    const { id } = named
     if (outcome === 'target' || this.#pickers.has(chosen)) return
     const log = this.#logged?.log
     if (!log) return
@@ -1273,7 +1274,7 @@ export class Shell {
   ): Promise<void> {
     const began = Date.now()
     const from = showingsOf(this.#router).current
-    const name = this.#named(chosen)
+    const name = { id: this.#named(chosen) }
     const ended = (outcome: Acted, error?: unknown) =>
       this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error, name)
     try {

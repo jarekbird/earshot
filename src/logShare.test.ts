@@ -2308,6 +2308,23 @@ describe("the wearer's choice, kept across launches", () => {
     await close(next)
   })
 
+  it('records a smaller ring only once every slot it retires is cleared, also when a refused clear went behind other writes', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    const line = (s: string, n: number, k: string) => JSON.stringify({ t: Date.now(), s, n, k, l: 'info', d: { n }, g: n })
+    for (const slot of [1, 2, 3]) storage.items.set(`earshot.log.${slot}`, sealed(line('b'.repeat(16), slot, 'gone.kind')))
+    storage.items.set('earshot.log.4', sealed(line('a'.repeat(16), 9, 'sync.pull')))
+    storage.items.set('earshot.log.ring', sealed('5'))
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.4' ? false : set(key, value))
+    const log = make({ maxEvents: 700 })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect([await store.get('earshot.log.ring'), await store.get('earshot.log.4')]).toEqual(['5', expect.stringContaining('a'.repeat(16))])
+    storage.setLocalStorage = set
+    log.end()
+    await vi.advanceTimersByTimeAsync(10_000)
+  })
+
   it('shares at the first turning on what earlier launches logged, when nobody ever turned it off', async () => {
     const quiet = await launch(relay().transport)
     quiet.add('sync.pull', { n: 4 })

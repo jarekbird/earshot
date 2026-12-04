@@ -244,7 +244,7 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
 const LOGS = new WeakMap<Glasses, GlassesLog>()
-const BRIDGES = new WeakMap<object, { calls: number; idle: Set<() => boolean>; logs: Set<Log> }>()
+const BRIDGES = new WeakMap<object, { calls: number; idle: Set<() => boolean>; logs: Map<Log, number> }>()
 
 export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
 
@@ -289,7 +289,7 @@ export class Glasses {
   #intact = true
   #calling = 0
   #over: string | null | undefined = null
-  #shared!: { calls: number; idle: Set<() => boolean>; logs: Set<Log> }
+  #shared!: { calls: number; idle: Set<() => boolean>; logs: Map<Log, number> }
   readonly #logged: GlassesLog
 
   constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
@@ -306,15 +306,17 @@ export class Glasses {
       logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
       watch?.(drawing)
     }
-    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>(), logs: new Set<Log>() }
+    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>(), logs: new Map<Log, number>() }
     BRIDGES.set(bridge, shared)
     this.#shared = shared
     const idle = () => !this.#drawing && this.#holds === 0
     shared.idle.add(idle)
-    shared.logs.add(log)
+    shared.logs.set(log, (shared.logs.get(log) ?? 0) + 1)
     this.#life.own(() => {
       shared.idle.delete(idle)
-      shared.logs.delete(log)
+      const left = (shared.logs.get(log) ?? 1) - 1
+      if (left) shared.logs.set(log, left)
+      else shared.logs.delete(log)
     })
     quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each()))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
@@ -391,7 +393,7 @@ export class Glasses {
     this.#shared.calls++
     const done = () => {
       this.#shared.calls--
-      for (const log of this.#shared.logs) wakeLog(log)
+      this.#wake()
     }
     call.then(done, done)
     return call
@@ -426,6 +428,7 @@ export class Glasses {
     this.#holds++
     const over = () => {
       this.#holds--
+      this.#wake()
       void this.#run()
     }
     Promise.resolve(until).then(over, over)
@@ -604,7 +607,12 @@ export class Glasses {
       }
     } finally {
       this.#drawing = false
+      this.#wake()
     }
+  }
+
+  #wake(): void {
+    for (const log of this.#shared.logs.keys()) wakeLog(log)
   }
 
   #cut(frame: number): void {

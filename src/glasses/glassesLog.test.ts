@@ -506,6 +506,39 @@ describe('what the glasses show stays out of the log', () => {
     await settle(1_000)
     expect(writes.length).toBeGreaterThan(0)
   })
+  it('writes the moment a draw ends, also for the glasses left when another on the same log ended', async () => {
+    const writes: number[] = []
+    const items = new Map<string, string>()
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? null,
+        setLocalStorage: async (key, value) => (writes.push(Date.now()), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const ended = new Lifetime()
+    new Glasses(ended, fake.bridge, { log })
+    const glasses = new Glasses(life, fake.bridge, { log })
+    ended.end()
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    await settle(6_000)
+    const release = slowUpdates(fake)
+    glasses.draw(frame(box('title', 'Slow')))
+    await settle()
+    log.add('app.background', { via: 'page' })
+    await settle(50)
+    writes.length = 0
+    const at = Date.now()
+    release()
+    await settle(5)
+    expect(writes.some(time => time - at < 20)).toBe(true)
+    life.end()
+  })
+
   it("lets a draw asked for during the log's first reads go before the reads after", async () => {
     const order: string[] = []
     let release = () => {}
