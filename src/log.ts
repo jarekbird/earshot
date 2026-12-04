@@ -696,8 +696,15 @@ class EventLog<K extends Kinds> implements Log<K> {
   #follow(storage: object): void {
     const before = users.get(storage)
     if (before?.ended()) this.#after = before.done
-    const done = new Promise<void>(finish => (this.#finished = () => ((this.#over = true), finish())))
-    users.set(storage, { ended: () => this.#closed, done })
+    const entry = { ended: () => this.#closed, done: Promise.resolve() }
+    entry.done = new Promise<void>(finish => {
+      this.#finished = () => {
+        this.#over = true
+        if (users.get(storage) === entry) users.delete(storage)
+        finish()
+      }
+    })
+    users.set(storage, entry)
     this.#life.own(() => this.#idle())
   }
 
@@ -906,7 +913,11 @@ class EventLog<K extends Kinds> implements Log<K> {
     const lasts = segments.map(events => events.reduce((g, e) => Math.max(g, (e as { g?: number }).g ?? 0), -Infinity))
     const newest = Math.max(...lasts)
     const open = newest > -Infinity ? lasts.indexOf(newest) : -1
-    await this.#boot(segments.flat(), alive, async () => [...read.flatMap(text => parseLines(text)), ...(await retired())])
+    const valid = (e: LogEvent) => {
+      const spec = Object.hasOwn(this.#kinds, e.k) ? this.#kinds[e.k] : undefined
+      return !!spec && whole(project(e.d, spec.fields) as Record<string, unknown>, spec.fields)
+    }
+    await this.#boot(segments.flat(), alive, async () => [...read.flatMap(text => parseLines(text)), ...(await retired())].filter(valid))
     const text = (open >= 0 && texts[open]) || ''
     this.#ages = lasts.map((last, i) => (read[i] === undefined ? Infinity : last))
     this.#open = open >= 0 && text.length < SEGMENT_CHARS && open < this.#wrap() ? open : this.#oldest()
@@ -937,7 +948,12 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#add('log.kept', { kept: earlier.length, fresh: earlier.length === 0 })
     const [aliveSession, aliveAt] = (alive ?? '').split(':')
     const named = SESSION.test(aliveSession ?? '') && aliveSession !== this.session
-    const session = named && aliveSession ? aliveSession : all.at(-1)?.s
+    const lines = await stored()
+    const order = (e: LogEvent) => (e as { g?: number }).g ?? 0
+    const newest = lines
+      .filter(e => e.s !== this.session)
+      .reduce<LogEvent | undefined>((a, e) => (!a || (order(e) - order(a) || e.t - a.t) > 0 ? e : a), undefined)
+    const session = named && aliveSession ? aliveSession : newest?.s
     const cleanly = (events: readonly LogEvent[]) => {
       const state = events
         .filter(e => e.s === session)
@@ -945,7 +961,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         .findLast(e => LIFECYCLE.includes(e.k))
       return state !== undefined && CLEAN_ENDS.includes(state.k)
     }
-    if (session && !cleanly(await stored())) {
+    if (session && !cleanly(lines)) {
       const ago = session === aliveSession && Number(aliveAt) > 0 ? Math.round((Date.now() - Number(aliveAt)) / 60_000) : NaN
       this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }
@@ -1041,15 +1057,14 @@ class EventLog<K extends Kinds> implements Log<K> {
         (this.preset !== 'test' && !this.#ready) ||
         this.#writing ||
         !(this.#forcing || this.#quiet()) ||
-        (!this.#forcing && this.#share?.busy) ||
+        (!this.#forcing && this.#share?.saving) ||
         this.#life.ended
       )
         return
-      if (!this.#closingRetried && this.#share?.retry(Date.now())) {
-        this.#closingRetried = true
-        if (!this.#forcing) return
-      }
-      if (this.preset !== 'test' && this.#unwritten() && this.#closingRefused < CLOSING_TRIES) return this.#flush(true, true)
+      const writing = this.preset !== 'test' && this.#unwritten() && this.#closingRefused < CLOSING_TRIES
+      if (this.#forcing && writing) return this.#flush(true, true)
+      if (!this.#closingRetried && this.#share?.retry(Date.now())) return void (this.#closingRetried = true)
+      if (writing) return this.#flush(true, true)
       if (this.#share?.busy) return
       return this.#life.end()
     }
@@ -1116,7 +1131,9 @@ class EventLog<K extends Kinds> implements Log<K> {
           this.#unkept = true
           this.#add('log.unkept', { kept: false })
         }
-        if (this.#urgent) this.#flush(this.#forcing)
+        if (!this.#closing) {
+          if (this.#urgent) this.#flush(this.#forcing)
+        } else if (this.#forcing) this.#tick()
         this.#idle()
       }
     })
@@ -1133,6 +1150,8 @@ export const actionNameOf = (log: Log, id: string, earshots: boolean): Scrubbed 
     : undefined
 
 export const inUse = (storage: object): boolean => users.get(storage)?.ended() === false
+
+export const heldBy = (storage: object): boolean => users.has(storage)
 
 export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 

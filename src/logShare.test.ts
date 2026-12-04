@@ -2416,6 +2416,54 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('as the page goes while it ends, writes its segments before it tries again a share state it could not save, on a storage that takes one call at a time', async () => {
+    const set = storage.setLocalStorage
+    let refusing = true
+    let busy = false
+    let release = () => {}
+    let chain: Promise<unknown> = Promise.resolve()
+    const started: string[] = []
+    storage.setLocalStorage = (key, value) => {
+      const run = chain.then(async () => {
+        if (refusing) return key === 'earshot.log.share' ? false : set(key, value)
+        started.push(key)
+        if (key === 'earshot.log.share') await new Promise<void>(go => (release = go))
+        return set(key, value)
+      })
+      chain = run.catch(() => {})
+      return run
+    }
+    const log = make({ share: relay(never).transport })
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await settle()
+    busy = true
+    await vi.advanceTimersByTimeAsync(6_000)
+    refusing = false
+    log.add('sync.pull', { n: 7 })
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect(started[0]).toMatch(/^earshot\.log\.\d+$/)
+    release()
+    await vi.advanceTimersByTimeAsync(5_000)
+  })
+
+  it('writes its last events while a batch it sent still waits for an answer', async () => {
+    let asked = false
+    const { transport } = relay(() => ((asked = true), never()), true)
+    const log = make({ share: transport })
+    await loadedOf(log)
+    await log.sharing(true)
+    log.add('sync.pull', { n: 1 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(asked).toBe(true)
+    log.add('sync.pull', { n: 7 })
+    log.end()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(await store.get('earshot.log.0')).toContain('"n":7')
+  })
+
   it('saves what the relay took only while the glasses are quiet, also after the page went and came back as it ended', async () => {
     let answer = (_: number) => {}
     let asked = false

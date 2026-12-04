@@ -6,6 +6,7 @@ import {
   kind,
   LOG_TAG,
   quietWhen,
+  heldBy,
   wakeLog,
   scrub,
   SEGMENT_CHARS,
@@ -872,6 +873,65 @@ describe('kept across launches', () => {
     await loadedOf(log)
     expect(kindsOf(log.entries())).toContain('app.unclean')
     log.end()
+  })
+
+  it('looks for the launch that ended uncleanly among every stored line when the alive key cannot be read', async () => {
+    const fields: Record<string, object> = { 'app.boot': { v: '1.2.3', preset: 'development' }, 'app.exit': { why: 'leave' } }
+    const line = (s: string, n: number, k: string, g: number) => JSON.stringify({ t: Date.now(), s, n, k, l: 'info', d: fields[k], g })
+    await store.set('earshot.log.0', [line('a'.repeat(16), 1, 'app.boot', 1), line('a'.repeat(16), 2, 'app.exit', 2)].join('\n'))
+    await store.set('earshot.log.2', line('c'.repeat(16), 1, 'app.boot', 5))
+    await store.set('earshot.log.ring', '5')
+    const get = place.getLocalStorage
+    place.getLocalStorage = async key => {
+      if (key === 'earshot.log.alive') throw new Error('busy')
+      return get(key)
+    }
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    expect(kindsOf(log.entries())).toContain('app.unclean')
+    expect(log.entries().some(e => e.s === 'c'.repeat(16))).toBe(false)
+    log.end()
+  })
+
+  it('as the page goes while it ends, tries again the moment a write is refused, twice in all', async () => {
+    let tries = 0
+    let release = (_: boolean) => {}
+    place.setLocalStorage = async key => {
+      if (key !== 'earshot.log.0') return true
+      if (++tries === 1) return new Promise<boolean>(done => (release = done))
+      return false
+    }
+    const log = make()
+    await loadedOf(log)
+    log.end()
+    await settle()
+    page.dispatchEvent(new Event('pagehide'))
+    release(false)
+    await settle()
+    expect(tries).toBe(2)
+  })
+
+  it('says the last launch ended uncleanly when its exit is not an event its schema takes', async () => {
+    const session = 'a'.repeat(16)
+    const line = (n: number, k: string, d: object) => JSON.stringify({ t: Date.now(), s: session, n, k, l: 'info', d, g: n })
+    await store.set('earshot.log.0', [line(1, 'app.boot', { v: '1.2.3', preset: 'development' }), line(2, 'app.exit', {})].join('\n'))
+    await store.set('earshot.log.alive', `${session}:${Date.now()}:2`)
+    const log = make()
+    await loadedOf(log)
+    expect(kindsOf(log.entries())).toContain('app.unclean')
+    log.end()
+  })
+
+  it('lets go of its storage once it has written its last, and leaves the hold of a log after it alone', async () => {
+    const a = make()
+    await loadedOf(a)
+    a.end()
+    const b = make()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(heldBy(place)).toBe(true)
+    b.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(heldBy(place)).toBe(false)
   })
 
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
