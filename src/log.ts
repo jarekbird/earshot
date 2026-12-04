@@ -356,7 +356,7 @@ export interface ShareWords {
   none: string
 }
 
-const labelled = (words: string) => !/[\r\n]/.test(words) && new TextEncoder().encode(oneLine(words)).length <= MAX_LABEL_BYTES
+const labelled = (words: string) => oneLine(words) === words && new TextEncoder().encode(words).length <= MAX_LABEL_BYTES
 
 const SHARE_WORDS: ShareWords = {
   share: 'Share logs',
@@ -1069,6 +1069,8 @@ export const actionNameOf = (log: Log, id: string, earshots: boolean): Scrubbed 
   (earshots ? OWN_ACTIONS.includes(id) : !OWN_ACTIONS.includes(id) && log instanceof EventLog && log.names(id))
     ? (id as Scrubbed)
     : undefined
+
+export const inUse = (storage: object): boolean => users.get(storage)?.ended() === false
 
 export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 

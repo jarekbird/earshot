@@ -43,6 +43,11 @@ import { BODY, layoutList, layoutText, type LaidText, type TextState } from './l
 import { MAX_MENU_ITEMS } from './limits.js'
 import { HOLD, type Held } from './mic.js'
 
+interface Run {
+  readonly from: object | undefined
+  left: boolean
+}
+
 type Acted = 'done' | 'failed' | 'blocked' | 'gone' | 'unknown' | 'changed' | 'left' | 'target'
 
 export interface ShellWords {
@@ -276,9 +281,8 @@ export class Shell {
   #pending: number[] = []
   #moves = 0
   #handling = false
-  #acting: Action[] = []
-  #wearerLeaves = 0
-  readonly #leftBy = new WeakMap<Action, number>()
+  readonly #acting: Run[] = []
+  readonly #running = new Set<Run>()
   readonly #pickers = new WeakSet<Action>()
   #draws = 0
 
@@ -306,11 +310,9 @@ export class Shell {
     this.#life.own(
       showingsOf(router).onLeave(lost => {
         this.#moves++
-        if (this.#handling) {
-          this.#wearerLeaves++
-          for (const running of new Set(this.#acting)) this.#leftBy.set(running, (this.#leftBy.get(running) ?? 0) + 1)
-        }
         const { onPath, current } = showingsOf(router)
+        const by = this.#acting.at(-1)
+        for (const run of this.#running) if (!onPath(run.from) && run !== by && (this.#handling || by !== undefined)) run.left = true
         this.#frames.left(onPath)
         const spoken = this.#recording?.showing ?? (this.#handed ? undefined : this.#decidingOn)
         const closed = lost || (current !== undefined && !onPath(current))
@@ -1275,9 +1277,7 @@ export class Shell {
     },
   ): Promise<void> {
     const began = Date.now()
-    const from = showingsOf(this.#router).current
-    const wearerLeaves = this.#wearerLeaves
-    const ownLeaves = this.#leftBy.get(chosen) ?? 0
+    const ran: Run = { from: showingsOf(this.#router).current, left: false }
     const ended = (outcome: Acted, error?: unknown) =>
       this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error)
     try {
@@ -1296,7 +1296,8 @@ export class Shell {
         return asking ? asking(targetId, still, told?.as) : Reflect.apply(run, chosen, [targetId])
       }
       this.#said = said
-      this.#acting.push(chosen)
+      this.#acting.push(ran)
+      this.#running.add(ran)
       let running: ReturnType<typeof act>
       try {
         running = jumps ? this.#router.jumping(act) : act()
@@ -1305,9 +1306,7 @@ export class Shell {
       }
       this.#said = false
       const outcome = await this.#life.guard(running)
-      const byWearer = this.#wearerLeaves - wearerLeaves - ((this.#leftBy.get(chosen) ?? 0) - ownLeaves)
-      const away = byWearer > 0 && !showingsOf(this.#router).onPath(from)
-      ended(left || (outcome.done && away) ? 'left' : outcome.done ? 'done' : outcome.why)
+      ended(left || (outcome.done && ran.left) ? 'left' : outcome.done ? 'done' : outcome.why)
       if (left) return
       if (outcome.done) return this.redraw()
       const clear = () => inputs === this.#inputs && shows === this.#shows && progressOf(this.#glasses).card() === this.#over
@@ -1319,6 +1318,8 @@ export class Shell {
       ended('failed', error)
       console.error(error)
       this.notice(this.#words.failed)
+    } finally {
+      this.#running.delete(ran)
     }
   }
 }

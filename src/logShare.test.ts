@@ -2403,6 +2403,9 @@ describe('the action to share, made by Earshot', () => {
       /one short line/,
     )
     expect(() => none.shareAction({ share: 'Send this app log to its developer now', stop: 'Stop' })).toThrow(/one short line/)
+    expect(() =>
+      none.shareAction({ share: ['App', 'log', 'on'].join(' '.repeat(40)), stop: ['App', 'log', 'off'].join(' '.repeat(40)) }),
+    ).toThrow(/one short line/)
     none.end()
   })
 

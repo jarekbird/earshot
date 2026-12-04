@@ -600,7 +600,7 @@ log.onShareChange(() => showStatus(log.shareStatus))
 const share = log.shareAction() // 'Share logs' while off, 'Stop sharing logs' while on; asks first
 ```
 
-`shareAction(words?)` is `earshot.share`, risk `confirm`: tapping it, or saying it and tapping to confirm, turns sharing on or off. Without a transport it is blocked with "This app shares no logs". Change any of its words: `{ share, stop, hint, none }`; `share` and `stop` must each be one line of at most 32 bytes, and differ as the glasses show them, since the label is what tells the wearer which way a tap goes.
+`shareAction(words?)` is `earshot.share`, risk `confirm`: tapping it, or saying it and tapping to confirm, turns sharing on or off. Without a transport it is blocked with "This app shares no logs". Change any of its words: `{ share, stop, hint, none }`; `share` and `stop` must each be already as the glasses show them (one line, no hidden characters or runs of spaces) and at most 32 bytes, and differ, since the label is what tells the wearer which way a tap goes.
 
 The wearer's choice is kept. A launch after one that ended with sharing on turns it on by itself once the log has loaded, unless your app called `sharing` first. After the wearer turns sharing off, every launch starts clean until it is turned on again: turning on then shares from that launch on, never what was logged while it was off, and never what came before a turning off that could not be saved. A choice the log cannot read, or that is neither on nor off, counts as off. If your app keeps the choice itself, call `sharing` before the log has loaded; a call after it still turns sharing off at once, but a batch may have gone by then.
 

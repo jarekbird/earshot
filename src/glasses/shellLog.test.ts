@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { action, type Action } from '../action.js'
 import { Lifetime } from '../lifetime.js'
 import { createLog, type Log, type LogEvent } from '../log.js'
-import { Router } from '../router.js'
+import { Router, type Screen } from '../router.js'
 import { RelayError } from '../say.js'
 import { list, text } from '../view.js'
 import { fakeBridge } from './fake.js'
@@ -490,6 +490,120 @@ describe('what the shell hands the log of an action', () => {
     expect(JSON.stringify(added)).not.toMatch(/earshot\.up|home-of-ana/)
     expect(of(inner, 'app.action')).toHaveLength(2)
     life.end()
+  })
+})
+
+describe('which run the wearer left', () => {
+  const setUp = (home: Screen, voice?: VoiceOptions) => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['go', 'slow', 'open', 'later'] })
+    const router = new Router({ home })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router, voice ? { voice } : {})
+    return { life, fake, log, router }
+  }
+  const outcomes = (log: Log) => of(log, 'app.action').map(e => [e.d.id, e.d.outcome])
+
+  it('is left when the wearer says Go back while it runs', async () => {
+    let finish = () => {}
+    let router: Router | undefined
+    const slow = action({ id: 'slow', say: 'Slow', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
+    const child = { id: 'child', actions: () => [slow], view: () => text({ title: 'Child', body: '' }) }
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => router!.open(child) })
+    const set = setUp(
+      { id: 'home', actions: () => [go], view: () => text({ title: 'Home', body: '' }) },
+      { transcribe: async () => 'go back' },
+    )
+    router = set.router
+    await settle()
+    set.fake.pick('Go')
+    await settle()
+    set.fake.pick('Slow')
+    await settle()
+    await say(set.fake)
+    await settle()
+    finish()
+    await settle()
+    expect(outcomes(set.log)).toEqual([
+      ['go', 'done'],
+      ['back', 'done'],
+      ['slow', 'left'],
+    ])
+    set.life.end()
+  })
+
+  it('is left when another row of the same action goes back while it runs', async () => {
+    let finish = () => {}
+    let router: Router | undefined
+    const open = action({
+      id: 'open',
+      say: 'Open',
+      risk: 'safe',
+      targets: () => ['Ana', 'Ben'].map(name => ({ id: name.toLowerCase(), say: name, value: name })),
+      run: name => (name === 'Ana' ? new Promise<void>(done => (finish = done)) : void router!.back()),
+    })
+    const child = { id: 'people', view: () => list({ title: 'People', action: open }) }
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => router!.open(child) })
+    const set = setUp({ id: 'home', actions: () => [go], view: () => text({ title: 'Home', body: '' }) })
+    router = set.router
+    await settle()
+    set.fake.pick('Go')
+    await settle()
+    set.fake.tap()
+    await settle()
+    set.fake.down()
+    await settle()
+    set.fake.tap()
+    await settle()
+    finish()
+    await settle()
+    expect(outcomes(set.log)).toEqual([
+      ['go', 'done'],
+      ['open', 'done'],
+      ['open', 'left'],
+    ])
+    set.life.end()
+  })
+
+  it('is done when it jumps away itself after the wearer went to a child and back', async () => {
+    let finish = () => {}
+    let router: Router | undefined
+    const summary = { id: 'summary', view: () => text({ title: 'Summary', body: '' }) }
+    const later = action({
+      id: 'later',
+      say: 'Later',
+      risk: 'safe',
+      run: async () => {
+        await new Promise<void>(done => (finish = done))
+        router!.jump(summary)
+      },
+    })
+    const child = { id: 'child', view: () => text({ title: 'Child', body: '' }) }
+    const deeper = action({ id: 'open', say: 'Deeper', risk: 'safe', run: () => router!.open(child) })
+    const parent = { id: 'parent', actions: () => [later, deeper], view: () => text({ title: 'Parent', body: '' }) }
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => router!.open(parent) })
+    const set = setUp({ id: 'home', actions: () => [go], view: () => text({ title: 'Home', body: '' }) })
+    router = set.router
+    await settle()
+    set.fake.pick('Go')
+    await settle()
+    set.fake.pick('Later')
+    await settle()
+    set.fake.pick('Deeper')
+    await settle()
+    set.fake.double()
+    await settle()
+    finish()
+    await settle()
+    expect([router.current.id, outcomes(set.log)]).toEqual([
+      'summary',
+      [
+        ['go', 'done'],
+        ['open', 'done'],
+        ['later', 'done'],
+      ],
+    ])
+    set.life.end()
   })
 })
 

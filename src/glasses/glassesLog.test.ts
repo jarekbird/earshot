@@ -571,6 +571,29 @@ describe('a log the glasses make', () => {
     vi.useRealTimers()
   })
 
+  it('keeps a second log it makes in memory while the first on that bridge is in use, and takes a storage read that can give null', async () => {
+    vi.useFakeTimers()
+    const storage = storageOf()
+    const bridge = { ...fakeBridge().bridge, ...storage }
+    const first = new Lifetime()
+    const one = logOf(new Glasses(first, bridge))!.log
+    await loadedOf(one)
+    const writes = new Map<string, number>()
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (writes.set(value.slice(0, 80), 1), set(key, value))
+    const second = new Lifetime()
+    const two = logOf(new Glasses(second, bridge))!.log
+    await loadedOf(two)
+    two.add('app.exit', { why: 'leave' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([...storage.items.values()].some(value => value.includes(two.entries()[0].s))).toBe(false)
+    const nullable = { ...fakeBridge().bridge, getLocalStorage: async (): Promise<string | null> => null }
+    new Glasses(second, nullable, { log: createLog({ version: '1', storage: null, preset: 'test' }) })
+    first.end()
+    second.end()
+    vi.useRealTimers()
+  })
+
   it('keeps the log it makes in memory when the bridge gives no storage', async () => {
     const life = new Lifetime()
     const log = logOf(new Glasses(life, fakeBridge().bridge))!.log

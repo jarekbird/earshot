@@ -1037,8 +1037,8 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   (E3, E9): `earshot.share`, risk `confirm` (E21), saying "Share logs" while off and "Stop sharing logs" while on,
   each asked first. It turns sharing on or off; blocked, it says "This app shares no logs" when the log has no
   `share` (or is `test`). The label is read again when the wearer taps yes, so a choice that changed while it asked
-  is asked again, never turned the other way. Each label is one line of at most 32 bytes as the glasses show it (as a
-  menu item is), and the two must differ as shown, or `shareAction` throws, since only the label says which way a
+  is asked again, never turned the other way. Each label must already be as the glasses show it (one line, no
+  hidden characters, no runs of spaces) and at most 32 bytes (as a menu item is), and the two must differ, or `shareAction` throws, since only the label says which way a
   tap goes. The words are the app's to change.
 - **The choice is kept, by simple rules.** The wearer's last word is kept under `earshot.log.sharing`, `on` or `off`,
   so neither old `off` nor new `on` can be undone by a write that was lost:
@@ -1063,7 +1063,7 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
 
 A note app and a timer: the note app makes its log with `actions: ['open', 'delete']` and a relay, and lists
 `log.shareAction()` in its menu; a wearer says a note would not open, and the log shows `app.action` `open` `failed`
-with `TypeError` at `main.js:812:14`. The timer passes no log at all: the one `Glasses` makes keeps its errors and its
+with `TypeError`, and an `app.error` the note's renderer threw later, outside the action, at `main.js:812:14`. The timer passes no log at all: the one `Glasses` makes keeps its errors and its
 actions, unnamed, for the next launch's `app.unclean` and for a debugging build.
 
 ### How much
@@ -1189,7 +1189,7 @@ refused batch.
   sends again rather than lose. Sharing is at least once across launches, and `earshot-logs` drops the copies by
   `s:n`. An order number read back is taken only as a whole number from 0 to 2^52, so counting on from it always
   counts. Each launch adds 2^32, so that bound is a million launches away; a number past it only comes from damaged
-  storage, which is taken as a forget before the launch.
+  storage, which is taken as a guessed state: a forget that lets no launch through.
 - Batches are at most 60 KB and 500 events. A transport may say the age of events it takes (`takes`); `relayLogs`
   takes what the relay does, four days back less an hour and a day ahead, so an event out of that never gets a whole
   batch refused: for that destination it is settled unsent. A transport that says nothing is sent every event. Its

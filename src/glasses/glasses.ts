@@ -19,7 +19,7 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
-import { createLog, quietWhen, type Log } from '../log.js'
+import { createLog, inUse, quietWhen, type Log } from '../log.js'
 import type { EvenStorage } from '../store.js'
 import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
@@ -291,7 +291,7 @@ export class Glasses {
   #waiting = 0
   readonly #logged: GlassesLog
 
-  constructor(parent: Lifetime, bridge: GlassesBridge & Partial<EvenStorage>, options: GlassesOptions = {}) {
+  constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
     this.#life = parent.child()
     PROGRESS.set(this, this.#telling())
     this.#bridge = bridge
@@ -325,9 +325,10 @@ export class Glasses {
     this.#mic = new Mic(this.#life, { open, close: () => this.#calls(bridge.audioControl(false)) }, this.#now)
   }
 
-  #own(bridge: Partial<EvenStorage>): Log {
-    const stored = (has: Partial<EvenStorage>): has is EvenStorage => !!has.getLocalStorage && !!has.setLocalStorage
-    const log = createLog({ version: 'unknown', storage: stored(bridge) ? bridge : null, preset: 'production' })
+  #own(bridge: GlassesBridge): Log {
+    const has = bridge as GlassesBridge & Partial<EvenStorage>
+    const storage = has.getLocalStorage && has.setLocalStorage && !inUse(bridge) ? (has as EvenStorage) : null
+    const log = createLog({ version: 'unknown', storage, preset: 'production' })
     this.#life.own(() => log.end())
     return log
   }
