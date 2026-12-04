@@ -506,6 +506,53 @@ describe('what the glasses show stays out of the log', () => {
     await settle(1_000)
     expect(writes.length).toBeGreaterThan(0)
   })
+  it('writes the log only once an ended glasses on its bridge has closed its microphone, also on a later try', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    let closes = 0
+    let release = () => {}
+    const audio = fake.bridge.audioControl
+    fake.bridge.audioControl = async (open, source) => {
+      if (open) return audio(true, source)
+      if (closes++ === 0) throw new Error('The close failed.')
+      await new Promise<void>(go => (release = go))
+      return audio(false)
+    }
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? null,
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    new Glasses(life, fake.bridge, { log })
+    const ended = new Lifetime()
+    const other = new Glasses(ended, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'test' }) })
+    other.draw(frame(box('title', 'Threads')))
+    other.listen(() => {})
+    await settle(REBUILD_GAP_MS)
+    await settle(6_000)
+    const draws = slowUpdates(fake)
+    other.draw(frame(box('title', 'Slow')))
+    await settle()
+    log.add('app.exit', { why: 'leave' })
+    await settle(6_000)
+    ended.end()
+    draws()
+    await settle(200)
+    writes.length = 0
+    log.add('app.exit', { why: 'unload' })
+    await settle(20_000)
+    expect([closes, writes]).toEqual([2, []])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+    life.end()
+  })
+
   it('writes the log only while no call waits of any glasses on its bridge', async () => {
     const writes: string[] = []
     const items = new Map<string, string>()

@@ -39,15 +39,18 @@ import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './g
 import { actionNameOf, failureOf } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
+import { cleanText, oneLine } from '../clean.js'
+import { hasGlyph } from './text.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
 import { MAX_MENU_ITEMS } from './limits.js'
 import { HOLD, type Held } from './mic.js'
 
-type Acted = 'done' | 'failed' | 'blocked' | 'gone' | 'unknown' | 'changed' | 'left' | 'target'
+const drawn = (text: string) => oneLine([...cleanText(text)].filter(char => /\s/u.test(char) || hasGlyph(char)).join(''))
+
+type Acted = 'done' | 'failed' | 'blocked' | 'gone' | 'unknown' | 'changed' | 'left' | 'cancelled' | 'target'
 
 export interface ShellWords {
   gone: string
-  changed: string
   failed: string
   confirm: string
   unavailable: string
@@ -92,7 +95,6 @@ const WORDS: ShellWords = {
   gone: 'That is gone',
   failed: 'That did not work',
   confirm: 'Tap to confirm',
-  changed: 'It changed',
   unavailable: 'Not available here',
   more: 'More…',
   listening: 'Listening',
@@ -1214,7 +1216,7 @@ export class Shell {
     turn: number,
     voiced: boolean,
     risk: Risk,
-    changed = false,
+    before?: string,
   ): void {
     const instead = pass && this.#voice?.instead
     const label = reading(() => chosen.say)
@@ -1223,14 +1225,15 @@ export class Shell {
     if (label === UNREAD || run === UNREAD || row === UNREAD) return this.notice(this.#words.unavailable)
     const through = run && unless(chosen, run)
     const asked = [
-      `${changed ? `${this.#words.changed}: ` : ''}${label}${row === undefined ? '' : `: ${row}`}?`,
+      `${label}${row === undefined ? '' : `: ${row}`}?`,
       this.#words.confirm,
       ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
     ]
+    if (before !== undefined && drawn(asked[0]) === drawn(before)) return this.notice(this.#words.unavailable)
     this.#show(asked.join('\n'))
     const shown: Told = (_, now) => reading(() => twice(() => now?.say === row && chosen.say === label)) === true
     const again = (now: string | undefined | typeof UNREAD) =>
-      this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced, risk, true)
+      this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced, risk, asked[0])
     this.#asking = {
       yes: () => void (still() && this.#run(chosen, targetId, false, risk, { as: shown, ask: again, through, run, voiced, asked: true })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
@@ -1262,6 +1265,7 @@ export class Shell {
     },
   ): Promise<void> {
     const began = Date.now()
+    const from = showingsOf(this.#router).current
     const ended = (outcome: Acted, error?: unknown) =>
       this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error)
     try {
@@ -1292,7 +1296,7 @@ export class Shell {
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
       if (error instanceof LifetimeEnded) {
-        if (!this.#life.ended) ended('left')
+        if (!this.#life.ended) ended(showingsOf(this.#router).onPath(from) ? 'cancelled' : 'left')
         return
       }
       ended('failed', error)

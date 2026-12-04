@@ -308,12 +308,7 @@ export class Glasses {
     }
     const quiets = QUIETS.get(bridge) ?? new Set<() => boolean>()
     QUIETS.set(bridge, quiets)
-    const quiet = (): boolean => {
-      if (this.#waiting > 0) return false
-      if (!this.#life.ended) return !this.#drawing && this.#holds === 0
-      quiets.delete(quiet)
-      return true
-    }
+    const quiet = () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0))
     quiets.add(quiet)
     quietWhen(log, () => quiet() && [...quiets].every(each => each()))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))

@@ -608,24 +608,30 @@ describe('how a run ended, whatever moved while it ran', () => {
 })
 
 describe('a confirmation asked again', () => {
-  it('says it changed, so labels that look alike never confirm the other way unseen', async () => {
+  it('is refused, not asked again, when what changed would look the same on the glasses', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()
-    const log = createLog({ version: '1', storage: null, preset: 'development', share: { destination: 'relay', send: async () => 204 } })
-    const share = log.shareAction({ share: 'Logs ✓', stop: 'Logs ✗' })
-    const router = new Router({ home: { id: 'home', actions: () => [share], view: () => text({ title: 'Home', body: '' }) } })
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['reset'] })
+    let second = false
+    const reset: string[] = []
+    const spec = {
+      id: 'reset',
+      risk: 'confirm' as const,
+      get say() {
+        return second ? 'Reset\u200B timer' : 'Reset timer'
+      },
+      run: () => void reset.push(second ? 'second' : 'first'),
+    }
+    const router = new Router({ home: { id: 'home', actions: () => [action(spec)], view: () => text({ title: 'Home', body: '' }) } })
     new Shell(life, new Glasses(life, fake.bridge, { log }), router)
     await settle()
-    fake.pick('Logs ✓')
+    fake.pick('Reset timer')
     await settle()
-    const first = fake.overlay()
-    await log.sharing(true)
-    await settle()
+    second = true
     fake.tap()
     await settle()
-    expect([first.includes('It changed'), fake.overlay().includes('It changed'), log.shareStatus.on]).toEqual([false, true, true])
+    expect([reset, fake.overlay().includes('Reset timer?')]).toEqual([[], false])
     life.end()
-    log.end()
   })
 })
 
@@ -666,6 +672,25 @@ describe('an action its screen called off', () => {
   })
 })
 
+describe('an action whose work was called off', () => {
+  it('is cancelled when its own request ended while its screen stays', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['fetch'] })
+    const request = new Lifetime()
+    const fetch = action({ id: 'fetch', say: 'Fetch', risk: 'safe', run: () => request.guard(new Promise<void>(() => {})) })
+    const router = new Router({ home: { id: 'home', actions: () => [fetch], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Fetch')
+    await settle()
+    request.end()
+    await settle()
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([['fetch', 'cancelled']])
+    life.end()
+  })
+})
+
 describe('the action to share, on the glasses', () => {
   it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
     const life = new Lifetime()
@@ -689,7 +714,7 @@ describe('the action to share, on the glasses', () => {
     fake.tap()
     await settle()
     expect(log.shareStatus.on).toBe(true)
-    expect(fake.overlay()).toContain('It changed: Stop sharing logs?')
+    expect(fake.overlay()).toContain('Stop sharing logs?')
     fake.tap()
     await settle()
     expect(log.shareStatus.on).toBe(false)

@@ -1,5 +1,4 @@
 import { earshotAction, type Action } from './action.js'
-import { oneLine } from './clean.js'
 import { Lifetime } from './lifetime.js'
 import { isOrder, LogShare, SESSION, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
 import { createStore, evenPlace, memoryPlace, type EvenStorage, type Store } from './store.js'
@@ -199,7 +198,6 @@ const AT_FRAME = /^[^\s@]*@(\S+):(\d+):(\d+)$/
 const SCRIPT = /^[\w.-]+\.(?:[cm]?js|jsx|tsx?|html?)$/
 const MOVES: readonly string[] = ['back', 'home', 'earshot.up', 'earshot.down', 'earshot.choose']
 const OWN_ACTIONS: readonly string[] = [...MOVES, 'earshot.share']
-const MAX_LABEL_BYTES = 32
 const ERRORS_CAP: Cap = { max: 10, windowMs: 60_000 }
 
 function placeOf(file: unknown, line: unknown, column: unknown): Scrubbed | undefined {
@@ -257,7 +255,7 @@ const EARSHOT = {
       via: ['touch', 'voice'],
       risk: ['safe', 'confirm', 'voice'],
       asked: 'boolean',
-      outcome: ['done', 'failed', 'blocked', 'gone', 'unknown', 'changed', 'left'],
+      outcome: ['done', 'failed', 'blocked', 'gone', 'unknown', 'changed', 'left', 'cancelled'],
       ms: 'number',
       ...ERR,
     },
@@ -350,17 +348,13 @@ interface Page {
 }
 
 export interface ShareWords {
-  share: string
-  stop: string
   hint: string
   none: string
 }
 
-const labelled = (words: string) => oneLine(words) === words && new TextEncoder().encode(words).length <= MAX_LABEL_BYTES
+const SHARE_LABELS = { share: 'Share logs', stop: 'Stop sharing logs' }
 
 const SHARE_WORDS: ShareWords = {
-  share: 'Share logs',
-  stop: 'Stop sharing logs',
   hint: "Turns sending this app's log to its developer on or off",
   none: 'This app shares no logs',
 }
@@ -675,13 +669,11 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
-    if ([said.share, said.stop].some(words => !labelled(words)) || said.share === said.stop)
-      throw new RangeError('Sharing and stopping each need one short line of different words, so a tap confirms the one the wearer read.')
     const log = this
     return earshotAction({
       id: 'earshot.share',
       get say() {
-        return log.shareStatus.on ? said.stop : said.share
+        return log.shareStatus.on ? SHARE_LABELS.stop : SHARE_LABELS.share
       },
       hint: said.hint,
       risk: 'confirm',
