@@ -548,6 +548,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #closed = false
   readonly #orders = new WeakMap<LogEvent, number>()
   #ringDirty = false
+  #ages: number[] = []
   #recorded: number | null = null
   #writing = false
   #wroteAt = 0
@@ -705,6 +706,12 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#ringDirty ? Math.min(this.#segments, this.#recorded ?? 2) : this.#segments
   }
 
+  #oldest(leaving?: number): number {
+    const slots = Array.from({ length: this.#wrap() }, (_, i) => i).filter(i => i !== leaving)
+    const age = (i: number) => this.#ages[i] ?? -Infinity
+    return slots.length ? slots.reduce((a, b) => (age(b) < age(a) ? b : a)) : 0
+  }
+
   #ringFrom(ring: string | null | undefined): void {
     const was = ringSize(ring)
     for (let i = this.#segments; i < (was ?? 0); i++) this.#dirty.set(i, '')
@@ -762,11 +769,14 @@ class EventLog<K extends Kinds> implements Log<K> {
     })
   }
 
-  wake(): boolean {
+  wake(): void {
     for (const check of [...this.#waking]) check()
     if (this.#closing) this.#tick()
     else this.#flush(false)
-    return !this.#life.ended
+  }
+
+  whenEnded(then: () => void): void {
+    this.#life.own(then)
   }
 
   quietWhen(quiet: () => boolean): void {
@@ -829,7 +839,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   #append(line: string): void {
     if (this.#lines.length && this.#chars + line.length + 1 > SEGMENT_CHARS) {
       this.#dirty.set(this.#open, this.#lines.join('\n'))
-      this.#open = (this.#open + 1) % this.#wrap()
+      this.#ages[this.#open] = this.#g
+      this.#open = this.#oldest(this.#open)
       this.#lines = []
       this.#chars = 0
     }
@@ -895,17 +906,14 @@ class EventLog<K extends Kinds> implements Log<K> {
     const lasts = segments.map(events => events.reduce((g, e) => Math.max(g, (e as { g?: number }).g ?? 0), -Infinity))
     const newest = Math.max(...lasts)
     const open = newest > -Infinity ? lasts.indexOf(newest) : -1
-    await this.#boot(segments.flat(), alive, retired)
-    if (open >= 0) {
-      const text = texts[open] ?? ''
-      const age = (i: number) => (read[i] === undefined ? Infinity : lasts[i]!)
-      const oldest = Array.from({ length: this.#wrap() }, (_, i) => i).reduce((a, b) => (age(b) < age(a) ? b : a))
-      this.#open = text.length < SEGMENT_CHARS && open < this.#wrap() ? open : oldest
-      this.#lines = this.#open === open ? text.split('\n').filter(Boolean) : []
-      this.#chars = this.#lines.reduce((n, line) => n + line.length + 1, 0)
-      this.#dirty.delete(this.#open)
-      if (this.#open !== open || text !== read[open]) this.#openDirty = true
-    }
+    await this.#boot(segments.flat(), alive, async () => [...read.flatMap(text => parseLines(text)), ...(await retired())])
+    const text = (open >= 0 && texts[open]) || ''
+    this.#ages = lasts.map((last, i) => (read[i] === undefined ? Infinity : last))
+    this.#open = open >= 0 && text.length < SEGMENT_CHARS && open < this.#wrap() ? open : this.#oldest()
+    this.#lines = this.#open === open ? text.split('\n').filter(Boolean) : []
+    this.#chars = this.#lines.reduce((n, line) => n + line.length + 1, 0)
+    this.#dirty.delete(this.#open)
+    if (this.#open !== open || text !== read[open]) this.#openDirty = true
     this.#ready = true
     this.#numbered = true
     for (const event of this.#events.filter(e => e.s === this.session)) {
@@ -915,7 +923,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#idle()
   }
 
-  async #boot(kept: LogEvent[], alive: string | null, retired: () => Promise<LogEvent[]> = async () => []): Promise<void> {
+  async #boot(kept: LogEvent[], alive: string | null, stored: () => Promise<LogEvent[]> = async () => []): Promise<void> {
     const cutoff = Date.now() - this.#maxMs
     const seen = new Set<string>()
     const all = kept.filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e))).sort(byTime)
@@ -937,7 +945,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         .findLast(e => LIFECYCLE.includes(e.k))
       return state !== undefined && CLEAN_ENDS.includes(state.k)
     }
-    if (session && !cleanly([...all, ...(await retired())])) {
+    if (session && !cleanly(await stored())) {
       const ago = session === aliveSession && Number(aliveAt) > 0 ? Math.round((Date.now() - Number(aliveAt)) / 60_000) : NaN
       this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }
@@ -1037,8 +1045,12 @@ class EventLog<K extends Kinds> implements Log<K> {
         this.#life.ended
       )
         return
-      if (!this.#closingRetried && this.#share?.retry(Date.now())) return void (this.#closingRetried = true)
+      if (!this.#closingRetried && this.#share?.retry(Date.now())) {
+        this.#closingRetried = true
+        if (!this.#forcing) return
+      }
       if (this.preset !== 'test' && this.#unwritten() && this.#closingRefused < CLOSING_TRIES) return this.#flush(true, true)
+      if (this.#share?.busy) return
       return this.#life.end()
     }
     const now = Date.now()
@@ -1126,4 +1138,6 @@ export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? 
 
 export const quietWhen = (log: Log, quiet: () => boolean): void => (log instanceof EventLog ? log.quietWhen(quiet) : undefined)
 
-export const wakeLog = (log: Log): boolean => log instanceof EventLog && log.wake()
+export const wakeLog = (log: Log): void => (log instanceof EventLog ? log.wake() : undefined)
+
+export const whenEnded = (log: Log, then: () => void): void => (log instanceof EventLog ? log.whenEnded(then) : then())

@@ -19,7 +19,7 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
-import { createLog, inUse, quietWhen, wakeLog, type Log } from '../log.js'
+import { createLog, inUse, quietWhen, wakeLog, whenEnded, type Log } from '../log.js'
 import type { EvenStorage } from '../store.js'
 import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
@@ -318,6 +318,7 @@ export class Glasses {
     if (!shared.logs.has(log)) {
       shared.logs.add(log)
       quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each()))
+      whenEnded(log, () => shared.logs.delete(log))
     }
     this.#life.own(() => shared.idle.delete(idle))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
@@ -613,7 +614,7 @@ export class Glasses {
   }
 
   #wake(): void {
-    for (const log of [...this.#shared.logs]) if (!wakeLog(log)) this.#shared.logs.delete(log)
+    for (const log of [...this.#shared.logs]) wakeLog(log)
   }
 
   #cut(frame: number): void {

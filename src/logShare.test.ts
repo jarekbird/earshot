@@ -2416,6 +2416,63 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('saves what the relay took only while the glasses are quiet, also after the page went and came back as it ended', async () => {
+    let answer = (_: number) => {}
+    let asked = false
+    const { transport } = relay(() => ((asked = true), new Promise<number>(done => (answer = done))), true)
+    let busy = false
+    const log = make({ share: transport })
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await log.sharing(true)
+    log.add('sync.pull', { n: 1 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(asked).toBe(true)
+    busy = true
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    page.dispatchEvent(new Event('pageshow'))
+    const writes: string[] = []
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (writes.push(key), set(key, value))
+    answer(200)
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(writes).not.toContain('earshot.log.share')
+    busy = false
+    await vi.advanceTimersByTimeAsync(2_000)
+    expect(writes).toContain('earshot.log.share')
+  })
+
+  it('writes at once as the page goes while it ends, before a share state it could not save is tried again', async () => {
+    const set = storage.setLocalStorage
+    let refused = 0
+    storage.setLocalStorage = async (key, value) => (key === 'earshot.log.share' ? (refused++, false) : set(key, value))
+    let busy = false
+    const log = make({ share: relay(never).transport })
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await settle()
+    busy = true
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(refused).toBeGreaterThan(0)
+    const writes: string[] = []
+    let release = () => {}
+    storage.setLocalStorage = async (key, value) => {
+      writes.push(key)
+      if (key === 'earshot.log.share') await new Promise<void>(go => (release = go))
+      return set(key, value)
+    }
+    busy = true
+    log.add('sync.pull', { n: 7 })
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect([writes.includes('earshot.log.share'), writes.some(key => /^earshot\.log\.\d+$/.test(key))]).toEqual([true, true])
+    release()
+    await vi.advanceTimersByTimeAsync(5_000)
+  })
+
   it('writes at once as the page goes while it ends, also while a share state is being saved', async () => {
     const log = make({ share: relay(never).transport })
     await loadedOf(log)

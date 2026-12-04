@@ -818,6 +818,62 @@ describe('kept across launches', () => {
     expect(await store.get('earshot.log.1')).toContain('"ms":1')
   })
 
+  it('goes on in an empty slot rather than over one it could not read', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'b'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { ms: 1, outcome: 'ok' }, g: 5 })
+    await store.set('earshot.log.0', line)
+    await store.set('earshot.log.ring', '2')
+    const get = place.getLocalStorage
+    let failed = false
+    place.getLocalStorage = async key => {
+      if (key === 'earshot.log.0' && !failed) {
+        failed = true
+        throw new Error('busy')
+      }
+      return get(key)
+    }
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(10_000)
+    log.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([failed, await store.get('earshot.log.0'), await store.get('earshot.log.1')]).toEqual([
+      true,
+      expect.stringContaining('"ms":1'),
+      expect.stringContaining('app.boot'),
+    ])
+  })
+
+  it('goes on in an empty slot when the open segment fills, rather than over a slot that holds events', async () => {
+    const line = (n: number, g: number) =>
+      JSON.stringify({ t: Date.now(), s: 'b'.repeat(16), n, k: 'sync.pull', l: 'info', d: { ms: n, outcome: 'ok' }, g })
+    const full: string[] = []
+    for (let n = 1; [...full, line(n, n + 100)].join('\n').length < 63_990; n++) full.push(line(n, n + 100))
+    await store.set('earshot.log.0', full.join('\n'))
+    const older = line(1, 1)
+    await store.set('earshot.log.1', older)
+    await store.set('earshot.log.ring', '4')
+    const log = make({ maxEvents: 700 })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(10_000)
+    log.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([await store.get('earshot.log.1'), await store.get('earshot.log.2')]).toEqual([older, expect.stringContaining('app.boot')])
+  })
+
+  it('says the last launch ended uncleanly by its latest lifecycle event, also one older than the log keeps', async () => {
+    const session = 'a'.repeat(16)
+    const line = (n: number, k: string, t: number) => JSON.stringify({ t, s: session, n, k, l: 'info', d: { via: 'page' }, g: n })
+    await store.set(
+      'earshot.log.0',
+      [line(2, 'app.background', Date.now()), line(3, 'app.foreground', Date.now() - 4 * 86_400_000)].join('\n'),
+    )
+    await store.set('earshot.log.alive', `${session}:${Date.now()}:3`)
+    const log = make()
+    await loadedOf(log)
+    expect(kindsOf(log.entries())).toContain('app.unclean')
+    log.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

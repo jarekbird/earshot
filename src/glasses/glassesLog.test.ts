@@ -845,19 +845,16 @@ describe('a log the glasses make', () => {
     vi.useRealTimers()
   })
 
-  it('lets go of each log on a bridge once it has ended, and keeps the one still in use', async () => {
+  it('lets go of each log on a bridge once it has ended, with no call after it, and keeps the one still in use', async () => {
     const fake = fakeBridge()
     const life = new Lifetime()
-    const glasses = new Glasses(life, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'development' }) })
+    new Glasses(life, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'development' }) })
     for (let i = 0; i < 3; i++) {
       const ended = new Lifetime()
       new Glasses(ended, fake.bridge)
       ended.end()
       await settle(5_000)
     }
-    glasses.draw(frame(box('title', 'Threads')))
-    await settle(REBUILD_GAP_MS)
-    await settle(1_000)
     expect(logsOn(fake.bridge)).toBe(1)
     life.end()
   })
