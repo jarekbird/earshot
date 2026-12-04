@@ -91,8 +91,11 @@ export async function count(storage: CountStorage, install: string, bytes: numbe
   return { admitted: true, newDay }
 }
 
+const MAX_LOG_DAYS = 36_500
+
 export function logDaysOf(days: number | undefined): number {
   if (days === undefined) return LOG_DAYS
-  if (!Number.isInteger(days) || days < 1) throw new Error('The relay keeps logs for a whole number of days, one or more.')
+  if (!Number.isInteger(days) || days < 1 || days > MAX_LOG_DAYS)
+    throw new Error("The relay keeps logs for a whole number of days, from one to a hundred years' worth.")
   return days
 }

@@ -1117,7 +1117,7 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   names (or, when that key cannot be read, the session of the newest line stored), and at the latest lifecycle event of it the storage holds that its schema takes, not only those kept in memory: also one older than
   `maxDays`, and one in the slots a smaller ring has not cleared yet; a launch is numbered past every order it reads, of a kind it still has or not, those
   slots included, and a line whose order is no number counts as order 0.
-- **The ring's size is kept** under `earshot.log.ring`, and `createLog` refuses a `maxEvents` whose ring would need more
+- **The ring's size is kept** under `earshot.log.ring`, and `createLog` refuses a `maxEvents` that is not a whole number from 1, a `maxDays` that is not above 0, and a `maxEvents` whose ring would need more
   than the 10,000 slots a kept size can name, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
   tried again by the next launch. A launch with a larger ring writes no slot past the size kept (two when none is kept) until it has

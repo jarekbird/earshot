@@ -1083,6 +1083,19 @@ describe('kept across launches', () => {
     expect(() => make({ maxDays })).toThrow(RangeError)
   })
 
+  it('decides a clean end by the latest lifecycle line of the session, whichever slot it is read from first', async () => {
+    const session = 'a'.repeat(16)
+    const line = (n: number, k: string, d: object) => JSON.stringify({ t: Date.now(), s: session, n, k, l: 'info', d, g: n })
+    await store.set('earshot.log.2', line(5, 'app.exit', { why: 'leave' }))
+    await store.set('earshot.log.3', line(3, 'app.foreground', { via: 'page' }))
+    await store.set('earshot.log.ring', '5')
+    await store.set('earshot.log.alive', `${session}:${Date.now()}:5`)
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    expect(kindsOf(log.entries())).not.toContain('app.unclean')
+    log.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

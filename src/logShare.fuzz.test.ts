@@ -87,6 +87,7 @@ class Disk {
   dead = false
   readonly readers: { choice?: string }[] = []
   readonly joined = new Set<string>()
+  everInstalled = false
   busy = 0
   #tail: Promise<unknown> = Promise.resolve()
   readonly storage: EvenStorage
@@ -125,6 +126,7 @@ class Disk {
           }
           this.items.set(key, value)
           if (key === SHARE_KEY) for (const session of joinedIn(value)) this.joined.add(session)
+          if (key === SHARE_KEY && installed(value)) this.everInstalled = true
           return true
         }),
     }
@@ -182,6 +184,7 @@ interface Call {
   inst: Instance
   prev: Call | undefined
   installOnDisk: boolean
+  installMaybe: boolean
   before: Set<string>
   step: number
   outcome: 'pending' | 'fulfilled' | 'rejected'
@@ -358,6 +361,10 @@ async function run(seed: number): Promise<void> {
         inst,
         prev,
         installOnDisk: installed(inst.disk.items.get(SHARE_KEY)),
+        installMaybe:
+          inst.disk.everInstalled ||
+          installed(inst.disk.items.get(SHARE_KEY)) ||
+          instances.some(other => other !== inst && other.disk === inst.disk && other.shares && other.calls.some(each => each.on)),
         before: on ? new Set() : new Set([...earlier, ...marked, ...instances.flatMap(each => each.log.entries().map(idOf))]),
         step,
         outcome: 'pending',
@@ -571,7 +578,7 @@ async function run(seed: number): Promise<void> {
         call.inst.shares &&
         (forgets(call) ||
           call.prev?.outcome === 'rejected' ||
-          (!call.prev && (call.installOnDisk || !call.inst.calm || restoredOff(call.inst))))
+          (!call.prev && (call.installOnDisk || (!call.inst.calm && call.installMaybe) || restoredOff(call.inst))))
       for (const off of calls.filter(call => !call.on && forgets(call))) {
         const bound = (inst: Instance) =>
           inst === off.inst ||

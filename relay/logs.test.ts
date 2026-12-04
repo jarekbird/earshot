@@ -313,7 +313,12 @@ describe('how long the logs are kept', () => {
     expect([(await post({ events: [event()] })).status, kept.size]).toEqual([204, 1])
   })
 
-  it.each([0, -1, 1.5, Number.NaN, '7'])('is not made with %j days', days => {
+  it('keeps logs for as long as a hundred years, the most it takes', async () => {
+    const { kept, post } = setup({ logDays: 36_500 })
+    expect([(await post({ events: [event()] })).status, kept.size]).toEqual([204, 1])
+  })
+
+  it.each([0, -1, 1.5, Number.NaN, '7', 36_501, 1_000_000_000])('is not made with %j days', days => {
     expect(() => setup({ logDays: days as number })).toThrow('whole number of days')
   })
 })

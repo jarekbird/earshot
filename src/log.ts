@@ -462,7 +462,7 @@ const most = (values: Iterable<number>, from: number): number => {
 interface Stored {
   top: number
   newest?: LogEvent
-  lifecycle: LogEvent[]
+  lifecycle: Map<string, LogEvent>
 }
 
 const orderOf = (e: LogEvent): number => {
@@ -904,14 +904,15 @@ class EventLog<K extends Kinds> implements Log<K> {
       const spec = Object.hasOwn(this.#kinds, e.k) ? this.#kinds[e.k] : undefined
       return !!spec && whole(project(e.d, spec.fields) as Record<string, unknown>, spec.fields)
     }
-    const stored: Stored = { top: 0, lifecycle: [] }
+    const stored: Stored = { top: 0, lifecycle: new Map() }
     const take = (text: string | null | undefined) => {
       for (const e of parseLines(text)) {
         stored.top = Math.max(stored.top, orderOf(e))
         if (!valid(e)) continue
         const newest = stored.newest
         if (e.s !== this.session && (!newest || (orderOf(e) - orderOf(newest) || e.t - newest.t) > 0)) stored.newest = e
-        if (LIFECYCLE.includes(e.k)) stored.lifecycle.push(e)
+        const last = stored.lifecycle.get(e.s)
+        if (LIFECYCLE.includes(e.k) && (!last || e.n > last.n)) stored.lifecycle.set(e.s, e)
       }
     }
     for (const text of read) take(text)
@@ -972,7 +973,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#idle()
   }
 
-  async #boot(kept: LogEvent[], alive: string | null, stored: Stored = { top: 0, lifecycle: [] }): Promise<void> {
+  async #boot(kept: LogEvent[], alive: string | null, stored: Stored = { top: 0, lifecycle: new Map() }): Promise<void> {
     const cutoff = Date.now() - this.#maxMs
     const seen = new Set<string>()
     const all = kept.filter(e => e.t >= cutoff && !seen.has(idOf(e)) && seen.add(idOf(e))).sort(byTime)
@@ -987,14 +988,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const [aliveSession, aliveAt] = (alive ?? '').split(':')
     const named = SESSION.test(aliveSession ?? '') && aliveSession !== this.session
     const session = named && aliveSession ? aliveSession : stored.newest?.s
-    const cleanly = (events: readonly LogEvent[]) => {
-      const state = events
-        .filter(e => e.s === session)
-        .sort((a, b) => a.n - b.n)
-        .findLast(e => LIFECYCLE.includes(e.k))
-      return state !== undefined && CLEAN_ENDS.includes(state.k)
-    }
-    if (session && !cleanly(stored.lifecycle)) {
+    const last = session ? stored.lifecycle.get(session) : undefined
+    if (session && !(last && CLEAN_ENDS.includes(last.k))) {
       const ago = session === aliveSession && Number(aliveAt) > 0 ? Math.round((Date.now() - Number(aliveAt)) / 60_000) : NaN
       this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }
