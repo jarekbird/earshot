@@ -425,7 +425,7 @@ async function inTurn<T>(reads: (() => Promise<T>)[]): Promise<T[]> {
 function quietPlace(
   place: ReturnType<typeof evenPlace>,
   quiet: () => Promise<void>,
-  using: { calls: number; settled: () => void },
+  using: { calls: number; settled: () => void; writing: (key: string) => void },
 ): ReturnType<typeof evenPlace> {
   const counted = async <T>(call: () => Promise<T>): Promise<T> => {
     using.calls++
@@ -439,13 +439,25 @@ function quietPlace(
   return {
     lasts: place.lasts,
     read: key => counted(async () => (await quiet(), place.read(key))),
-    write: (key, text) => counted(async () => (await quiet(), place.write(key, text))),
+    write: (key, text) =>
+      counted(async () => {
+        await quiet()
+        const writing = place.write(key, text)
+        using.writing(key)
+        return writing
+      }),
   }
 }
 
 const users = new WeakMap<object, { ended: () => boolean; done: Promise<void> }>()
 const LIFECYCLE: readonly string[] = ['app.boot', 'app.foreground', 'app.background', 'app.exit'] satisfies Lifecycle[]
 const CLEAN_ENDS: readonly string[] = ['app.background', 'app.exit']
+
+const most = (values: Iterable<number>, from: number): number => {
+  let top = from
+  for (const value of values) if (value > top) top = value
+  return top
+}
 
 const orderOf = (e: LogEvent): number => {
   const g = (e as { g?: unknown }).g
@@ -566,8 +578,9 @@ class EventLog<K extends Kinds> implements Log<K> {
   #ringUnknown = false
   #over = false
   #closingRetried = false
+  #retryOnSegment = false
   #inUse = 2
-  readonly #using = { calls: 0, settled: () => this.#idle() }
+  readonly #using = { calls: 0, settled: () => this.#idle(), writing: (key: string) => this.#reached(key) }
   #finished = () => {}
   #after: Promise<void> = Promise.resolve()
   readonly #waking = new Set<() => void>()
@@ -888,7 +901,8 @@ class EventLog<K extends Kinds> implements Log<K> {
       const spec = Object.hasOwn(this.#kinds, e.k) ? this.#kinds[e.k] : undefined
       return !!spec && whole(project(e.d, spec.fields) as Record<string, unknown>, spec.fields)
     }
-    const stored = [...read.flatMap(text => parseLines(text)), ...retired].filter(valid)
+    const lines = [...read.flatMap(text => parseLines(text)), ...retired]
+    const stored = lines.filter(valid)
     const cutoff = Date.now() - this.#maxMs
     const texts = read.map((text, i) => {
       if (!text) return text
@@ -911,8 +925,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     })
     const segments = texts.map(parseLines)
     const aliveG = Number((alive ?? '').split(':')[2])
-    this.#g =
-      Math.max(isOrder(aliveG) ? aliveG : 0, ...[...segments.flat(), ...stored].map(orderOf), ...sentOrders(shared ?? null)) + LAUNCH_GAP
+    this.#g = most([...segments.flat(), ...lines].map(orderOf), most(sentOrders(shared ?? null), isOrder(aliveG) ? aliveG : 0)) + LAUNCH_GAP
     this.#first = this.#g + 1
     const unseen = ring === undefined || (ring !== null && !sized) || was > this.#segments || read.includes(undefined)
     const earlier = unseen || read.some(text => parseLines(text).some(e => e.s !== this.session))
@@ -922,7 +935,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const used = read.reduce((last, text, i) => (text ? i + 1 : last), 0)
     this.#inUse = Math.min(this.#segments, Math.max(2, used))
     const lasts = segments.map(events => events.reduce((g, e) => Math.max(g, orderOf(e)), -Infinity))
-    const newest = Math.max(...lasts)
+    const newest = most(lasts, -Infinity)
     const open = newest > -Infinity ? lasts.indexOf(newest) : -1
     await this.#boot(segments.flat(), alive, stored)
     const text = (open >= 0 && texts[open]) || ''
@@ -937,6 +950,10 @@ class EventLog<K extends Kinds> implements Log<K> {
     for (const event of this.#events.filter(e => e.s === this.session)) {
       this.#orders.set(event, ++this.#g)
       this.#append(this.#stored(event))
+    }
+    if (this.#forcing) {
+      if (this.#closing) this.#tick()
+      else this.#flush(true)
     }
     this.#idle()
   }
@@ -1056,6 +1073,12 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (this.#events.some(e => e.t < cutoff)) this.#events = this.#events.filter(e => e.t >= cutoff)
   }
 
+  #reached(key: string): void {
+    if (!this.#retryOnSegment || !/^\d+$/.test(key.slice(SEGMENT_KEY.length)) || !key.startsWith(SEGMENT_KEY)) return
+    this.#retryOnSegment = false
+    if (!this.#closingRetried && this.#share?.retry(Date.now())) this.#closingRetried = true
+  }
+
   #tick(): void {
     if (this.#closing) {
       if (this.#over) return this.#life.end()
@@ -1068,7 +1091,11 @@ class EventLog<K extends Kinds> implements Log<K> {
       )
         return
       const writing = this.preset !== 'test' && this.#unwritten() && this.#closingRefused < CLOSING_TRIES
-      if (this.#forcing && writing) this.#flush(true, true)
+      if (this.#forcing && writing) {
+        const segments = this.#openDirty || this.#dirty.size > 0
+        this.#flush(true, true)
+        if (segments) return void (this.#retryOnSegment = true)
+      }
       if (!this.#closingRetried && this.#share?.retry(Date.now())) return void (this.#closingRetried = true)
       if (this.#forcing && writing) return
       if (writing) return this.#flush(true, true)

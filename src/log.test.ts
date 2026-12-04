@@ -997,6 +997,74 @@ describe('kept across launches', () => {
     next.end()
   })
 
+  it('numbers a launch past a stored line of a kind it no longer has, and keeps that line out of the log', async () => {
+    const order = 3 * 2 ** 32 + 42
+    await store.set('earshot.log.2', JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n: 1, k: 'scan.hit', l: 'info', d: {}, g: order }))
+    await store.set('earshot.log.ring', '5')
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => (key === 'earshot.log.2' ? false : set(key, value))
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(6_000)
+    const boot = ((await store.get('earshot.log.0')) ?? '').split('\n').map(line => JSON.parse(line) as { k: string; g: number })
+    expect(boot.find(e => e.k === 'app.boot')!.g).toBeGreaterThan(order)
+    expect(kindsOf(log.entries())).not.toContain('scan.hit')
+    log.end()
+  })
+
+  it('loads a ring of many slots full of events, and hands its storage on', async () => {
+    const line = (n: number) => JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n, k: 'sync.tick', l: 'info', d: { n }, g: n })
+    for (let slot = 1; slot <= 300; slot++)
+      await store.set(`earshot.log.${slot}`, Array.from({ length: 500 }, (_, i) => line(slot * 1_000 + i)).join('\n'))
+    await store.set('earshot.log.ring', '301')
+    const first = make({ maxEvents: 10 })
+    let loaded = 0
+    void first.bundle().then(() => loaded++)
+    await vi.advanceTimersByTimeAsync(5_000)
+    first.end()
+    const second = make({ maxEvents: 10 })
+    void loadedOf(second).then(() => loaded++)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(loaded).toBe(2)
+    second.end()
+  })
+
+  it('writes at once once it has loaded when the page went while it loaded', async () => {
+    let release = () => {}
+    const get = place.getLocalStorage
+    place.getLocalStorage = async key => {
+      if (key === 'earshot.log.0') await new Promise<void>(go => (release = go))
+      return get(key)
+    }
+    let quiet = true
+    const log = make()
+    quietWhen(log, () => quiet)
+    await settle()
+    quiet = false
+    page.dispatchEvent(new Event('pagehide'))
+    place.writes.length = 0
+    release()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(place.writes.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
+    log.end()
+  })
+
+  it('loads a ring of many slots it keeps, full of events, and hands its storage on', async () => {
+    const line = (n: number) => JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n, k: 'sync.tick', l: 'info', d: { n }, g: n })
+    for (let slot = 0; slot < 180; slot++)
+      await store.set(`earshot.log.${slot}`, Array.from({ length: 400 }, (_, i) => line(slot * 1_000 + i + 1)).join('\n'))
+    const first = make({ maxEvents: 48_000 })
+    let loaded = 0
+    void loadedOf(first).then(() => loaded++)
+    await vi.advanceTimersByTimeAsync(5_000)
+    first.end()
+    const second = make({ maxEvents: 48_000 })
+    void loadedOf(second).then(() => loaded++)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(loaded).toBe(2)
+    second.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

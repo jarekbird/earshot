@@ -2441,7 +2441,7 @@ describe('the end of a log', () => {
     expect(started).toContain('earshot.log.share')
   })
 
-  it('as the page goes while it ends, writes its segments before it tries again a share state it could not save, on a storage that takes one call at a time', async () => {
+  it('as the page goes while it ends, writes its segments before it tries again a share state it could not save, on a storage that takes one call at a time, also when it could not read them at first', async () => {
     const set = storage.setLocalStorage
     let refusing = true
     let busy = false
@@ -2458,6 +2458,19 @@ describe('the end of a log', () => {
       chain = run.catch(() => {})
       return run
     }
+    const get = storage.getLocalStorage
+    const unread = new Set<string>()
+    storage.getLocalStorage = key => {
+      const run = chain.then(() => {
+        if (/^earshot\.log\.\d+$/.test(key) && !unread.has(key)) {
+          unread.add(key)
+          throw new Error('The read failed.')
+        }
+        return get(key)
+      })
+      chain = run.catch(() => {})
+      return run
+    }
     const log = make({ share: relay(never).transport })
     quietWhen(log, () => !busy)
     await loadedOf(log)
@@ -2469,7 +2482,9 @@ describe('the end of a log', () => {
     log.end()
     page.dispatchEvent(new Event('pagehide'))
     await settle()
-    expect(started[0]).toMatch(/^earshot\.log\.\d+$/)
+    const segment = started.findIndex(key => /^earshot\.log\.\d+$/.test(key))
+    const share = started.indexOf('earshot.log.share')
+    expect([segment >= 0, share === -1 || segment < share]).toEqual([true, true])
     release()
     await vi.advanceTimersByTimeAsync(5_000)
   })

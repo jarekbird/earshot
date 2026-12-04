@@ -407,7 +407,7 @@ export class LogShare {
     const to = transport.destination
     const install = this.#state!.install!
     const order = (e: LogEvent) => this.source.order(e)
-    const upTo = Math.max(0, ...this.source.entries().map(order))
+    const upTo = this.source.entries().reduce((top, e) => Math.max(top, order(e)), 0)
     for (;;) {
       if (life.ended) return
       const now = Date.now()
