@@ -2398,13 +2398,11 @@ describe('the action to share, made by Earshot', () => {
     expect(none.shareAction({ none: 'This build shares no logs' }).blocked()).toBe('This build shares no logs')
     expect(await none.shareAction().run()).toEqual({ done: false, why: 'blocked', say: 'This app shares no logs' })
     expect(() => none.shareAction({ share: 'Log sharing', stop: 'Log sharing' })).toThrow(/different words/)
-    expect(() => none.shareAction({ share: 'Toggle logs', stop: 'Tog\u200Bgle  logs' })).toThrow(/different words/)
+    expect(() => none.shareAction({ share: 'Toggle logs', stop: 'Tog\u200Bgle  logs' })).toThrow(/one short line/)
     expect(() => none.shareAction({ share: 'Logs\nDeveloper\nConfirm\nOn', stop: 'Logs\nDeveloper\nConfirm\nOff' })).toThrow(
       /one short line/,
     )
     expect(() => none.shareAction({ share: 'Send this app log to its developer now', stop: 'Stop' })).toThrow(/one short line/)
-    expect(() => none.shareAction({ share: 'Logs ✓', stop: 'Logs ✗' })).toThrow(/one short line/)
-    expect(() => none.shareAction({ share: 'Share logs', stop: 'Share logs\u034F' })).toThrow(/one short line/)
     expect(() =>
       none.shareAction({ share: ['App', 'log', 'on'].join(' '.repeat(40)), stop: ['App', 'log', 'off'].join(' '.repeat(40)) }),
     ).toThrow(/one short line/)

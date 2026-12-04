@@ -607,6 +607,65 @@ describe('how a run ended, whatever moved while it ran', () => {
   })
 })
 
+describe('a confirmation asked again', () => {
+  it('says it changed, so labels that look alike never confirm the other way unseen', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', share: { destination: 'relay', send: async () => 204 } })
+    const share = log.shareAction({ share: 'Logs ✓', stop: 'Logs ✗' })
+    const router = new Router({ home: { id: 'home', actions: () => [share], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Logs ✓')
+    await settle()
+    const first = fake.overlay()
+    await log.sharing(true)
+    await settle()
+    fake.tap()
+    await settle()
+    expect([first.includes('It changed'), fake.overlay().includes('It changed'), log.shareStatus.on]).toEqual([false, true, true])
+    life.end()
+    log.end()
+  })
+})
+
+describe('an action its screen called off', () => {
+  it('is left when the screen it worked for ended its work, and the shell goes on', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['go', 'fetch'] })
+    let router: Router | undefined
+    let screen: Lifetime | undefined
+    const fetch = action({
+      id: 'fetch',
+      say: 'Fetch',
+      risk: 'safe',
+      run: () => screen!.guard(new Promise<void>(() => {})),
+    })
+    const child = {
+      id: 'child',
+      actions: () => [fetch],
+      enter: (made: Lifetime) => void (screen = made),
+      view: () => text({ title: 'Child', body: '' }),
+    }
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => router!.open(child) })
+    router = new Router({ home: { id: 'home', actions: () => [go], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Go')
+    await settle()
+    fake.pick('Fetch')
+    await settle()
+    fake.double()
+    await settle()
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
+      ['go', 'done'],
+      ['fetch', 'left'],
+    ])
+    life.end()
+  })
+})
+
 describe('the action to share, on the glasses', () => {
   it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
     const life = new Lifetime()
@@ -630,7 +689,7 @@ describe('the action to share, on the glasses', () => {
     fake.tap()
     await settle()
     expect(log.shareStatus.on).toBe(true)
-    expect(fake.overlay()).toContain('Stop sharing logs?')
+    expect(fake.overlay()).toContain('It changed: Stop sharing logs?')
     fake.tap()
     await settle()
     expect(log.shareStatus.on).toBe(false)

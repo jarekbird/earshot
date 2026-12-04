@@ -520,7 +520,8 @@ describe('what the glasses show stays out of the log', () => {
       preset: 'development',
     })
     new Glasses(life, fake.bridge, { log })
-    const other = new Glasses(life, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'test' }) })
+    const ended = new Lifetime()
+    const other = new Glasses(ended, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'test' }) })
     other.draw(frame(box('title', 'Threads')))
     await settle(REBUILD_GAP_MS)
     await settle(6_000)
@@ -528,6 +529,7 @@ describe('what the glasses show stays out of the log', () => {
     other.draw(frame(box('title', 'Slow')))
     await settle()
     writes.length = 0
+    ended.end()
     log.add('app.exit', { why: 'leave' })
     await settle(20_000)
     expect(writes).toEqual([])

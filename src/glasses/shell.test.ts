@@ -8397,8 +8397,8 @@ describe('a hold', () => {
   })
 
   it.each([
-    ['the row says something else', 'Select: Archive draft?\nTap to confirm', ['archive']],
-    ['its action says something else', 'Shred: Publish draft?\nTap to confirm', ['publish']],
+    ['the row says something else', 'It changed: Select: Archive draft?\nTap to confirm', ['archive']],
+    ['its action says something else', 'It changed: Shred: Publish draft?\nTap to confirm', ['publish']],
   ] as const)(
     'asks again when a row is asked about, and by the tap %s than the glasses asked: what is confirmed is what was on show, so the tap runs nothing and the new question is put',
     async (what, again, then) => {
@@ -9567,7 +9567,7 @@ describe('a hold', () => {
     Object.assign(act, { run: (target?: string) => Reflect.apply(made, act, [target]) })
     fake.tap()
     await settle()
-    expect([did, front()]).toEqual([[], 'Select: Archive draft?\nTap to confirm'])
+    expect([did, front()]).toEqual([[], 'It changed: Select: Archive draft?\nTap to confirm'])
   })
 
   it('does not ask about a row said by name over "Listening" when reading the work of its action, to hold the tap to it, began a new hold', async () => {
@@ -10384,7 +10384,7 @@ describe('a hold', () => {
     label = 'Archive'
     fake.tap()
     await settle()
-    expect([did, front()]).toEqual([[], 'Archive?\nTap to confirm'])
+    expect([did, front()]).toEqual([[], 'It changed: Archive?\nTap to confirm'])
     fake.tap()
     await settle()
     expect(did).toEqual(['Archive'])
@@ -10577,7 +10577,7 @@ describe('a hold', () => {
     armed = true
     fake.tap()
     await settle()
-    expect([did, front()]).toEqual([[], 'Select: Publish draft?\nTap to confirm'])
+    expect([did, front()]).toEqual([[], 'It changed: Select: Publish draft?\nTap to confirm'])
   })
 
   it('goes back at "Go back." on a list whose row under the cursor can say only once whether the app keeps it to itself: it is asked that once, for what the model is told of the screen, as on `main`, and not again for a command that is something else', async () => {

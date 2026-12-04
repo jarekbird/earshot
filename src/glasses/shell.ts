@@ -47,6 +47,7 @@ type Acted = 'done' | 'failed' | 'blocked' | 'gone' | 'unknown' | 'changed' | 'l
 
 export interface ShellWords {
   gone: string
+  changed: string
   failed: string
   confirm: string
   unavailable: string
@@ -91,6 +92,7 @@ const WORDS: ShellWords = {
   gone: 'That is gone',
   failed: 'That did not work',
   confirm: 'Tap to confirm',
+  changed: 'It changed',
   unavailable: 'Not available here',
   more: 'More…',
   listening: 'Listening',
@@ -1212,6 +1214,7 @@ export class Shell {
     turn: number,
     voiced: boolean,
     risk: Risk,
+    changed = false,
   ): void {
     const instead = pass && this.#voice?.instead
     const label = reading(() => chosen.say)
@@ -1220,13 +1223,14 @@ export class Shell {
     if (label === UNREAD || run === UNREAD || row === UNREAD) return this.notice(this.#words.unavailable)
     const through = run && unless(chosen, run)
     const asked = [
-      `${label}${row === undefined ? '' : `: ${row}`}?`,
+      `${changed ? `${this.#words.changed}: ` : ''}${label}${row === undefined ? '' : `: ${row}`}?`,
       this.#words.confirm,
       ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
     ]
     this.#show(asked.join('\n'))
     const shown: Told = (_, now) => reading(() => twice(() => now?.say === row && chosen.say === label)) === true
-    const again = (now: string | undefined | typeof UNREAD) => this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced, risk)
+    const again = (now: string | undefined | typeof UNREAD) =>
+      this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced, risk, true)
     this.#asking = {
       yes: () => void (still() && this.#run(chosen, targetId, false, risk, { as: shown, ask: again, through, run, voiced, asked: true })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
@@ -1287,7 +1291,10 @@ export class Shell {
       if (outcome.why === 'blocked') return this.notice(outcome.say)
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
-      if (error instanceof LifetimeEnded) return
+      if (error instanceof LifetimeEnded) {
+        if (!this.#life.ended) ended('left')
+        return
+      }
       ended('failed', error)
       console.error(error)
       this.notice(this.#words.failed)

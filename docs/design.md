@@ -1030,18 +1030,20 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   ids too. The shell decides before it hands the event to the log, so a log of the app's own never sees an id it was
   not to keep, and the log's field takes only those names as words, never scrubbed.
 - **Outcomes.** The outcome says how the action itself ended: `left` is one whose screen the wearer moved off
-  before it ran, so it never ran; one that ran to its end is `done`, whatever moved while it ran. Who moved the
-  screen while an action waited (the wearer, another action, or the action after an `await`) cannot be told apart
-  without the app's help, and the glasses' own events already put each move on the timeline. Earshot's own moves (Go back, Go home and the
+  before it ran, so it never ran, or whose work its screen's lifetime ended (`LifetimeEnded` while the shell goes
+  on); one that ran to its end is `done`, whatever moved while it ran. Who moved the screen while an action waited
+  (the wearer, another action, or the action after an `await`) cannot be told apart without the app's help; the
+  inputs and draws around it show what the wearer did and saw. Earshot's own moves (Go back, Go home and the
   moves on a screen) are detail when done; every other action is kept. Opening More or a pick list is a screen, not an action: the action picked there is the one logged.
 - **A switch to share, made by Earshot.** `log.shareAction(words?)` is an action the app lists with its others
   (E3, E9): `earshot.share`, risk `confirm` (E21), saying "Share logs" while off and "Stop sharing logs" while on,
   each asked first. It turns sharing on or off; blocked, it says "This app shares no logs" when the log has no
   `share` (or is `test`). The label is read again when the wearer taps yes, so a choice that changed while it asked
-  is asked again, never turned the other way. Each label must already be as the glasses show it (one line, no
-  hidden characters, no runs of spaces) and at most 32 bytes (as a menu item is), and the two must differ in their
-  letters or digits (a symbol or a mark the font may not draw does not count), or `shareAction` throws, since only the label says which way a
-  tap goes. The words are the app's to change.
+  is asked again, never turned the other way, and the shell puts "It changed:" before a question it asks again
+  for this reason (for every action, `words.changed`), so two labels that look alike on the glasses never confirm
+  the other way unseen: which glyphs the font draws is the glasses' to know, not the log's. Each label must already
+  be as the glasses show it (one line, no hidden characters, no runs of spaces) and at most 32 bytes (as a menu
+  item is), and the two must differ, or `shareAction` throws. The words are the app's to change.
 - **The choice is kept, by simple rules.** The wearer's last word is kept under `earshot.log.sharing`, `on` or `off`,
   so neither old `off` nor new `on` can be undone by a write that was lost:
   - Turning off writes `off` before its forget, and only when there is something to forget, so an app that restores
