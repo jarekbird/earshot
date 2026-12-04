@@ -1320,7 +1320,7 @@ describe('sharing the log with the developer', () => {
     const get = storage.getLocalStorage
     let release = () => {}
     storage.getLocalStorage = key =>
-      key === 'earshot.log.0' ? new Promise<string>(done => (release = () => void get(key).then(done))) : get(key)
+      key === 'earshot.log.0' ? new Promise<string | null>(done => (release = () => void get(key).then(done))) : get(key)
     const { transport, pulls } = relay()
     const log = make({ share: transport })
     log.add('sync.pull', { n: 1 })
@@ -2403,6 +2403,8 @@ describe('the action to share, made by Earshot', () => {
       /one short line/,
     )
     expect(() => none.shareAction({ share: 'Send this app log to its developer now', stop: 'Stop' })).toThrow(/one short line/)
+    expect(() => none.shareAction({ share: 'Logs ✓', stop: 'Logs ✗' })).toThrow(/one short line/)
+    expect(() => none.shareAction({ share: 'Share logs', stop: 'Share logs\u034F' })).toThrow(/one short line/)
     expect(() =>
       none.shareAction({ share: ['App', 'log', 'on'].join(' '.repeat(40)), stop: ['App', 'log', 'off'].join(' '.repeat(40)) }),
     ).toThrow(/one short line/)

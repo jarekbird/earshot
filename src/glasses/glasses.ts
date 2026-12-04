@@ -244,6 +244,7 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
 const LOGS = new WeakMap<Glasses, GlassesLog>()
+const QUIETS = new WeakMap<object, Set<() => boolean>>()
 
 export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
 
@@ -299,15 +300,18 @@ export class Glasses {
     this.#trace = options.trace === true ? line => console.info(line) : options.trace || undefined
     const log = options.log ?? this.#own(bridge)
     const logged = (this.#logged = new GlassesLog(this.#life, log, this.#now))
-    if (logged) LOGS.set(this, logged)
+    LOGS.set(this, logged)
     const watch = options.watch
-    this.#watch = logged
-      ? (drawing: Drawing, threw = false, drawn?: Frame) => {
-          logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
-          watch?.(drawing)
-        }
-      : (watch ?? (() => {}))
-    if (log) quietWhen(log, () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0)))
+    this.#watch = (drawing: Drawing, threw = false, drawn?: Frame) => {
+      logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
+      watch?.(drawing)
+    }
+    const quiets = QUIETS.get(bridge) ?? new Set<() => boolean>()
+    QUIETS.set(bridge, quiets)
+    const quiet = () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0))
+    quiets.add(quiet)
+    this.#life.own(() => quiets.delete(quiet))
+    quietWhen(log, () => quiet() && [...quiets].every(each => each()))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0

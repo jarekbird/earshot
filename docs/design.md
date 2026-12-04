@@ -1005,7 +1005,7 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
 
 - **A log by default.** `Glasses` makes one when the app passes none: on the bridge itself as its storage (so it
   takes its turn with any other log on that bridge, One log on a storage at a time below), in memory when the bridge
-  has no storage calls, with the version `unknown` and the preset `production`, and ends it with itself. It adds no
+  has no storage calls or another log in use holds it, with the version `unknown` and the preset `production`, and ends it with itself. It adds no
   API: an app that wants its log, its version, its preset, its own kinds or sharing makes its own and passes it, and
   one that wants nothing written passes its own made with `storage: null`, which keeps it in memory only. Its cost
   is any log's: up to about 1.9 MB of the Even app's storage under Earshot's keys.
@@ -1029,16 +1029,18 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   `earshot.down`, `earshot.choose`). Any other action is logged without it, an app's action that takes one of those
   ids too. The shell decides before it hands the event to the log, so a log of the app's own never sees an id it was
   not to keep, and the log's field takes only those names as words, never scrubbed.
-- **Outcomes.** `left` is an action whose screen the wearer moved off before it ran, or while it ran, by an input:
-  a gesture, or another action the wearer ran, such as Go back. What it went on to do is the app's. An action that
-  moved to another screen itself, by opening or jumping, is `done`. Earshot's own moves (Go back, Go home and the
+- **Outcomes.** The outcome says how the action itself ended: `left` is one whose screen the wearer moved off
+  before it ran, so it never ran; one that ran to its end is `done`, whatever moved while it ran. Who moved the
+  screen while an action waited (the wearer, another action, or the action after an `await`) cannot be told apart
+  without the app's help, and the glasses' own events already put each move on the timeline. Earshot's own moves (Go back, Go home and the
   moves on a screen) are detail when done; every other action is kept. Opening More or a pick list is a screen, not an action: the action picked there is the one logged.
 - **A switch to share, made by Earshot.** `log.shareAction(words?)` is an action the app lists with its others
   (E3, E9): `earshot.share`, risk `confirm` (E21), saying "Share logs" while off and "Stop sharing logs" while on,
   each asked first. It turns sharing on or off; blocked, it says "This app shares no logs" when the log has no
   `share` (or is `test`). The label is read again when the wearer taps yes, so a choice that changed while it asked
   is asked again, never turned the other way. Each label must already be as the glasses show it (one line, no
-  hidden characters, no runs of spaces) and at most 32 bytes (as a menu item is), and the two must differ, or `shareAction` throws, since only the label says which way a
+  hidden characters, no runs of spaces) and at most 32 bytes (as a menu item is), and the two must differ in their
+  letters or digits (a symbol or a mark the font may not draw does not count), or `shareAction` throws, since only the label says which way a
   tap goes. The words are the app's to change.
 - **The choice is kept, by simple rules.** The wearer's last word is kept under `earshot.log.sharing`, `on` or `off`,
   so neither old `off` nor new `on` can be undone by a write that was lost:
@@ -1189,7 +1191,8 @@ refused batch.
   sends again rather than lose. Sharing is at least once across launches, and `earshot-logs` drops the copies by
   `s:n`. An order number read back is taken only as a whole number from 0 to 2^52, so counting on from it always
   counts. Each launch adds 2^32, so that bound is a million launches away; a number past it only comes from damaged
-  storage, which is taken as a guessed state: a forget that lets no launch through.
+  storage: in the share state it makes the state guessed (a forget that lets no launch through); in a segment's line
+  or the alive key it is read as 0, so that event is never sent and counting goes on from the others.
 - Batches are at most 60 KB and 500 events. A transport may say the age of events it takes (`takes`); `relayLogs`
   takes what the relay does, four days back less an hour and a day ahead, so an event out of that never gets a whole
   batch refused: for that destination it is settled unsent. A transport that says nothing is sent every event. Its

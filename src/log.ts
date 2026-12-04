@@ -358,6 +358,8 @@ export interface ShareWords {
 
 const labelled = (words: string) => oneLine(words) === words && new TextEncoder().encode(words).length <= MAX_LABEL_BYTES
 
+const marks = (words: string) => [...words.normalize('NFKC').matchAll(/[\p{L}\p{N}]/gu)].join('').toLowerCase()
+
 const SHARE_WORDS: ShareWords = {
   share: 'Share logs',
   stop: 'Stop sharing logs',
@@ -675,7 +677,7 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
-    if ([said.share, said.stop].some(words => !labelled(words)) || oneLine(said.share) === oneLine(said.stop))
+    if ([said.share, said.stop].some(words => !labelled(words)) || marks(said.share) === marks(said.stop))
       throw new RangeError('Sharing and stopping each need one short line of different words, so a tap confirms the one the wearer read.')
     const log = this
     return earshotAction({

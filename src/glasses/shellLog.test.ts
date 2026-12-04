@@ -267,8 +267,8 @@ describe('the names of actions in the log', () => {
   })
 })
 
-describe('an action the wearer left', () => {
-  it('is left when the wearer moved off its screen while it ran, and done when it moved on by itself', async () => {
+describe('an action whose screen the wearer left', () => {
+  it('logs how an action ended, done also when the wearer moved off its screen while it ran', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()
     const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['wait', 'next'] })
@@ -294,7 +294,7 @@ describe('an action the wearer left', () => {
     await settle()
     expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
       ['next', 'done'],
-      ['wait', 'left'],
+      ['wait', 'done'],
     ])
     life.end()
   })
@@ -363,7 +363,7 @@ describe('actions in the log, as the shell runs them', () => {
 })
 
 describe('the outcome of an action, from what moved', () => {
-  it('is done when an action of the screen jumps away itself, and left when the wearer goes back while an app-wide one runs', async () => {
+  it('is done when an action of the screen jumps away itself, and when an app-wide one ends after the wearer went back', async () => {
     let finish = () => {}
     let router: Router | undefined
     const summary = { id: 'summary', view: () => text({ title: 'Summary', body: '' }) }
@@ -393,7 +393,7 @@ describe('the outcome of an action, from what moved', () => {
     expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
       ['go', 'done'],
       ['jump', 'done'],
-      ['slow', 'left'],
+      ['slow', 'done'],
     ])
     life.end()
   })
@@ -437,7 +437,7 @@ describe('the outcome of an action, from what moved', () => {
 })
 
 describe('what the shell hands the log of an action', () => {
-  it('is left when the wearer goes back through the menu while it runs', async () => {
+  it('is done when the wearer went back through the menu while it ran', async () => {
     let finish = () => {}
     let router: Router | undefined
     const slow = action({ id: 'slow', say: 'Slow', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
@@ -460,7 +460,7 @@ describe('what the shell hands the log of an action', () => {
     expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
       ['go', 'done'],
       ['back', 'done'],
-      ['slow', 'left'],
+      ['slow', 'done'],
     ])
     life.end()
   })
@@ -493,7 +493,7 @@ describe('what the shell hands the log of an action', () => {
   })
 })
 
-describe('which run the wearer left', () => {
+describe('how a run ended, whatever moved while it ran', () => {
   const setUp = (home: Screen, voice?: VoiceOptions) => {
     const life = new Lifetime()
     const fake = fakeBridge()
@@ -504,7 +504,7 @@ describe('which run the wearer left', () => {
   }
   const outcomes = (log: Log) => of(log, 'app.action').map(e => [e.d.id, e.d.outcome])
 
-  it('is left when the wearer says Go back while it runs', async () => {
+  it('is done when the wearer said Go back while it ran', async () => {
     let finish = () => {}
     let router: Router | undefined
     const slow = action({ id: 'slow', say: 'Slow', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
@@ -527,12 +527,12 @@ describe('which run the wearer left', () => {
     expect(outcomes(set.log)).toEqual([
       ['go', 'done'],
       ['back', 'done'],
-      ['slow', 'left'],
+      ['slow', 'done'],
     ])
     set.life.end()
   })
 
-  it('is left when another row of the same action goes back while it runs', async () => {
+  it('is done when another row of the same action went back while it ran', async () => {
     let finish = () => {}
     let router: Router | undefined
     const open = action({
@@ -560,7 +560,7 @@ describe('which run the wearer left', () => {
     expect(outcomes(set.log)).toEqual([
       ['go', 'done'],
       ['open', 'done'],
-      ['open', 'left'],
+      ['open', 'done'],
     ])
     set.life.end()
   })

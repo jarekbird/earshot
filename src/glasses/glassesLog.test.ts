@@ -506,6 +506,36 @@ describe('what the glasses show stays out of the log', () => {
     await settle(1_000)
     expect(writes.length).toBeGreaterThan(0)
   })
+  it('writes the log only while no call waits of any glasses on its bridge', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? null,
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    new Glasses(life, fake.bridge, { log })
+    const other = new Glasses(life, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'test' }) })
+    other.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    await settle(6_000)
+    const release = slowUpdates(fake)
+    other.draw(frame(box('title', 'Slow')))
+    await settle()
+    writes.length = 0
+    log.add('app.exit', { why: 'leave' })
+    await settle(20_000)
+    expect(writes).toEqual([])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+    life.end()
+  })
 })
 
 describe('a log the glasses make', () => {

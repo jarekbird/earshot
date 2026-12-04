@@ -24,7 +24,7 @@ export interface StoreOptions {
 }
 
 export interface EvenStorage {
-  getLocalStorage(key: string): Promise<string>
+  getLocalStorage(key: string): Promise<string | null>
   setLocalStorage(key: string, value: string): Promise<boolean>
 }
 
