@@ -934,6 +934,69 @@ describe('kept across launches', () => {
     expect(heldBy(place)).toBe(false)
   })
 
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])('loads, and hands its storage on, when a stored line has an order that is no number, %s an alive key', async (_, alive) => {
+    const line = (s: string, n: number, g: unknown) =>
+      JSON.stringify({ t: Date.now(), s, n, k: 'app.boot', l: 'info', d: { v: '1.2.3', preset: 'development' }, g })
+    await store.set('earshot.log.0', [line('a'.repeat(16), 1, 1), line('c'.repeat(16), 1, { valueOf: 0, toString: 0 })].join('\n'))
+    if (alive) await store.set('earshot.log.alive', `${'a'.repeat(16)}:${Date.now()}:1`)
+    const first = make()
+    let loaded = 0
+    void loadedOf(first).then(() => loaded++)
+    await vi.advanceTimersByTimeAsync(1_000)
+    first.end()
+    const second = make()
+    void loadedOf(second).then(() => loaded++)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(loaded).toBe(2)
+    second.end()
+  })
+
+  it('as the page goes while it ends, starts a write that waits for quiet glasses at once', async () => {
+    let quiet = true
+    const log = make()
+    quietWhen(log, () => quiet)
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(6_000)
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    place.writes.length = 0
+    log.end()
+    quiet = false
+    await settle()
+    expect(place.writes).toEqual([])
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect(place.writes.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
+  })
+
+  it('numbers a launch past the orders in slots a smaller ring has not cleared, so a crash after it is still found', async () => {
+    const line = (n: number, k: string, d: object, g: number) => JSON.stringify({ t: Date.now(), s: 'a'.repeat(16), n, k, l: 'info', d, g })
+    await store.set(
+      'earshot.log.2',
+      [line(1, 'app.boot', { v: '1.2.3', preset: 'development' }, 2 ** 32 + 9), line(2, 'app.exit', { why: 'leave' }, 2 ** 32 + 10)].join(
+        '\n',
+      ),
+    )
+    await store.set('earshot.log.ring', '5')
+    const get = place.getLocalStorage
+    place.getLocalStorage = async key => {
+      if (key === 'earshot.log.alive') throw new Error('busy')
+      return get(key)
+    }
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => (key === 'earshot.log.2' ? false : set(key, value))
+    const crashed = make({ maxEvents: 10 })
+    await loadedOf(crashed)
+    await vi.advanceTimersByTimeAsync(6_000)
+    const next = make({ maxEvents: 10 })
+    await loadedOf(next)
+    expect(kindsOf(next.entries())).toContain('app.unclean')
+    crashed.end()
+    next.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

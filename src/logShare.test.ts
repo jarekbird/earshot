@@ -2416,6 +2416,31 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('as the page goes while it ends, also tries again a share state it could not save, while its segments are still on their way', async () => {
+    const set = storage.setLocalStorage
+    let refusing = true
+    let busy = false
+    const started: string[] = []
+    storage.setLocalStorage = async (key, value) => {
+      if (refusing) return key === 'earshot.log.share' ? false : set(key, value)
+      started.push(key)
+      if (/^earshot\.log\.\d+$/.test(key)) await new Promise<void>(() => {})
+      return set(key, value)
+    }
+    const log = make({ share: relay(never).transport })
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await settle()
+    busy = true
+    await vi.advanceTimersByTimeAsync(6_000)
+    refusing = false
+    log.add('sync.pull', { n: 7 })
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect(started).toContain('earshot.log.share')
+  })
+
   it('as the page goes while it ends, writes its segments before it tries again a share state it could not save, on a storage that takes one call at a time', async () => {
     const set = storage.setLocalStorage
     let refusing = true
