@@ -607,34 +607,6 @@ describe('how a run ended, whatever moved while it ran', () => {
   })
 })
 
-describe('a confirmation asked again', () => {
-  it('is refused, not asked again, when what changed would look the same on the glasses', async () => {
-    const life = new Lifetime()
-    const fake = fakeBridge()
-    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['reset'] })
-    let second = false
-    const reset: string[] = []
-    const spec = {
-      id: 'reset',
-      risk: 'confirm' as const,
-      get say() {
-        return second ? 'Reset\u200B timer' : 'Reset timer'
-      },
-      run: () => void reset.push(second ? 'second' : 'first'),
-    }
-    const router = new Router({ home: { id: 'home', actions: () => [action(spec)], view: () => text({ title: 'Home', body: '' }) } })
-    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
-    await settle()
-    fake.pick('Reset timer')
-    await settle()
-    second = true
-    fake.tap()
-    await settle()
-    expect([reset, fake.overlay().includes('Reset timer?')]).toEqual([[], false])
-    life.end()
-  })
-})
-
 describe('an action its screen called off', () => {
   it('is left when the screen it worked for ended its work, and the shell goes on', async () => {
     const life = new Lifetime()
@@ -673,6 +645,25 @@ describe('an action its screen called off', () => {
 })
 
 describe('an action whose work was called off', () => {
+  it("is left when its screen's own lifetime ended its work, also while the screen is still on the path", async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['fetch'] })
+    let screen: Lifetime | undefined
+    const fetch = action({ id: 'fetch', say: 'Fetch', risk: 'safe', run: () => screen!.guard(new Promise<void>(() => {})) })
+    const router = new Router({
+      home: { id: 'home', actions: () => [fetch], enter: made => void (screen = made), view: () => text({ title: 'Home', body: '' }) },
+    })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Fetch')
+    await settle()
+    screen!.end()
+    await settle()
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([['fetch', 'left']])
+    life.end()
+  })
+
   it('is cancelled when its own request ended while its screen stays', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()
@@ -692,7 +683,7 @@ describe('an action whose work was called off', () => {
 })
 
 describe('the action to share, on the glasses', () => {
-  it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
+  it('says it is unavailable when sharing changed while it asked, and never turns it the other way', async () => {
     const life = new Lifetime()
     const fake = fakeBridge()
     const log = createLog({
@@ -713,7 +704,9 @@ describe('the action to share, on the glasses', () => {
     await settle()
     fake.tap()
     await settle()
-    expect(log.shareStatus.on).toBe(true)
+    expect([log.shareStatus.on, fake.overlay()]).toEqual([true, 'Not available here'])
+    fake.pick(fake.menuItems()[0].name)
+    await settle()
     expect(fake.overlay()).toContain('Stop sharing logs?')
     fake.tap()
     await settle()

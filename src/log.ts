@@ -348,14 +348,13 @@ interface Page {
 }
 
 export interface ShareWords {
-  hint: string
   none: string
 }
 
 const SHARE_LABELS = { share: 'Share logs', stop: 'Stop sharing logs' }
+const SHARE_HINT = "Turns sending this app's log to its developer on or off"
 
 const SHARE_WORDS: ShareWords = {
-  hint: "Turns sending this app's log to its developer on or off",
   none: 'This app shares no logs',
 }
 
@@ -675,7 +674,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       get say() {
         return log.shareStatus.on ? SHARE_LABELS.stop : SHARE_LABELS.share
       },
-      hint: said.hint,
+      hint: SHARE_HINT,
       risk: 'confirm',
       blocked: () => (this.#share?.shares ? null : said.none),
       run: () => this.sharing(!this.shareStatus.on),

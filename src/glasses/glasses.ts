@@ -244,7 +244,7 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
 const LOGS = new WeakMap<Glasses, GlassesLog>()
-const QUIETS = new WeakMap<object, Set<() => boolean>>()
+const BRIDGES = new WeakMap<object, { calls: number; idle: Set<() => boolean> }>()
 
 export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
 
@@ -290,6 +290,7 @@ export class Glasses {
   #calling = 0
   #over: string | null | undefined = null
   #waiting = 0
+  #shared!: { calls: number; idle: Set<() => boolean> }
   readonly #logged: GlassesLog
 
   constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
@@ -306,11 +307,13 @@ export class Glasses {
       logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
       watch?.(drawing)
     }
-    const quiets = QUIETS.get(bridge) ?? new Set<() => boolean>()
-    QUIETS.set(bridge, quiets)
-    const quiet = () => this.#waiting === 0 && (this.#life.ended || (!this.#drawing && this.#holds === 0))
-    quiets.add(quiet)
-    quietWhen(log, () => quiet() && [...quiets].every(each => each()))
+    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>() }
+    BRIDGES.set(bridge, shared)
+    this.#shared = shared
+    const idle = () => !this.#drawing && this.#holds === 0
+    shared.idle.add(idle)
+    this.#life.own(() => shared.idle.delete(idle))
+    quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each()))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0
@@ -383,7 +386,11 @@ export class Glasses {
 
   #calls<T>(call: Promise<T>): Promise<T> {
     this.#waiting++
-    const done = () => void this.#waiting--
+    this.#shared.calls++
+    const done = () => {
+      this.#waiting--
+      this.#shared.calls--
+    }
     call.then(done, done)
     return call
   }

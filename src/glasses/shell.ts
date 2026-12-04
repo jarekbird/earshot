@@ -39,13 +39,9 @@ import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './g
 import { actionNameOf, failureOf } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
-import { cleanText, oneLine } from '../clean.js'
-import { hasGlyph } from './text.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
 import { MAX_MENU_ITEMS } from './limits.js'
 import { HOLD, type Held } from './mic.js'
-
-const drawn = (text: string) => oneLine([...cleanText(text)].filter(char => /\s/u.test(char) || hasGlyph(char)).join(''))
 
 type Acted = 'done' | 'failed' | 'blocked' | 'gone' | 'unknown' | 'changed' | 'left' | 'cancelled' | 'target'
 
@@ -1216,7 +1212,6 @@ export class Shell {
     turn: number,
     voiced: boolean,
     risk: Risk,
-    before?: string,
   ): void {
     const instead = pass && this.#voice?.instead
     const label = reading(() => chosen.say)
@@ -1229,13 +1224,10 @@ export class Shell {
       this.#words.confirm,
       ...(instead ? [`${this.#words.swipe}: ${instead}`] : []),
     ]
-    if (before !== undefined && drawn(asked[0]) === drawn(before)) return this.notice(this.#words.unavailable)
     this.#show(asked.join('\n'))
     const shown: Told = (_, now) => reading(() => twice(() => now?.say === row && chosen.say === label)) === true
-    const again = (now: string | undefined | typeof UNREAD) =>
-      this.#confirm(chosen, targetId, now, pass, still, moves, turn, voiced, risk, asked[0])
     this.#asking = {
-      yes: () => void (still() && this.#run(chosen, targetId, false, risk, { as: shown, ask: again, through, run, voiced, asked: true })),
+      yes: () => void (still() && this.#run(chosen, targetId, false, risk, { as: shown, through, run, voiced, asked: true })),
       ...(instead ? { no: () => void (still() && pass()) } : {}),
     }
   }
@@ -1257,7 +1249,7 @@ export class Shell {
     risk: Risk,
     told?: {
       as: Told
-      ask: (row: string | undefined | typeof UNREAD) => void
+      ask?: (row: string | undefined | typeof UNREAD) => void
       through?: Unless
       run?: Action['run']
       voiced?: boolean
@@ -1291,12 +1283,15 @@ export class Shell {
       if (left) return
       if (outcome.done) return this.redraw()
       const clear = () => inputs === this.#inputs && shows === this.#shows && progressOf(this.#glasses).card() === this.#over
-      if (outcome.why === 'changed') return still() && clear() ? told?.ask(outcome.say) : undefined
+      if (outcome.why === 'changed') {
+        if (!still() || !clear()) return
+        return told?.ask ? told.ask(outcome.say) : this.notice(this.#words.unavailable)
+      }
       if (outcome.why === 'blocked') return this.notice(outcome.say)
       this.notice(outcome.why === 'gone' ? this.#words.gone : this.#words.unavailable)
     } catch (error) {
       if (error instanceof LifetimeEnded) {
-        if (!this.#life.ended) ended(showingsOf(this.#router).onPath(from) ? 'cancelled' : 'left')
+        if (!this.#life.ended) ended((from as Lifetime | undefined)?.ended === false ? 'cancelled' : 'left')
         return
       }
       ended('failed', error)

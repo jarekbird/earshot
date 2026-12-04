@@ -8396,12 +8396,9 @@ describe('a hold', () => {
     expect([armed, did, front()]).toEqual([false, [], 'Open: Soup?\nTap to confirm'])
   })
 
-  it.each([
-    ['the row says something else', 'Select: Archive draft?\nTap to confirm', ['archive']],
-    ['its action says something else', 'Shred: Publish draft?\nTap to confirm', ['publish']],
-  ] as const)(
-    'asks again when a row is asked about, and by the tap %s than the glasses asked: what is confirmed is what was on show, so the tap runs nothing and the new question is put',
-    async (what, again, then) => {
+  it.each([['the row says something else'], ['its action says something else']] as const)(
+    'says it is unavailable when a row is asked about, and by the tap %s than the glasses asked: what is confirmed is what was on show, so the tap runs nothing and the wearer picks again',
+    async what => {
       const did: string[] = []
       let label = 'Select'
       let row = { id: 'draft', say: 'Publish draft', value: 'publish' }
@@ -8420,10 +8417,10 @@ describe('a hold', () => {
       else label = 'Shred'
       fake.tap()
       await settle()
-      expect([did, front()]).toEqual([[], again])
+      expect([did, front()]).toEqual([[], 'Not available here'])
       fake.tap()
       await settle()
-      expect(did).toEqual(then)
+      expect(did).toEqual([])
     },
   )
 
@@ -9549,7 +9546,7 @@ describe('a hold', () => {
     },
   )
 
-  it('asks again when a row is asked about and by the tap the row says something else and the action was given other work that hands on to its own: the tap runs the row through the work the action had when the question was put', async () => {
+  it('says it is unavailable when a row is asked about and by the tap the row says something else and the action was given other work that hands on to its own: the tap runs nothing', async () => {
     const did: string[] = []
     let row = { id: 'draft', say: 'Publish draft', value: 'publish' }
     const act = action({ id: 'select', say: 'Select', risk: 'confirm', targets: () => [row], run: to => void did.push(to) })
@@ -9567,7 +9564,7 @@ describe('a hold', () => {
     Object.assign(act, { run: (target?: string) => Reflect.apply(made, act, [target]) })
     fake.tap()
     await settle()
-    expect([did, front()]).toEqual([[], 'Select: Archive draft?\nTap to confirm'])
+    expect([did, front()]).toEqual([[], 'Not available here'])
   })
 
   it('does not ask about a row said by name over "Listening" when reading the work of its action, to hold the tap to it, began a new hold', async () => {
@@ -10367,7 +10364,7 @@ describe('a hold', () => {
     expect([router.current.id, reads]).toEqual(['people', 0])
   })
 
-  it('asks again at the tap on a question about an action with no rows when the action says something else by then: what is confirmed is what was on show', async () => {
+  it('says it is unavailable at the tap on a question about an action with no rows when the action says something else by then: what is confirmed is what was on show', async () => {
     const did: string[] = []
     let label = 'Preview'
     const act = action({ id: 'act', say: 'Preview', risk: 'confirm', run: () => void did.push(label) })
@@ -10384,10 +10381,10 @@ describe('a hold', () => {
     label = 'Archive'
     fake.tap()
     await settle()
-    expect([did, front()]).toEqual([[], 'Archive?\nTap to confirm'])
+    expect([did, front()]).toEqual([[], 'Not available here'])
     fake.tap()
     await settle()
-    expect(did).toEqual(['Archive'])
+    expect(did).toEqual([])
   })
 
   it('goes back at "Go back." without reading what the row under the cursor is called, a row the app keeps to itself: a name that does something in the app when it is read does it for no other command', async () => {
@@ -10547,7 +10544,7 @@ describe('a hold', () => {
     expect([router.current.id, asked, after]).toEqual(['people', 0, 0])
   })
 
-  it('asks again at the tap on a question when reading what the action says, to hold the tap to the question, made the row say something else: everything the tap is held to is read twice over, and must be the same both times', async () => {
+  it('says it is unavailable at the tap on a question when reading what the action says, to hold the tap to the question, made the row say something else: everything the tap is held to is read twice over, and must be the same both times', async () => {
     const did: string[] = []
     let armed = false
     let label = 'Preview draft'
@@ -10577,7 +10574,7 @@ describe('a hold', () => {
     armed = true
     fake.tap()
     await settle()
-    expect([did, front()]).toEqual([[], 'Select: Publish draft?\nTap to confirm'])
+    expect([did, front()]).toEqual([[], 'Not available here'])
   })
 
   it('goes back at "Go back." on a list whose row under the cursor can say only once whether the app keeps it to itself: it is asked that once, for what the model is told of the screen, as on `main`, and not again for a command that is something else', async () => {

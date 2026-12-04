@@ -8,6 +8,13 @@ const SHARE_KEY = 'earshot.log.share'
 const CHOICE_KEY = 'earshot.log.sharing'
 const startsClean = (choice: string | undefined) =>
   choice === 'unread' || (!!choice && !/"value":"on"/.test(choice)) || choice === 'on, no install'
+const installed = (sealed: string | undefined) => {
+  try {
+    return typeof (JSON.parse(JSON.parse(sealed ?? '').value) as { install?: unknown }).install === 'string'
+  } catch {
+    return false
+  }
+}
 const readOn = (choice: string | undefined) => /"value":"on"/.test(choice ?? '')
 const SEEDS = [
   1891000239, 5198, 5209, 573231868, 1884103483, 1871000010, 1551808206, 1861001490, 47026199, 41000872, 1753375813, 857344928, 708893644,
@@ -90,7 +97,7 @@ class Disk {
             throw new Error('The read failed.')
           }
           const text = this.items.get(key) ?? ''
-          if (reader) reader.choice = readOn(text) && !/install/.test(this.items.get(SHARE_KEY) ?? '') ? 'on, no install' : text
+          if (reader) reader.choice = readOn(text) && !installed(this.items.get(SHARE_KEY)) ? 'on, no install' : text
           return text
         })
       },
@@ -338,7 +345,7 @@ async function run(seed: number): Promise<void> {
         at: ++clock,
         inst,
         prev,
-        installOnDisk: /install/.test(inst.disk.items.get(SHARE_KEY) ?? ''),
+        installOnDisk: installed(inst.disk.items.get(SHARE_KEY)),
         before: on ? new Set() : new Set([...earlier, ...marked, ...instances.flatMap(each => each.log.entries().map(idOf))]),
         step,
         outcome: 'pending',
