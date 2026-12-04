@@ -1108,14 +1108,17 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   most every five seconds, and at once when the app goes to the background, after the draw on its way. When the page
   is going away (`pagehide`) it is written at once, draw or not: there is no later, and a draw for a page that is
   leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends; if the storage
-  takes no write, it gives up after two, the size of the ring among what it tries, and the glasses going quiet in
-  between adds no try. Each write takes the open segment first and at most two other slots, and the next starts only
-  once every part of the last has settled, also when one part was refused. A log the app gives to more than one
-  `Glasses` waits until the glasses on each of their bridges are quiet. `app.unclean` looks at the session the alive key names, and at every event
-  of it the storage holds, not only those kept in memory.
+  refuses two of its writes (the size of the ring among them), it gives up; a write that went through counts toward
+  nothing, and nothing that happens in between (the glasses going quiet, the network, the page going) adds a try. Each write takes the open segment first; an
+  ordinary write takes at most two other slots, while one at the end or as the page goes takes them all. The next
+  write starts only once every part of the last has settled, also when one part was refused. A log the app gives to
+  more than one `Glasses` waits until each of their bridges is quiet, for as long as the log lives, so a call an ended
+  `Glasses` still makes (closing its microphone) holds the log too. `app.unclean` looks at the session the alive key
+  names, and at every event of it the storage holds, not only those kept in memory: also in the slots a smaller ring
+  has not cleared yet.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
-  tried again by the next launch. A launch with a larger ring writes no slot past the size kept (two when none is) until it has
+  tried again by the next launch. A launch with a larger ring writes no slot past the size kept (two when none is kept) until it has
   recorded its own, so no slot it fills lies past what a launch after it reads as the ring. A launch that could not read the size writes only within the slots it found in
   use (two at least, or up to the last slot it read holding data) and records no size, so it never writes past a ring it does
   not know. A size that is not a whole

@@ -740,6 +740,51 @@ describe('kept across launches', () => {
     expect(tries).toBe(2)
   })
 
+  it('at its end tries its last write twice at most, also when the network goes while one is on its way', async () => {
+    let tries = 0
+    let release = () => {}
+    place.setLocalStorage = async key => {
+      if (key === 'earshot.log.0' && ++tries === 1) await new Promise<void>(go => (release = go))
+      return false
+    }
+    const log = make()
+    await loadedOf(log)
+    log.end()
+    await settle()
+    expect(tries).toBe(1)
+    page.dispatchEvent(new Event('offline'))
+    release()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(tries).toBe(2)
+  })
+
+  it('takes a clean exit kept in a slot a smaller ring has not cleared yet as a clean end', async () => {
+    const session = 'a'.repeat(16)
+    const line = (n: number, k: string, d: object) => JSON.stringify({ t: Date.now(), s: session, n, k, l: 'info', d, g: n })
+    await store.set('earshot.log.0', line(1, 'app.boot', { v: '1.2.3', preset: 'development' }))
+    await store.set('earshot.log.2', line(2, 'app.exit', { why: 'leave' }))
+    await store.set('earshot.log.ring', '5')
+    await store.set('earshot.log.alive', `${session}:${Date.now()}:2`)
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    expect(kindsOf(log.entries())).not.toContain('app.unclean')
+    log.end()
+  })
+
+  it('goes on in no slot past the ring it may use, also when the newest events lie there', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'b'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { ms: 1, outcome: 'ok' }, g: 9 })
+    await store.set('earshot.log.2', line)
+    const issued: string[] = []
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => (issued.push(key), key === 'earshot.log.ring' ? false : set(key, value))
+    const log = make({ maxEvents: 500 })
+    await loadedOf(log)
+    log.add('sync.pull', { ms: 2, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([issued.some(key => /^earshot\.log\.[01]$/.test(key)), issued.includes('earshot.log.2')]).toEqual([true, false])
+    log.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []
@@ -762,6 +807,22 @@ describe('kept across launches', () => {
     log.end()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(issued.find(key => /^earshot\.log\.\d+$/.test(key))).toBe('earshot.log.0')
+  })
+
+  it('uses only the one slot a ring size of one names until a larger size is recorded', async () => {
+    await store.set('earshot.log.ring', '1')
+    const issued: string[] = []
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => (issued.push(key), key === 'earshot.log.ring' ? false : set(key, value))
+    const log = make({ maxEvents: 500 })
+    await loadedOf(log)
+    for (let i = 0; i < 1_000; i++) {
+      log.add('sync.pull', { ms: i, outcome: 'ok' })
+      if (i % 100 === 0) await vi.advanceTimersByTimeAsync(6_000)
+    }
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect([issued.includes('earshot.log.0'), issued.includes('earshot.log.1')]).toEqual([true, false])
+    log.end()
   })
 
   it('uses no slot past the ring size on the phone until a larger size is recorded', async () => {

@@ -643,6 +643,88 @@ describe('what the glasses show stays out of the log', () => {
     life.end()
   })
 
+  it('writes the log only once an ended glasses has closed its microphone, also when the log is on another bridge too', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const a = fakeBridge()
+    const b = fakeBridge()
+    let opened = () => {}
+    let closed = () => {}
+    let closing = false
+    const audio = a.bridge.audioControl
+    a.bridge.audioControl = async (open, source) => {
+      if (open) await new Promise<void>(go => (opened = go))
+      else {
+        closing = true
+        await new Promise<void>(go => (closed = go))
+      }
+      return audio(open, source)
+    }
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? null,
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const ended = new Lifetime()
+    const life = new Lifetime()
+    const first = new Glasses(ended, a.bridge, { log })
+    new Glasses(life, b.bridge, { log })
+    first.listen(() => {})
+    await settle(6_000)
+    ended.end()
+    opened()
+    await settle(10)
+    expect(closing).toBe(true)
+    writes.length = 0
+    log.add('app.exit', { why: 'leave' })
+    await settle(20_000)
+    expect(writes).toEqual([])
+    closed()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+    life.end()
+  })
+
+  it('writes a log the app keeps only once the glasses it ended have closed their microphone, also on a later try', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const fake = fakeBridge()
+    let closes = 0
+    let release = () => {}
+    const audio = fake.bridge.audioControl
+    fake.bridge.audioControl = async (open, source) => {
+      if (open) return audio(true, source)
+      if (closes++ === 0) throw new Error('The close failed.')
+      await new Promise<void>(go => (release = go))
+      return audio(false)
+    }
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? null,
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const ended = new Lifetime()
+    const glasses = new Glasses(ended, fake.bridge, { log })
+    glasses.listen(() => {})
+    await settle(6_000)
+    ended.end()
+    await settle(1_100)
+    writes.length = 0
+    log.add('app.background', { via: 'page' })
+    await settle(20_000)
+    expect([closes, writes]).toEqual([2, []])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+    log.end()
+  })
+
   it('writes the log only while no call waits of any glasses on its bridge', async () => {
     const writes: string[] = []
     const items = new Map<string, string>()

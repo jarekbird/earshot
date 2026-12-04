@@ -810,7 +810,7 @@ describe('sharing the log with the developer', () => {
     for (let i = 0; i < 10; i++) log.add('sync.pull', { n: i })
     const forgetting = log.sharing(false)
     log.add('sync.pull', { n: 42 })
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(60_000)
     await forgetting
     storage.delay = 0
     void log.sharing(true)

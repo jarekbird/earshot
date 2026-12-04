@@ -244,18 +244,9 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
 const LOGS = new WeakMap<Glasses, GlassesLog>()
-type Shared = { calls: number; idle: Set<() => boolean>; logs: Map<Log, number>; quiet: Map<Log, () => void> }
+type Shared = { calls: number; idle: Set<() => boolean>; logs: Set<Log> }
 
 const BRIDGES = new WeakMap<object, Shared>()
-
-const release = (shared: Shared): void => {
-  if (shared.calls > 0) return
-  for (const [log, drop] of shared.quiet)
-    if (!shared.logs.has(log)) {
-      drop()
-      shared.quiet.delete(log)
-    }
-}
 
 export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
 
@@ -317,24 +308,16 @@ export class Glasses {
       logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
       watch?.(drawing)
     }
-    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>(), logs: new Map<Log, number>(), quiet: new Map() }
+    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>(), logs: new Set<Log>() }
     BRIDGES.set(bridge, shared)
     this.#shared = shared
     const idle = () => !this.#drawing && this.#holds === 0
     shared.idle.add(idle)
-    shared.logs.set(log, (shared.logs.get(log) ?? 0) + 1)
-    if (!shared.quiet.has(log))
-      shared.quiet.set(
-        log,
-        quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each())),
-      )
-    this.#life.own(() => {
-      shared.idle.delete(idle)
-      const left = (shared.logs.get(log) ?? 1) - 1
-      if (left) shared.logs.set(log, left)
-      else shared.logs.delete(log)
-      release(shared)
-    })
+    if (!shared.logs.has(log)) {
+      shared.logs.add(log)
+      quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each()))
+    }
+    this.#life.own(() => shared.idle.delete(idle))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0
@@ -410,7 +393,6 @@ export class Glasses {
     const done = () => {
       this.#shared.calls--
       this.#wake()
-      release(this.#shared)
     }
     call.then(done, done)
     return call
@@ -629,7 +611,7 @@ export class Glasses {
   }
 
   #wake(): void {
-    for (const log of [...this.#shared.quiet.keys()]) wakeLog(log)
+    for (const log of this.#shared.logs) wakeLog(log)
   }
 
   #cut(frame: number): void {
