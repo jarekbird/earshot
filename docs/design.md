@@ -1025,24 +1025,30 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
   saved place, with the place's id, which may be private (E6). Earshot cannot tell a name from data, as a web log
   cannot tell `/places/home` from its route, so it does what web logs do with routes: the app declares its names,
   `createLog({ actions: ['open', 'delete'] })`, and `id` is logged only for an action whose id is on that list, and for
-  Earshot's own (`earshot.`). Any other action is logged without it.
-- **Outcomes.** `left` is an action whose screen the wearer moved off before it ran, or while it ran (an input came
-  and the screen changed): what it went on to do is the app's. An action that opened a screen itself is `done`.
-  Earshot's own moves on a screen (`earshot.up`, `earshot.down`, `earshot.choose`) are detail when done; every other
-  action is kept. Opening More or a pick list is a screen, not an action: the action picked there is the one logged.
+  Earshot's own, known by how Earshot made them, not by their ids (`back`, `home`, `earshot.share`, `earshot.up`,
+  `earshot.down`, `earshot.choose`). Any other action is logged without it, an app's action that takes one of those
+  ids too. The shell decides before it hands the event to the log, so a log of the app's own never sees an id it was
+  not to keep, and the log's field takes only those names as words, never scrubbed.
+- **Outcomes.** `left` is an action whose screen the wearer moved off before it ran, or while it ran, by an input:
+  a gesture, or another action the wearer ran, such as Go back. What it went on to do is the app's. An action that
+  moved to another screen itself, by opening or jumping, is `done`. Earshot's own moves (Go back, Go home and the
+  moves on a screen) are detail when done; every other action is kept. Opening More or a pick list is a screen, not an action: the action picked there is the one logged.
 - **A switch to share, made by Earshot.** `log.shareAction(words?)` is an action the app lists with its others
   (E3, E9): `earshot.share`, risk `confirm` (E21), saying "Share logs" while off and "Stop sharing logs" while on,
   each asked first. It turns sharing on or off; blocked, it says "This app shares no logs" when the log has no
   `share` (or is `test`). The label is read again when the wearer taps yes, so a choice that changed while it asked
-  is asked again, never turned the other way; the two labels must differ, or `shareAction` throws, since only the
-  label says which way a tap goes. The words are the app's to change.
+  is asked again, never turned the other way. Each label is one line of at most 32 bytes as the glasses show it (as a
+  menu item is), and the two must differ as shown, or `shareAction` throws, since only the label says which way a
+  tap goes. The words are the app's to change.
 - **The choice is kept, by simple rules.** The wearer's last word is kept under `earshot.log.sharing`, `on` or `off`,
   so neither old `off` nor new `on` can be undone by a write that was lost:
   - Turning off writes `off` before its forget, and only when there is something to forget, so an app that restores
     "off" for a wearer who never shared writes nothing, and the first turning on still sends what came before.
   - Turning on writes `on` only once its first round has saved the share state and is still on, and again at the
     next round if that write was refused, so `on` is never kept while a forget it replaced is not saved.
-  - A launch that reads `off`, anything but `on` or nothing, or cannot read the choice, starts clean the first time
+  - A launch that reads `off`, `on` with no install id kept (an `off` whose own write was lost), nothing while the
+    share state keeps a forget and no install id (an `off` whose write was lost before any choice was kept),
+    anything but `on`, or cannot read the choice, starts clean the first time
     it knows its share state (at load, on a read tried again, or in a round), whatever the app called first: it
     drops the install id and every destination's number, keeps a forget that lets no launch through (its session is
     `0000000000000000`, which no launch has), and saves it. A launch is added to the list of launches a forget lets through only when it turns sharing on, or
@@ -1207,8 +1213,8 @@ refused batch.
   field its writer always writes, holds a field of the wrong kind (a cutoff below 0, an id that is no session), or
   is missing while storage holds an earlier launch's events of any age (or could not all be read, or once had more
   slots than this launch reads, or keeps a ring size that is not a whole number from 1 to 10,000), is taken as a
-  forget made before this launch: only
-  this launch and later ones are sent, and turning off then forgets. Turning off restored at a launch while its join
+  forget that lets no launch through, until one turns sharing on (as a clean start does), and turning off then
+  forgets. Turning off restored at a launch while its join
   is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed
   is something to forget.
 - Turning off while sharing is off waits for the log to load before it decides whether there is anything to

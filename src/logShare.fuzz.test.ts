@@ -6,12 +6,15 @@ import type { EvenStorage } from './store.js'
 const kinds = { 'fuzz.mark': kind({ level: 'info', fields: { m: 'number' } }) }
 const SHARE_KEY = 'earshot.log.share'
 const CHOICE_KEY = 'earshot.log.sharing'
-const startsClean = (choice: string | undefined) => choice === 'unread' || (!!choice && !/"value":"on"/.test(choice))
+const startsClean = (choice: string | undefined) =>
+  choice === 'unread' || (!!choice && !/"value":"on"/.test(choice)) || choice === 'on, no install'
+const readOn = (choice: string | undefined) => /"value":"on"/.test(choice ?? '')
 const SEEDS = [
-  1871000010, 1551808206, 1861001490, 47026199, 41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747,
-  761575114, 1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004,
-  7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063,
-  1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  1891000239, 5198, 5209, 573231868, 1884103483, 1871000010, 1551808206, 1861001490, 47026199, 41000872, 1753375813, 857344928, 708893644,
+  2132641823, 304701353, 766645950, 524539747, 761575114, 1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173,
+  1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001,
+  1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649,
+  45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -87,7 +90,7 @@ class Disk {
             throw new Error('The read failed.')
           }
           const text = this.items.get(key) ?? ''
-          if (reader) reader.choice = text
+          if (reader) reader.choice = readOn(text) && !/install/.test(this.items.get(SHARE_KEY) ?? '') ? 'on, no install' : text
           return text
         })
       },
@@ -560,12 +563,14 @@ async function run(seed: number): Promise<void> {
         }
       }
 
-      const joined = (inst: Instance) => (inst.shares && inst.calls.some(call => call.on)) || /"value":"on"/.test(inst.choice ?? '')
+      const joined = (inst: Instance) => (inst.shares && inst.calls.some(call => call.on)) || readOn(inst.choice)
       for (const off of calls.filter(call => !call.on && forgets(call) && call.outcome === 'fulfilled'))
         for (const sent of sends) {
           const quiet = sent.ids.filter(id => {
             const from = instances.find(each => id.startsWith(`${each.session}:`))
-            return from && from !== sent.inst && from.createdAt > off.at && !joined(from)
+            if (!from || from === sent.inst) return false
+            if (from === off.inst) return !off.before.has(id) && !from.calls.some(call => call.on && call.at > off.at)
+            return from.createdAt > off.at && !joined(from)
           })
           if (quiet.length)
             fail(

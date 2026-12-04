@@ -1,4 +1,4 @@
-import { action, type Action, type Outcome } from './action.js'
+import { earshotAction, type Action, type Outcome } from './action.js'
 import { Lifetime } from './lifetime.js'
 import type { View } from './view.js'
 
@@ -45,14 +45,14 @@ export class Router {
   readonly #listeners = new Set<(current: Screen) => void>()
   #jump: Jump | null = null
   readonly #standard: readonly Action[] = [
-    action({
+    earshotAction({
       id: 'back',
       say: 'Go back',
       risk: 'safe',
       blocked: () => (this.depth > 1 ? null : 'Nothing to go back to'),
       run: () => void this.back(),
     }),
-    action({
+    earshotAction({
       id: 'home',
       say: 'Go home',
       risk: 'safe',

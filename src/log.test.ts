@@ -27,14 +27,22 @@ const kinds = {
 
 function counted() {
   const items = new Map<string, string>()
+  const waiting: (() => void)[] = []
   const place = {
     writes: [] as string[],
+    reads: 0,
+    held: false,
+    set hold(on: boolean) {
+      place.held = on
+      if (!on) for (const go of waiting.splice(0)) go()
+    },
     write: async (key: string, text: string) => {
       place.writes.push(key)
       items.set(key, text)
     },
-    getLocalStorage: async (key: string) => items.get(key) ?? '',
+    getLocalStorage: async (key: string) => (place.reads++, items.get(key) ?? ''),
     setLocalStorage: async (key: string, value: string) => {
+      if (place.held) await new Promise<void>(go => waiting.push(go))
       await place.write(key, value)
       return true
     },
@@ -1225,6 +1233,26 @@ describe('action names', () => {
     ).toEqual(['record-temperature', 'calibrate-sensor'])
     log.end()
     expect(() => make({ actions: ['a place name'] })).toThrow(/action's name/)
+  })
+})
+
+describe('a log that could not be made', () => {
+  it('takes no turn on its storage, so the next log still waits for the one before', async () => {
+    const a = make()
+    await loadedOf(a)
+    a.add('sync.pull', { ms: 1, outcome: 'ok' })
+    place.hold = true
+    a.end()
+    expect(() => make({ actions: ['not a word'] })).toThrow(/action's name/)
+    const before = place.reads
+    const c = make()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(place.reads).toBe(before)
+    place.hold = false
+    await vi.advanceTimersByTimeAsync(10_000)
+    await loadedOf(c)
+    expect(place.reads).toBeGreaterThan(before)
+    c.end()
   })
 })
 

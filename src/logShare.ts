@@ -320,8 +320,9 @@ export class LogShare {
     const behind = kept && Object.values(kept.sent).some(g => g >= first)
     if (kept && behind) for (const to of Object.keys(kept.sent)) kept.sent[to] = Math.min(kept.sent[to], first - 1)
     this.#guessed = !kept
-    this.#state = kept ?? { install: null, sent: {}, forgot: { session: this.source.session, n: 0, after: [] } }
-    if (this.#chosen !== null && this.#chosen !== 'on') {
+    this.#state = kept ?? { install: null, sent: {}, forgot: { session: NOBODY, n: 0, after: [] } }
+    const on = !!kept?.install
+    if (this.#chosen === null ? !on && kept?.forgot?.after.length === 0 : this.#chosen !== 'on' || !on) {
       this.#chosen = null
       this.#state = { install: null, sent: {}, forgot: { session: NOBODY, n: 0, after: [] } }
       this.#guessed = false
@@ -385,7 +386,8 @@ export class LogShare {
     try {
       const text = this.#state ? null : await life.guard(this.store.get(KEY))
       if (life.ended) return
-      let changed = this.#adopt(text, null) || this.#join(null, true)
+      const adopted = this.#adopt(text, null)
+      let changed = this.#join(null, true) || adopted
       if (this.#state!.install === null) {
         this.#state = { ...this.#state!, install: newInstall() }
         changed = true

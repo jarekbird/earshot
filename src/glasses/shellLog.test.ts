@@ -436,6 +436,63 @@ describe('the outcome of an action, from what moved', () => {
   })
 })
 
+describe('what the shell hands the log of an action', () => {
+  it('is left when the wearer goes back through the menu while it runs', async () => {
+    let finish = () => {}
+    let router: Router | undefined
+    const slow = action({ id: 'slow', say: 'Slow', risk: 'safe', run: () => new Promise<void>(done => (finish = done)) })
+    const child = { id: 'child', actions: () => [slow], view: () => text({ title: 'Child', body: '' }) }
+    const go = action({ id: 'go', say: 'Go', risk: 'safe', run: () => router!.open(child) })
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['slow', 'go'] })
+    router = new Router({ home: { id: 'home', actions: () => [go], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Go')
+    await settle()
+    fake.pick('Slow')
+    await settle()
+    fake.pick('Go back')
+    await settle()
+    finish()
+    await settle()
+    expect(of(log, 'app.action').map(e => [e.d.id, e.d.outcome])).toEqual([
+      ['go', 'done'],
+      ['back', 'done'],
+      ['slow', 'left'],
+    ])
+    life.end()
+  })
+
+  it("never hands a log an id the app did not list, nor one of Earshot's that the app took, and keeps that action in production", async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const inner = createLog({ version: '1', storage: null, preset: 'production' })
+    const added: unknown[] = []
+    const add = (k: string, d: Record<string, unknown>) => (added.push(d), (inner.add as (k: string, d: unknown) => void)(k, d))
+    const log = new Proxy(inner, {
+      get: (target, key) => {
+        if (key === 'add') return add
+        const value = Reflect.get(target, key) as unknown
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+      },
+    }) as Log
+    const taken = action({ id: 'earshot.up', say: 'Up', risk: 'safe', run: () => {} })
+    const secret = action({ id: 'home-of-ana', say: 'Home', risk: 'safe', run: () => {} })
+    const router = new Router({ home: { id: 'home', actions: () => [taken, secret], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Up')
+    await settle()
+    fake.pick('Home')
+    await settle()
+    expect(JSON.stringify(added)).not.toMatch(/earshot\.up|home-of-ana/)
+    expect(of(inner, 'app.action')).toHaveLength(2)
+    life.end()
+  })
+})
+
 describe('the action to share, on the glasses', () => {
   it('asks again when sharing changed while it asked, and never turns it the other way', async () => {
     const life = new Lifetime()

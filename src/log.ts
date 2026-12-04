@@ -1,4 +1,4 @@
-import { action, type Action } from './action.js'
+import { earshotAction, type Action } from './action.js'
 import { oneLine } from './clean.js'
 import { Lifetime } from './lifetime.js'
 import { isOrder, LogShare, SESSION, SHARE_EVERY_MS, sentOrders, type LogTransport, type ShareState, type ShareStatus } from './logShare.js'
@@ -197,8 +197,9 @@ export function failureOf(error: unknown): { err: ErrorName; status?: number } {
 const V8_FRAME = /^\s+at\s+(?:[^()]*\()?([^()\s]+):(\d+):(\d+)\)?$/
 const AT_FRAME = /^[^\s@]*@(\S+):(\d+):(\d+)$/
 const SCRIPT = /^[\w.-]+\.(?:[cm]?js|jsx|tsx?|html?)$/
-const MOVES: readonly string[] = ['earshot.up', 'earshot.down', 'earshot.choose']
+const MOVES: readonly string[] = ['back', 'home', 'earshot.up', 'earshot.down', 'earshot.choose']
 const OWN_ACTIONS: readonly string[] = [...MOVES, 'earshot.share']
+const MAX_LABEL_BYTES = 32
 const ERRORS_CAP: Cap = { max: 10, windowMs: 60_000 }
 
 function placeOf(file: unknown, line: unknown, column: unknown): Scrubbed | undefined {
@@ -354,6 +355,8 @@ export interface ShareWords {
   hint: string
   none: string
 }
+
+const labelled = (words: string) => !/[\r\n]/.test(words) && new TextEncoder().encode(oneLine(words)).length <= MAX_LABEL_BYTES
 
 const SHARE_WORDS: ShareWords = {
   share: 'Share logs',
@@ -519,6 +522,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #version: Scrubbed
   readonly #store: Store
   readonly #kinds: Record<string, AnyKind>
+  readonly #actions: ReadonlySet<string>
   readonly #groups: Partial<Record<string, Detail>>
   readonly #maxEvents: number
   readonly #maxMs: number
@@ -569,7 +573,6 @@ class EventLog<K extends Kinds> implements Log<K> {
         ? quietPlace(evenPlace(options.storage), () => this.#after.then(() => this.#whenQuiet()), this.#using)
         : memoryPlace(),
     ])
-    if (options.storage && this.preset !== 'test') this.#follow(options.storage)
     this.#maxEvents = options.maxEvents ?? MAX_EVENTS
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = line => console.info(line)
@@ -584,6 +587,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const names = Object.keys(this.#kinds)
     const unworded = (options.actions ?? []).filter(id => typeof id !== 'string' || !WORD.test(id))
     if (unworded.length) throw new Error(`An action's name in actions is up to 40 letters, digits, _ . or -: ${unworded.join(', ')}.`)
+    this.#actions = new Set(options.actions ?? [])
     this.#kinds['app.action'] = {
       ...this.#kinds['app.action'],
       fields: { ...this.#kinds['app.action'].fields, 'id?': [...new Set([...OWN_ACTIONS, ...(options.actions ?? [])])] },
@@ -596,6 +600,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       this.#kinds[k] = { ...this.#kinds[k], fields: { ...this.#kinds[k].fields, of: names } }
     if (options.groups?.log === 'off') throw new Error("The log's own group cannot be off: its events say what the log left out.")
     this.#groups = options.groups ?? {}
+    if (options.storage && this.preset !== 'test') this.#follow(options.storage)
     this.#numbered = this.preset === 'test'
     this.#add('app.boot', { v: this.#version, preset: this.preset })
     this.loaded = this.preset === 'test' ? this.#boot([], null) : this.#load()
@@ -664,12 +669,16 @@ class EventLog<K extends Kinds> implements Log<K> {
     return this.#share?.onChange(listen) ?? (() => {})
   }
 
+  names(id: string): boolean {
+    return this.#actions.has(id)
+  }
+
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
-    if (oneLine(said.share) === oneLine(said.stop))
-      throw new RangeError('Sharing and stopping need different words, so a tap confirms the one the wearer read.')
+    if ([said.share, said.stop].some(words => !labelled(words)) || oneLine(said.share) === oneLine(said.stop))
+      throw new RangeError('Sharing and stopping each need one short line of different words, so a tap confirms the one the wearer read.')
     const log = this
-    return action({
+    return earshotAction({
       id: 'earshot.share',
       get say() {
         return log.shareStatus.on ? said.stop : said.share
@@ -1055,6 +1064,11 @@ class EventLog<K extends Kinds> implements Log<K> {
 export function createLog<K extends Kinds = {}>(options: LogOptions<K>): Log<K> {
   return new EventLog(options)
 }
+
+export const actionNameOf = (log: Log, id: string, earshots: boolean): Scrubbed | undefined =>
+  (earshots ? OWN_ACTIONS.includes(id) : !OWN_ACTIONS.includes(id) && log instanceof EventLog && log.names(id))
+    ? (id as Scrubbed)
+    : undefined
 
 export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 
