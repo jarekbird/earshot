@@ -1108,7 +1108,7 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   close, a shutdown): when it has changed, at
   most every five seconds, and at once when the app goes to the background, after the draw on its way. When the page
   is going away (`pagehide`) it is written at once, draw or not (a call already waiting for quiet starts then too, and a log still loading writes as soon as it has loaded), also while the log is ending or a share state is
-  being saved, and ahead of a share state tried again then, which starts once a segment write has reached the storage: there is no later, and a draw for a page that is
+  being saved, and ahead of a share state tried again then, which starts once every segment write of that moment has reached the storage: there is no later, and a draw for a page that is
   leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends once no batch it sent still waits for an answer (it does not wait for one to write); as the page goes, a refused write is tried again at once; if the storage
   refuses two of its writes (the size of the ring among them), it gives up; a write that went through counts toward
   nothing, and nothing that happens in between (the glasses going quiet, the network, the page going) adds a try. Each write takes the open segment first; an
@@ -1117,7 +1117,8 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   names (or, when that key cannot be read, the session of the newest line stored), and at the latest lifecycle event of it the storage holds that its schema takes, not only those kept in memory: also one older than
   `maxDays`, and one in the slots a smaller ring has not cleared yet; a launch is numbered past every order it reads, of a kind it still has or not, those
   slots included, and a line whose order is no number counts as order 0.
-- **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no
+- **The ring's size is kept** under `earshot.log.ring`, and `createLog` refuses a `maxEvents` whose ring would need more
+  than the 10,000 slots a kept size can name, so a launch with a smaller ring clears the segments it no
   longer uses. The smaller size is written only once those segments are cleared, so a clear the store refused is
   tried again by the next launch. A launch with a larger ring writes no slot past the size kept (two when none is kept) until it has
   recorded its own, so no slot it fills lies past what a launch after it reads as the ring. A launch that could not read the size writes only within the slots it found in

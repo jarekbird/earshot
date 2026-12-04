@@ -2325,6 +2325,26 @@ describe("the wearer's choice, kept across launches", () => {
     await vi.advanceTimersByTimeAsync(10_000)
   })
 
+  it('sends what a launch with no transport logged after it joined on load, also after a start that had to guess', async () => {
+    const line = JSON.stringify({ t: Date.now(), s: 'b'.repeat(16), n: 1, k: 'sync.pull', l: 'info', d: { n: 99 }, g: 1 })
+    storage.items.set('earshot.log.5', JSON.stringify({ earshot: 1, at: Date.now(), value: line }))
+    const a = await launch(relay().transport)
+    await a.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    await close(a)
+    const b = make()
+    await loadedOf(b)
+    b.add('sync.pull', { n: 5 })
+    await vi.advanceTimersByTimeAsync(6_000)
+    await close(b)
+    const { transport, pulls } = relay()
+    const c = await launch(transport)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toContain(5)
+    expect(pulls()).not.toContain(99)
+    await close(c)
+  })
+
   it('shares at the first turning on what earlier launches logged, when nobody ever turned it off', async () => {
     const quiet = await launch(relay().transport)
     quiet.add('sync.pull', { n: 4 })
@@ -2416,6 +2436,45 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('as the page goes while it ends, tries a share state again only once every segment write has reached the storage', async () => {
+    storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '2' }))
+    const set = storage.setLocalStorage
+    const get = storage.getLocalStorage
+    let refusing = true
+    let busy = false
+    let release = () => {}
+    let reads = 0
+    const started: string[] = []
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.1' && ++reads === 1) throw new Error('The read failed.')
+      if (key === 'earshot.log.1' && reads === 2) await new Promise<void>(go => (release = go))
+      return get(key)
+    }
+    storage.setLocalStorage = async (key, value) => {
+      if (refusing) return key === 'earshot.log.share' ? false : set(key, value)
+      started.push(key)
+      return set(key, value)
+    }
+    const log = make({ share: relay(never).transport, maxEvents: 10 })
+    quietWhen(log, () => !busy)
+    await loadedOf(log)
+    await settle()
+    busy = true
+    await vi.advanceTimersByTimeAsync(6_000)
+    for (let n = 0; n < 1_000; n++) log.add('sync.pull', { n })
+    refusing = false
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect([started.includes('earshot.log.0'), started.includes('earshot.log.share')]).toEqual([true, false])
+    release()
+    await settle()
+    const share = started.indexOf('earshot.log.share')
+    expect([share > started.indexOf('earshot.log.0'), share > started.indexOf('earshot.log.1'), started.includes('earshot.log.1')]).toEqual(
+      [true, true, true],
+    )
+  })
+
   it('as the page goes while it ends, also tries again a share state it could not save, while its segments are still on their way', async () => {
     const set = storage.setLocalStorage
     let refusing = true

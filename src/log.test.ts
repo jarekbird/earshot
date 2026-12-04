@@ -1065,6 +1065,10 @@ describe('kept across launches', () => {
     second.end()
   })
 
+  it('is refused a maxEvents whose ring would need more slots than a ring size can name', () => {
+    expect(() => make({ maxEvents: 2_666_401 })).toThrow(RangeError)
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

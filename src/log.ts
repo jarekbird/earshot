@@ -578,7 +578,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #ringUnknown = false
   #over = false
   #closingRetried = false
-  #retryOnSegment = false
+  #awaiting = new Set<string>()
   #inUse = 2
   readonly #using = { calls: 0, settled: () => this.#idle(), writing: (key: string) => this.#reached(key) }
   #finished = () => {}
@@ -598,6 +598,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#maxMs = (options.maxDays ?? MAX_DAYS) * DAY_MS
     this.#console = line => console.info(line)
     this.#segments = Math.max(2, Math.ceil((this.#maxEvents * CHARS_PER_EVENT) / SEGMENT_CHARS) + 1)
+    if (this.#segments > MAX_RING) throw new RangeError(`maxEvents is too many to keep: its ring would need over ${MAX_RING} slots.`)
     const own = options.kinds ?? {}
     const taken = Object.keys(own).filter(k => (EARSHOT_GROUPS as readonly string[]).includes(groupOf(k)))
     if (taken.length) throw new Error(`An app's kinds cannot use Earshot's groups: ${taken.join(', ')}.`)
@@ -1074,8 +1075,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #reached(key: string): void {
-    if (!this.#retryOnSegment || !/^\d+$/.test(key.slice(SEGMENT_KEY.length)) || !key.startsWith(SEGMENT_KEY)) return
-    this.#retryOnSegment = false
+    if (!this.#awaiting.delete(key) || this.#awaiting.size > 0) return
     if (!this.#closingRetried && this.#share?.retry(Date.now())) this.#closingRetried = true
   }
 
@@ -1092,13 +1092,12 @@ class EventLog<K extends Kinds> implements Log<K> {
         return
       const writing = this.preset !== 'test' && this.#unwritten() && this.#closingRefused < CLOSING_TRIES
       if (this.#forcing && writing) {
-        const segments = this.#openDirty || this.#dirty.size > 0
-        this.#flush(true, true)
-        if (segments) return void (this.#retryOnSegment = true)
+        const keys = this.#flush(true, true)
+        if (keys.length) return void (this.#awaiting = new Set(keys))
       }
       if (!this.#closingRetried && this.#share?.retry(Date.now())) return void (this.#closingRetried = true)
       if (this.#forcing && writing) return
-      if (writing) return this.#flush(true, true)
+      if (writing) return void this.#flush(true, true)
       if (this.#share?.busy) return
       return this.#life.end()
     }
@@ -1112,19 +1111,19 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#flush(false)
   }
 
-  #flush(force: boolean, closing = false): void {
-    if (this.preset === 'test' || !this.#ready || this.#over || (this.#closing && !closing)) return
+  #flush(force: boolean, closing = false): string[] {
+    if (this.preset === 'test' || !this.#ready || this.#over || (this.#closing && !closing)) return []
     if (this.#writing) {
       if (force) this.#urgent = true
-      return
+      return []
     }
-    if (!force && !this.#quiet()) return
+    if (!force && !this.#quiet()) return []
     const now = Date.now()
     const changed = this.#openDirty || this.#dirty.size > 0 || this.#ringDirty
     const due = force || this.#urgent || this.#more || now - this.#wroteAt >= WRITE_MS
-    if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
-    if (!force && !this.#closing && this.#share?.retry(now)) return
-    if (!force && this.#share?.saving) return
+    if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return []
+    if (!force && !this.#closing && this.#share?.retry(now)) return []
+    if (!force && this.#share?.saving) return []
     const kept = [...this.#dirty].filter(([i]) => !(this.#openDirty && i === this.#open))
     kept.sort(([a], [b]) => Number(a >= this.#segments) - Number(b >= this.#segments))
     const writes = new Map<number, string>(changed && due && this.#openDirty ? [[this.#open, this.#lines.join('\n')]] : [])
@@ -1171,6 +1170,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         this.#idle()
       }
     })
+    return [...writes.keys()].map(slot => `${SEGMENT_KEY}${slot}`)
   }
 }
 

@@ -536,7 +536,7 @@ async function run(seed: number): Promise<void> {
       const savedOn = (inst: Instance) => inst.disk.joined.has(inst.session) || sends.some(sent => sent.inst === inst)
       const owes = (id: string) => {
         const from = instances.find(each => id.startsWith(`${each.session}:`))
-        return !from || (!afterOff(from) && !afterGuess(from)) || (turnedOn(from) && savedOn(from))
+        return !from || (!afterOff(from) && !afterGuess(from)) || ((turnedOn(from) || readOn(from.choice)) && savedOn(from))
       }
       const owed = new Set(
         instances.flatMap(each =>
