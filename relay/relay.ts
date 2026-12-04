@@ -235,8 +235,8 @@ function sizeOf(data: unknown): number {
 
 const keepFrom = (now: number, days: number) => dayOf(now - days * DAY_MS)
 
-export async function pruneLogs({ logs, logDays }: RelayOptions, now = Date.now()): Promise<void> {
-  if (logs) await logs.prune(keepFrom(now, logDaysOf(logDays)))
+export async function pruneLogs({ logs, logDays }: RelayOptions): Promise<void> {
+  if (logs) await logs.prune(keepFrom(Date.now(), logDaysOf(logDays)))
 }
 
 async function keep(request: Request, install: string, logs: LogStore, secret: string | undefined, days: number): Promise<Response> {

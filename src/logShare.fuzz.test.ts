@@ -10,7 +10,8 @@ const startsClean = (choice: string | undefined) =>
   choice === 'unread' || (!!choice && !/"value":"on"/.test(choice)) || choice === 'on, no install'
 const installed = (sealed: string | undefined) => {
   try {
-    return typeof (JSON.parse(JSON.parse(sealed ?? '').value) as { install?: unknown }).install === 'string'
+    const { install } = JSON.parse(JSON.parse(sealed ?? '').value) as { install?: unknown }
+    return typeof install === 'string' && /^[0-9a-f]{32}$/.test(install)
   } catch {
     return false
   }

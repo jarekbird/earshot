@@ -506,6 +506,36 @@ describe('what the glasses show stays out of the log', () => {
     await settle(1_000)
     expect(writes.length).toBeGreaterThan(0)
   })
+  it("lets a draw asked for during the log's first reads go before the reads after", async () => {
+    const order: string[] = []
+    let release = () => {}
+    let first = true
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const create = fake.bridge.createStartUpPageContainer
+    fake.bridge.createStartUpPageContainer = async page => (order.push('draw'), create(page))
+    const bridge = {
+      ...fake.bridge,
+      getLocalStorage: async (key: string) => {
+        order.push('read')
+        if (first) {
+          first = false
+          await new Promise<void>(go => (release = go))
+        }
+        return key === 'none' ? null : ''
+      },
+      setLocalStorage: async () => true,
+    }
+    const glasses = new Glasses(life, bridge)
+    await settle()
+    glasses.draw(frame(box('title', 'Threads')))
+    release()
+    await settle(1_000)
+    expect([order.indexOf('draw'), order.filter(call => call === 'read').length]).toEqual([5, expect.any(Number)])
+    expect(order.length).toBeGreaterThan(30)
+    life.end()
+  })
+
   it('writes the log only once an ended glasses on its bridge has closed its microphone, also on a later try', async () => {
     const writes: string[] = []
     const items = new Map<string, string>()

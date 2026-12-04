@@ -607,6 +607,35 @@ describe('how a run ended, whatever moved while it ran', () => {
   })
 })
 
+describe('a confirmation of an action the app made by hand', () => {
+  it('runs nothing when what it says changed by the tap', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    let label = 'Preview'
+    const ran: string[] = []
+    const hand: Action = {
+      id: 'hand',
+      get say() {
+        return label
+      },
+      risk: 'confirm',
+      blocked: () => null,
+      targets: () => null,
+      run: async () => (ran.push(label), { done: true }),
+    }
+    const router = new Router({ home: { id: 'home', actions: () => [hand], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'test' }) }), router)
+    await settle()
+    fake.pick('Preview')
+    await settle()
+    label = 'Archive'
+    fake.tap()
+    await settle()
+    expect([ran, fake.overlay()]).toEqual([[], 'Not available here'])
+    life.end()
+  })
+})
+
 describe('an action its screen called off', () => {
   it('is left when the screen it worked for ended its work, and the shell goes on', async () => {
     const life = new Lifetime()

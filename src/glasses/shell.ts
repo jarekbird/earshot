@@ -7,6 +7,7 @@ import {
   unless,
   UNREAD,
   type Action,
+  type Outcome,
   type Risk,
   type TargetInfo,
   type Told,
@@ -1273,7 +1274,12 @@ export class Shell {
         if (told?.through) return told.through(targetId, still, told.as)
         const run = told?.run ?? chosen.run
         const asking = unless(chosen, run)
-        return asking ? asking(targetId, still, told?.as) : Reflect.apply(run, chosen, [targetId])
+        if (asking) return asking(targetId, still, told?.as)
+        if (told?.asked) {
+          const now = reading(() => (targetId === undefined ? undefined : chosen.targets()?.find(target => target.id === targetId)))
+          if (now === UNREAD || !told.as(() => risk, now)) return Promise.resolve({ done: false, why: 'changed', say: undefined } as const)
+        }
+        return Reflect.apply(run, chosen, [targetId]) as Promise<Outcome>
       }
       this.#said = said
       const running = jumps ? this.#router.jumping(act) : act()

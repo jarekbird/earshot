@@ -415,6 +415,12 @@ const RING_KEY = 'earshot.log.ring'
 const SHARE_KEY = 'earshot.log.share'
 const CHOICE_KEY = 'earshot.log.sharing'
 
+async function inTurn<T>(reads: (() => Promise<T>)[]): Promise<T[]> {
+  const read: T[] = []
+  for (const next of reads) read.push(await next())
+  return read
+}
+
 function quietPlace(
   place: ReturnType<typeof evenPlace>,
   quiet: () => Promise<void>,
@@ -806,7 +812,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   async #load(): Promise<void> {
     const keys = Array.from({ length: this.#segments }, (_, i) => `${SEGMENT_KEY}${i}`)
     const [read, alive, ring, shared, choice] = await Promise.all([
-      Promise.all(keys.map(key => this.#store.get(key).catch(() => undefined))),
+      inTurn(keys.map(key => () => this.#store.get(key).catch(() => undefined))),
       this.#store.get(ALIVE_KEY).catch(() => null),
       this.#store.get(RING_KEY).catch(() => undefined),
       this.#store.get(SHARE_KEY).catch(() => undefined),

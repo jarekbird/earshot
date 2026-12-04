@@ -327,7 +327,7 @@ describe('sharing the log with the developer', () => {
     const { transport, pulls } = relay()
     const log = make({ share: transport })
     void log.sharing(true)
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(pulls()).toEqual([1])
     log.end()
   })
@@ -533,7 +533,7 @@ describe('sharing the log with the developer', () => {
     const log = make({ share: transport })
     void log.sharing(true)
     const forgetting = log.sharing(false)
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(60_000)
     await forgetting
     storage.delay = 0
     log.add('sync.pull', { n: 2 })
@@ -605,7 +605,7 @@ describe('sharing the log with the developer', () => {
     const log = make({ groups: { app: 'off', net: 'off' }, share: transport })
     const forgetting = log.sharing(false)
     log.add('sync.pull', { n: 7 })
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(60_000)
     await forgetting
     storage.delay = 0
     void log.sharing(true)
@@ -2290,6 +2290,21 @@ describe("the wearer's choice, kept across launches", () => {
     await next.sharing(true)
     await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
     expect(pulls()).toEqual([3])
+    await close(next)
+  })
+
+  it('turns nothing on by itself from a choice of on when the install id kept is not one', async () => {
+    const sealed = (value: string) => JSON.stringify({ earshot: 1, at: Date.now(), value })
+    storage.items.set('earshot.log.sharing', sealed('on'))
+    storage.items.set('earshot.log.share', sealed(JSON.stringify({ install: 'broken', sent: {}, forgot: null })))
+    const { transport, sent, pulls } = relay()
+    const next = await launch(transport)
+    next.add('sync.pull', { n: 1 })
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect([next.shareStatus.on, sent]).toEqual([false, []])
+    await next.sharing(true)
+    await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
+    expect(pulls()).toEqual([1])
     await close(next)
   })
 

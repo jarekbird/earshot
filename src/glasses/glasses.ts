@@ -289,7 +289,6 @@ export class Glasses {
   #intact = true
   #calling = 0
   #over: string | null | undefined = null
-  #waiting = 0
   #shared!: { calls: number; idle: Set<() => boolean> }
   readonly #logged: GlassesLog
 
@@ -385,12 +384,8 @@ export class Glasses {
   }
 
   #calls<T>(call: Promise<T>): Promise<T> {
-    this.#waiting++
     this.#shared.calls++
-    const done = () => {
-      this.#waiting--
-      this.#shared.calls--
-    }
+    const done = () => void this.#shared.calls--
     call.then(done, done)
     return call
   }
