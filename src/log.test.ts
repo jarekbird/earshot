@@ -6,6 +6,7 @@ import {
   kind,
   LOG_TAG,
   quietWhen,
+  wakeLog,
   scrub,
   SEGMENT_CHARS,
   type Kind,
@@ -636,6 +637,42 @@ describe('kept across launches', () => {
     await loadedOf(second)
     await vi.advanceTimersByTimeAsync(6_000)
     expect(await store.get('earshot.log.3')).toBe('')
+    second.end()
+  })
+
+  it('loads while the glasses are quiet only for short gaps, since the glasses wake it when they go quiet', async () => {
+    let quiet = false
+    const log = make()
+    quietWhen(log, () => quiet)
+    const gaps = setInterval(() => {
+      quiet = true
+      wakeLog(log)
+      setTimeout(() => (quiet = false), 5)
+    }, 100)
+    let loaded = false
+    void loadedOf(log).then(() => (loaded = true))
+    await vi.advanceTimersByTimeAsync(20_000)
+    clearInterval(gaps)
+    expect(loaded).toBe(true)
+    log.end()
+  })
+
+  it('clears at most two slots a smaller ring retires at each write', async () => {
+    const first = make({ maxEvents: 1_000 })
+    await loadedOf(first)
+    for (let i = 0; i < 2_000; i++) first.add('sync.pull', { ms: i, outcome: 'ok' })
+    first.end()
+    await settle()
+    const second = make({ maxEvents: 10 })
+    await loadedOf(second)
+    const issued: string[] = []
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => (issued.push(key), set(key, value))
+    place.hold = true
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect(issued.filter(key => /^earshot\.log\.\d+$/.test(key)).length).toBeLessThanOrEqual(3)
+    place.hold = false
+    await vi.advanceTimersByTimeAsync(20_000)
     second.end()
   })
 

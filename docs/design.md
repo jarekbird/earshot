@@ -1060,7 +1060,7 @@ what the wearer did, and an app that shares gives the wearer Earshot's own switc
     `0000000000000000`, which no launch has), and saves it. A launch is added to the list of launches a forget lets through only when it turns sharing on, or
     loads while the choice is `on` and the share state keeps an install id: so a turning off whose own write of
     `off` was lost, but whose forget was saved, still lets no later launch through. So turning on again shares the launch that turns it on, from its start (also what it
-    logged before the turning on), never what other launches logged while sharing was off, and never what came
+    logged before the turning on; in the launch that turned sharing off, only what came after that turning off), never what other launches logged while sharing was off, and never what came
     before a turning off whose forget was lost.
   - A launch that reads `on`, with an install id kept, turns sharing on once the log has loaded, as `sharing(true)`
     would, unless the app called `sharing` first. A share state read late turns it on then.

@@ -393,6 +393,7 @@ export const SEGMENT_CHARS = 64_000
 const MAX_EVENT_CHARS = 4_000
 const MAX_CHANGED = 1_000
 const QUIET_CHECK_MS = 100
+const WRITES_AT_ONCE = 2
 const CLOSING_TRIES = 2
 const LAUNCH_GAP = 2 ** 32
 const MAX_RING = 10_000
@@ -563,6 +564,8 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #using = { calls: 0, settled: () => this.#idle() }
   #finished = () => {}
   #after: Promise<void> = Promise.resolve()
+  readonly #waking = new Set<() => void>()
+  #more = false
 
   constructor(options: LogOptions<K>) {
     this.preset = options.preset ?? 'production'
@@ -735,9 +738,20 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   #whenQuiet(): Promise<void> {
     return new Promise(done => {
-      const check = () => (this.#forcing || this.#quiet() || this.#life.ended ? done() : void setTimeout(check, QUIET_CHECK_MS))
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const check = () => {
+        clearTimeout(timer)
+        if (!(this.#forcing || this.#quiet() || this.#life.ended)) return void (timer = setTimeout(check, QUIET_CHECK_MS))
+        this.#waking.delete(check)
+        done()
+      }
+      this.#waking.add(check)
       check()
     })
+  }
+
+  wake(): void {
+    for (const check of [...this.#waking]) check()
   }
 
   setQuiet(quiet: () => boolean): void {
@@ -1011,15 +1025,16 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (!force && !this.#quiet()) return
     const now = Date.now()
     const changed = this.#openDirty || this.#dirty.size > 0 || this.#ringDirty
-    const due = force || this.#urgent || now - this.#wroteAt >= WRITE_MS
+    const due = force || this.#urgent || this.#more || now - this.#wroteAt >= WRITE_MS
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
     if (!force && !this.#closing && this.#share?.retry(now)) return
     if (!force && this.#share?.saving) return
-    const writes = new Map(changed && due ? this.#dirty : [])
+    const writes = new Map(changed && due ? [...this.#dirty].slice(0, WRITES_AT_ONCE) : [])
     if (changed && due && this.#openDirty) writes.set(this.#open, this.#lines.join('\n'))
-    this.#dirty.clear()
+    for (const i of writes.keys()) this.#dirty.delete(i)
     this.#openDirty = false
     this.#urgent = false
+    this.#more = this.#dirty.size > 0
     this.#writing = true
     this.#aliveAt = now
     if (writes.size) this.#wroteAt = now
@@ -1034,7 +1049,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         this.#writing = false
         if (ringing) this.#ringDirty = false
         if (retiring && this.#ringDirty) this.#urgent = true
-        if (this.#urgent) this.#flush(this.#forcing)
+        if (this.#urgent || this.#more) this.#flush(this.#forcing)
         this.#idle()
         const ms = Date.now() - now
         if (writes.size && ms > SLOW_WRITE_MS && !this.#closing) this.#add('log.slow', { ms, kb: Math.round(chars / 1024) })
@@ -1074,3 +1089,5 @@ export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? 
 export function quietWhen(log: Log, quiet: () => boolean): void {
   if (log instanceof EventLog) log.setQuiet(quiet)
 }
+
+export const wakeLog = (log: Log): void => (log instanceof EventLog ? log.wake() : undefined)

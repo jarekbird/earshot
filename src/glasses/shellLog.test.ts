@@ -636,6 +636,66 @@ describe('a confirmation of an action the app made by hand', () => {
   })
 })
 
+describe('a row that went while the question was up', () => {
+  it.each([['made by action()'], ['made by hand']] as const)('is gone for an action %s: nothing runs and the log says gone', async how => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['tick'] })
+    let rows = [{ id: 'milk', say: 'Milk', value: 'milk' }]
+    const ran: string[] = []
+    const made = action({ id: 'tick', say: 'Tick', risk: 'confirm', targets: () => rows, run: row => void ran.push(row) })
+    const hand: Action = {
+      id: 'tick',
+      say: 'Tick',
+      risk: 'confirm',
+      blocked: () => null,
+      targets: () => rows.map(({ id, say }) => ({ id, say, private: false })),
+      run: async id => (rows.some(row => row.id === id) ? (ran.push(id!), { done: true }) : { done: false, why: 'gone' }),
+    }
+    const tick = how === 'made by hand' ? hand : made
+    const router = new Router({ home: { id: 'list', actions: () => [tick], view: () => list({ title: 'List', action: tick }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.tap()
+    await settle()
+    rows = []
+    fake.tap()
+    await settle()
+    expect([ran, fake.overlay(), of(log, 'app.action').map(e => e.d.outcome)]).toEqual([[], 'That is gone', ['gone']])
+    life.end()
+  })
+})
+
+describe('the name an action is logged by', () => {
+  it('is the one it had when it started, whatever its id says by its end', async () => {
+    const life = new Lifetime()
+    const fake = fakeBridge()
+    const log = createLog({ version: '1', storage: null, preset: 'development', actions: ['preview', 'archive'] })
+    let name = 'preview'
+    let finish = () => {}
+    const hand: Action = {
+      get id() {
+        return name
+      },
+      say: 'Preview',
+      risk: 'safe',
+      blocked: () => null,
+      targets: () => null,
+      run: () => new Promise(done => (finish = () => done({ done: true }))),
+    }
+    const router = new Router({ home: { id: 'home', actions: () => [hand], view: () => text({ title: 'Home', body: '' }) } })
+    new Shell(life, new Glasses(life, fake.bridge, { log }), router)
+    await settle()
+    fake.pick('Preview')
+    await settle()
+    name = 'archive'
+    finish()
+    await settle()
+    expect(of(log, 'app.action').map(e => e.d.id)).toEqual(['preview'])
+    life.end()
+  })
+})
+
 describe('an action its screen called off', () => {
   it('is left when the screen it worked for ended its work, and the shell goes on', async () => {
     const life = new Lifetime()

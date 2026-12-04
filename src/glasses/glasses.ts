@@ -19,7 +19,7 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
-import { createLog, inUse, quietWhen, type Log } from '../log.js'
+import { createLog, inUse, quietWhen, wakeLog, type Log } from '../log.js'
 import type { EvenStorage } from '../store.js'
 import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
@@ -244,7 +244,7 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
 const LOGS = new WeakMap<Glasses, GlassesLog>()
-const BRIDGES = new WeakMap<object, { calls: number; idle: Set<() => boolean> }>()
+const BRIDGES = new WeakMap<object, { calls: number; idle: Set<() => boolean>; logs: Set<Log> }>()
 
 export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
 
@@ -289,7 +289,7 @@ export class Glasses {
   #intact = true
   #calling = 0
   #over: string | null | undefined = null
-  #shared!: { calls: number; idle: Set<() => boolean> }
+  #shared!: { calls: number; idle: Set<() => boolean>; logs: Set<Log> }
   readonly #logged: GlassesLog
 
   constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
@@ -306,12 +306,16 @@ export class Glasses {
       logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
       watch?.(drawing)
     }
-    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>() }
+    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>(), logs: new Set<Log>() }
     BRIDGES.set(bridge, shared)
     this.#shared = shared
     const idle = () => !this.#drawing && this.#holds === 0
     shared.idle.add(idle)
-    this.#life.own(() => shared.idle.delete(idle))
+    shared.logs.add(log)
+    this.#life.own(() => {
+      shared.idle.delete(idle)
+      shared.logs.delete(log)
+    })
     quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each()))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
@@ -385,7 +389,10 @@ export class Glasses {
 
   #calls<T>(call: Promise<T>): Promise<T> {
     this.#shared.calls++
-    const done = () => void this.#shared.calls--
+    const done = () => {
+      this.#shared.calls--
+      for (const log of this.#shared.logs) wakeLog(log)
+    }
     call.then(done, done)
     return call
   }

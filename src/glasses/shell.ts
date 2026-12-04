@@ -37,7 +37,7 @@ import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
 import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
-import { actionNameOf, failureOf } from '../log.js'
+import { actionNameOf, failureOf, type Scrubbed } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
 import { BODY, layoutList, layoutText, type LaidText, type TextState } from './layout.js'
@@ -1233,11 +1233,25 @@ export class Shell {
     }
   }
 
-  #acted(chosen: Action, risk: Risk, voiced: boolean, asked: boolean, outcome: Acted, ms: number, error?: unknown): void {
+  #named(chosen: Action): Scrubbed | undefined {
+    const log = this.#logged?.log
+    const id = reading(() => chosen.id)
+    return log && id !== UNREAD ? actionNameOf(log, id, isEarshots(chosen)) : undefined
+  }
+
+  #acted(
+    chosen: Action,
+    risk: Risk,
+    voiced: boolean,
+    asked: boolean,
+    outcome: Acted,
+    ms: number,
+    error?: unknown,
+    id = this.#named(chosen),
+  ): void {
     if (outcome === 'target' || this.#pickers.has(chosen)) return
     const log = this.#logged?.log
     if (!log) return
-    const id = actionNameOf(log, chosen.id, isEarshots(chosen))
     const via = voiced ? 'voice' : 'touch'
     log.add('app.action', { ...(id ? { id } : {}), via, risk, asked, outcome, ms, ...(outcome === 'failed' ? failureOf(error) : {}) })
   }
@@ -1259,8 +1273,9 @@ export class Shell {
   ): Promise<void> {
     const began = Date.now()
     const from = showingsOf(this.#router).current
+    const name = this.#named(chosen)
     const ended = (outcome: Acted, error?: unknown) =>
-      this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error)
+      this.#acted(chosen, risk, said || !!told?.voiced, !!told?.asked, outcome, Date.now() - began, error, name)
     try {
       const moves = this.#moves
       const turn = this.#turn
@@ -1277,6 +1292,7 @@ export class Shell {
         if (asking) return asking(targetId, still, told?.as)
         if (told?.asked) {
           const now = reading(() => (targetId === undefined ? undefined : chosen.targets()?.find(target => target.id === targetId)))
+          if (targetId !== undefined && now === undefined) return Promise.resolve({ done: false, why: 'gone' } as const)
           if (now === UNREAD || !told.as(() => risk, now)) return Promise.resolve({ done: false, why: 'changed', say: undefined } as const)
         }
         return Reflect.apply(run, chosen, [targetId]) as Promise<Outcome>
