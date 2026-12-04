@@ -532,7 +532,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   readonly #held = new Map<string, number>()
   #events: LogEvent[] = []
   #seq = 0
-  #quiet: () => boolean = () => true
+  readonly #quiets = new Set<() => boolean>()
   #ready = false
   #open = 0
   #lines: string[] = []
@@ -548,6 +548,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #closed = false
   readonly #orders = new WeakMap<LogEvent, number>()
   #ringDirty = false
+  #recorded: number | null = null
   #writing = false
   #wroteAt = 0
   #aliveAt = 0
@@ -677,17 +678,18 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   shareAction(words: Partial<ShareWords> = {}): Action {
     const said = { ...SHARE_WORDS, ...words }
-    const log = this
-    return earshotAction({
-      id: 'earshot.share',
-      get say() {
-        return log.shareStatus.on ? SHARE_LABELS.stop : SHARE_LABELS.share
+    const label = () => (this.shareStatus.on ? SHARE_LABELS.stop : SHARE_LABELS.share)
+    return earshotAction(
+      {
+        id: 'earshot.share',
+        say: label(),
+        hint: SHARE_HINT,
+        risk: 'confirm',
+        blocked: () => (this.#share?.shares ? null : said.none),
+        run: () => this.sharing(!this.shareStatus.on),
       },
-      hint: SHARE_HINT,
-      risk: 'confirm',
-      blocked: () => (this.#share?.shares ? null : said.none),
-      run: () => this.sharing(!this.shareStatus.on),
-    })
+      label,
+    )
   }
 
   #follow(storage: object): void {
@@ -699,20 +701,30 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #wrap(): number {
-    return this.#ringUnknown ? this.#inUse : this.#segments
+    if (this.#ringUnknown) return this.#inUse
+    return this.#ringDirty ? Math.min(this.#segments, Math.max(2, this.#recorded ?? 2)) : this.#segments
   }
 
   #ringFrom(ring: string | null | undefined): void {
     const was = ringSize(ring)
     for (let i = this.#segments; i < (was ?? 0); i++) this.#dirty.set(i, '')
+    this.#recorded = was
     this.#ringDirty = was !== null ? was !== this.#segments : ring === null
     this.#ringUnknown = ring === undefined
   }
 
   #idle(): void {
-    const unwritten = this.#openDirty || this.#dirty.size > 0
+    const unwritten = this.#unwritten()
     if (this.#closed && this.#ready && !this.#writing && this.#using.calls === 0 && !this.#share?.busy && (this.#life.ended || !unwritten))
       this.#finished()
+  }
+
+  #unwritten(): boolean {
+    return this.#openDirty || this.#dirty.size > 0 || this.#ringDirty
+  }
+
+  #quiet(): boolean {
+    return [...this.#quiets].every(quiet => quiet())
   }
 
   #sharer(transport: LogTransport | null): LogShare {
@@ -752,11 +764,14 @@ class EventLog<K extends Kinds> implements Log<K> {
 
   wake(): void {
     for (const check of [...this.#waking]) check()
-    this.#flush(false)
+    if (this.#closing) this.#tick()
+    else this.#flush(false)
   }
 
-  setQuiet(quiet: () => boolean): void {
-    this.#quiet = quiet
+  quietWhen(quiet: () => boolean): () => void {
+    const each = () => quiet()
+    this.#quiets.add(each)
+    return () => void this.#quiets.delete(each)
   }
 
   end(): void {
@@ -1003,8 +1018,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       if (this.#over) return this.#life.end()
       if ((this.preset !== 'test' && !this.#ready) || this.#writing || !this.#quiet() || this.#share?.busy || this.#life.ended) return
       if (!this.#closingRetried && this.#share?.retry(Date.now())) return void (this.#closingRetried = true)
-      if (this.preset !== 'test' && (this.#openDirty || this.#dirty.size > 0) && this.#closingTries++ < CLOSING_TRIES)
-        return this.#flush(true)
+      if (this.preset !== 'test' && this.#unwritten() && this.#closingTries++ < CLOSING_TRIES) return this.#flush(true)
       return this.#life.end()
     }
     const now = Date.now()
@@ -1030,9 +1044,10 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return
     if (!force && !this.#closing && this.#share?.retry(now)) return
     if (!force && this.#share?.saving) return
-    const kept = [...this.#dirty].sort(([a], [b]) => Number(a >= this.#segments) - Number(b >= this.#segments))
-    const writes = new Map(changed && due ? (force ? kept : kept.slice(0, WRITES_AT_ONCE)) : [])
-    if (changed && due && this.#openDirty) writes.set(this.#open, this.#lines.join('\n'))
+    const kept = [...this.#dirty].filter(([i]) => !(this.#openDirty && i === this.#open))
+    kept.sort(([a], [b]) => Number(a >= this.#segments) - Number(b >= this.#segments))
+    const writes = new Map<number, string>(changed && due && this.#openDirty ? [[this.#open, this.#lines.join('\n')]] : [])
+    for (const [i, text] of changed && due ? (force ? kept : kept.slice(0, WRITES_AT_ONCE)) : []) writes.set(i, text)
     for (const i of writes.keys()) this.#dirty.delete(i)
     this.#openDirty = false
     this.#urgent = false
@@ -1046,8 +1061,8 @@ class EventLog<K extends Kinds> implements Log<K> {
     const retiring = [...writes.keys(), ...this.#dirty.keys()].some(i => i >= this.#segments)
     const ringing = this.#ringDirty && !retiring
     if (ringing) all.push(this.#store.set(RING_KEY, String(this.#segments)))
-    void Promise.all(all).then(
-      () => {
+    void Promise.allSettled(all).then(results => {
+      if (results.every(result => result.status === 'fulfilled')) {
         this.#writing = false
         if (ringing) this.#ringDirty = false
         if (retiring && this.#ringDirty) this.#urgent = true
@@ -1059,8 +1074,7 @@ class EventLog<K extends Kinds> implements Log<K> {
           this.#unkept = false
           this.#add('log.unkept', { kept: true })
         }
-      },
-      () => {
+      } else {
         this.#writing = false
         for (const [i, text] of writes) if (i !== this.#open && !this.#dirty.has(i)) this.#dirty.set(i, text)
         if (writes.has(this.#open)) this.#openDirty = true
@@ -1070,8 +1084,8 @@ class EventLog<K extends Kinds> implements Log<K> {
         }
         if (this.#urgent) this.#flush(this.#forcing)
         this.#idle()
-      },
-    )
+      }
+    })
   }
 }
 
@@ -1088,8 +1102,6 @@ export const inUse = (storage: object): boolean => users.get(storage)?.ended() =
 
 export const loadedOf = (log: Log): Promise<void> => (log instanceof EventLog ? log.loaded : Promise.resolve())
 
-export function quietWhen(log: Log, quiet: () => boolean): void {
-  if (log instanceof EventLog) log.setQuiet(quiet)
-}
+export const quietWhen = (log: Log, quiet: () => boolean): (() => void) => (log instanceof EventLog ? log.quietWhen(quiet) : () => {})
 
 export const wakeLog = (log: Log): void => (log instanceof EventLog ? log.wake() : undefined)

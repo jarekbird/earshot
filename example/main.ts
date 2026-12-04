@@ -130,11 +130,16 @@ const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })
 const sharing = document.getElementById('share') as HTMLInputElement
 const shared = document.getElementById('shared')!
 const reporting = document.getElementById('report') as HTMLButtonElement
-reporting.addEventListener('click', async () => {
+let reported = ''
+life.own(() => URL.revokeObjectURL(reported))
+life.listen(reporting, 'click', async () => {
   log.add('notes.report', { notes: notes.length })
   const report = await log.bundle()
+  if (life.ended) return
   const saved = document.getElementById('reported') as HTMLAnchorElement
-  saved.href = URL.createObjectURL(new Blob([report], { type: 'application/x-ndjson' }))
+  URL.revokeObjectURL(reported)
+  reported = URL.createObjectURL(new Blob([report], { type: 'application/x-ndjson' }))
+  saved.href = reported
   saved.download = 'earshot-example-report.jsonl'
   saved.textContent = 'Save the report'
   if (EARSHOT_TRACE)

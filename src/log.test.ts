@@ -629,6 +629,7 @@ describe('kept across launches', () => {
   it('clears the segments a smaller ring no longer uses', async () => {
     const first = make({ maxEvents: 1_000 })
     await loadedOf(first)
+    await vi.advanceTimersByTimeAsync(1_000)
     for (let i = 0; i < 2_000; i++) first.add('sync.pull', { ms: i, outcome: 'ok' })
     first.end()
     await settle()
@@ -660,6 +661,7 @@ describe('kept across launches', () => {
   it('clears at most two slots a smaller ring retires at each write', async () => {
     const first = make({ maxEvents: 1_000 })
     await loadedOf(first)
+    await vi.advanceTimersByTimeAsync(1_000)
     for (let i = 0; i < 2_000; i++) first.add('sync.pull', { ms: i, outcome: 'ok' })
     first.end()
     await settle()
@@ -674,6 +676,108 @@ describe('kept across launches', () => {
     place.hold = false
     await vi.advanceTimersByTimeAsync(20_000)
     second.end()
+  })
+
+  it('at its end records a smaller ring also when its first write of the size is refused', async () => {
+    await store.set('earshot.log.ring', '5')
+    const set = place.setLocalStorage
+    let refused = false
+    place.setLocalStorage = async (key, value) => (key === 'earshot.log.ring' && !refused ? ((refused = true), false) : set(key, value))
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    log.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect([refused, await store.get('earshot.log.ring')]).toEqual([true, '2'])
+  })
+
+  it('starts no next write while one of the last is still on its way, also when another of them was refused', async () => {
+    await store.set('earshot.log.ring', '6')
+    const issued: string[] = []
+    let release = () => {}
+    let held = false
+    let refused = false
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => {
+      issued.push(key)
+      if (key === 'earshot.log.2' && !held) {
+        held = true
+        await new Promise<void>(go => (release = go))
+      }
+      if (key === 'earshot.log.3' && !refused) {
+        refused = true
+        return false
+      }
+      return set(key, value)
+    }
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect([refused, issued.filter(key => /^earshot\.log\.\d+$/.test(key)).length]).toEqual([true, 3])
+    release()
+    await vi.advanceTimersByTimeAsync(10_000)
+    log.end()
+  })
+
+  it('at its end tries its last write twice at most, however often the glasses go quiet', async () => {
+    await store.set('earshot.log.ring', '6')
+    let tries = 0
+    place.setLocalStorage = async key => {
+      if (key === 'earshot.log.0') tries++
+      return false
+    }
+    let quiet = true
+    const log = make({ maxEvents: 10 })
+    quietWhen(log, () => quiet)
+    await loadedOf(log)
+    quiet = false
+    log.end()
+    for (let i = 0; i < 5; i++) {
+      quiet = true
+      wakeLog(log)
+      await settle()
+      quiet = false
+    }
+    expect(tries).toBe(2)
+  })
+
+  it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
+    await store.set('earshot.log.ring', '5')
+    const issued: string[] = []
+    let refused = false
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => {
+      issued.push(key)
+      if (key === 'earshot.log.2' && !refused) {
+        refused = true
+        return false
+      }
+      return set(key, value)
+    }
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(refused).toBe(true)
+    issued.length = 0
+    log.add('sync.pull', { ms: 1, outcome: 'ok' })
+    log.end()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(issued.find(key => /^earshot\.log\.\d+$/.test(key))).toBe('earshot.log.0')
+  })
+
+  it('uses no slot past the ring size on the phone until a larger size is recorded', async () => {
+    await store.set('earshot.log.ring', '2')
+    const issued: string[] = []
+    const set = place.setLocalStorage
+    place.setLocalStorage = async (key, value) => (issued.push(key), key === 'earshot.log.ring' ? false : set(key, value))
+    const log = make({ maxEvents: 500 })
+    await loadedOf(log)
+    for (let i = 0; i < 2_000; i++) {
+      log.add('sync.pull', { ms: i, outcome: 'ok' })
+      if (i % 100 === 0) await vi.advanceTimersByTimeAsync(6_000)
+    }
+    await vi.advanceTimersByTimeAsync(6_000)
+    expect([issued.includes('earshot.log.1'), issued.includes('earshot.log.2')]).toEqual([true, false])
+    log.end()
   })
 
   it('at its end writes once the glasses are quiet, not while a draw waits', async () => {

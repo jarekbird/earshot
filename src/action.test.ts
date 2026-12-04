@@ -21,6 +21,13 @@ describe('an action without targets', () => {
     expect(await stop.run()).toEqual({ done: true })
   })
 
+  it('keeps the words it was made with, so a spec the app changes after cannot change what a confirmation asked about', () => {
+    const spec = { id: 'archive', say: 'Archive', risk: 'confirm' as const, run: () => {} }
+    const made = action(spec)
+    spec.say = 'Delete everything'
+    expect(made.say).toBe('Archive')
+  })
+
   it('waits for an async run', async () => {
     const order: string[] = []
     const save = action({

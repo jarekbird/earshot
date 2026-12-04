@@ -611,6 +611,38 @@ describe('what the glasses show stays out of the log', () => {
     life.end()
   })
 
+  it('writes the log only while the glasses on every bridge it logs are quiet', async () => {
+    const writes: string[] = []
+    const items = new Map<string, string>()
+    const life = new Lifetime()
+    const a = fakeBridge()
+    const b = fakeBridge()
+    const log = createLog({
+      version: '1',
+      storage: {
+        getLocalStorage: async key => items.get(key) ?? null,
+        setLocalStorage: async (key, value) => (writes.push(key), items.set(key, value), true),
+      },
+      preset: 'development',
+    })
+    const glasses = new Glasses(life, a.bridge, { log })
+    new Glasses(life, b.bridge, { log })
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    await settle(6_000)
+    const release = slowUpdates(a)
+    glasses.draw(frame(box('title', 'Slow')))
+    await settle()
+    writes.length = 0
+    log.add('app.exit', { why: 'leave' })
+    await settle(20_000)
+    expect(writes).toEqual([])
+    release()
+    await settle(1_000)
+    expect(writes.length).toBeGreaterThan(0)
+    life.end()
+  })
+
   it('writes the log only while no call waits of any glasses on its bridge', async () => {
     const writes: string[] = []
     const items = new Map<string, string>()

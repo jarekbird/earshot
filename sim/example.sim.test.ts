@@ -107,7 +107,15 @@ describe('the example app in the real Even Hub simulator', () => {
       const asking = setInterval(async () => {
         if (!(await (await fetch('${SHARE_NOW}' + location.search)).text())) return
         clearInterval(asking)
+        const revoke = URL.revokeObjectURL.bind(URL)
+        URL.revokeObjectURL = address => (address && console.info('revoked: ' + address), revoke(address))
+        const saved = document.getElementById('reported')
         document.getElementById('report').click()
+        const again = setInterval(() => {
+          if (!saved.href) return
+          clearInterval(again)
+          document.getElementById('report').click()
+        }, 50)
         document.getElementById('share').click()
       }, 200)
     </script>`
@@ -212,6 +220,7 @@ describe('the example app in the real Even Hub simulator', () => {
     await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
     const report = await sim.logged(/report: /, 10_000)
     expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"production"\} with notes\.report/)
+    expect((await sim.logged(/revoked: /, 10_000)).message).toMatch(/^revoked: blob:/)
     expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
     const read = await command(['--dir', dir, '--jsonl'], { env: {} })
     expect(read.code).toBe(0)

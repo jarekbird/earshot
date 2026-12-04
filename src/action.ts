@@ -84,8 +84,9 @@ export interface TargetSpec<T> extends Common {
 
 const EARSHOT = new WeakSet<Action>()
 
-export const earshotAction = <T = never>(spec: PlainSpec | TargetSpec<T>): Action => {
+export const earshotAction = <T = never>(spec: PlainSpec | TargetSpec<T>, say?: () => string): Action => {
   const made = action(spec)
+  if (say) Object.defineProperty(made, 'say', { get: say, enumerable: true })
   EARSHOT.add(made)
   return made
 }
@@ -97,9 +98,7 @@ export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
   const blocked = () => spec.blocked?.() ?? null
   const made: Action = {
     id: spec.id,
-    get say() {
-      return spec.say
-    },
+    say: spec.say,
     ...(spec.hint === undefined ? {} : { hint: spec.hint }),
     risk: spec.risk,
     blocked,
