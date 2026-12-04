@@ -3,7 +3,7 @@ import { Lifetime } from '../lifetime.js'
 import { createLog, type Log, type LogEvent, type Preset, loadedOf } from '../log.js'
 import { fakeBridge } from './fake.js'
 import type { Box, Frame } from './frame.js'
-import { Glasses, logOf, REBUILD_GAP_MS } from './glasses.js'
+import { Glasses, logOf, logsOn, REBUILD_GAP_MS } from './glasses.js'
 
 const box = (id: string, text: string, more: Partial<Box> = {}): Box => ({ id, x: 0, y: 0, w: 576, h: 27, text, ...more })
 const frame = (...boxes: Box[]): Frame => ({ boxes })
@@ -843,6 +843,23 @@ describe('a log the glasses make', () => {
     first.end()
     second.end()
     vi.useRealTimers()
+  })
+
+  it('lets go of each log on a bridge once it has ended, and keeps the one still in use', async () => {
+    const fake = fakeBridge()
+    const life = new Lifetime()
+    const glasses = new Glasses(life, fake.bridge, { log: createLog({ version: '1', storage: null, preset: 'development' }) })
+    for (let i = 0; i < 3; i++) {
+      const ended = new Lifetime()
+      new Glasses(ended, fake.bridge)
+      ended.end()
+      await settle(5_000)
+    }
+    glasses.draw(frame(box('title', 'Threads')))
+    await settle(REBUILD_GAP_MS)
+    await settle(1_000)
+    expect(logsOn(fake.bridge)).toBe(1)
+    life.end()
   })
 
   it('keeps the log it makes in memory when the bridge gives no storage', async () => {

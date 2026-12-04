@@ -250,6 +250,8 @@ const BRIDGES = new WeakMap<object, Shared>()
 
 export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
 
+export const logsOn = (bridge: object): number => BRIDGES.get(bridge)?.logs.size ?? 0
+
 export class Glasses {
   readonly #life: Lifetime
   readonly #bridge: GlassesBridge
@@ -611,7 +613,7 @@ export class Glasses {
   }
 
   #wake(): void {
-    for (const log of this.#shared.logs) wakeLog(log)
+    for (const log of [...this.#shared.logs]) if (!wakeLog(log)) this.#shared.logs.delete(log)
   }
 
   #cut(frame: number): void {

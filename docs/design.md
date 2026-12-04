@@ -1096,7 +1096,8 @@ phone only when the wearer shares it. Not the web view's either, which may be em
 
 - **In segments.** The events go into a ring of keys, `earshot.log.0` to `earshot.log.N`, each up to 64,000
   characters (a first guess); only the open one is written again, and the oldest is written over when the ring is
-  full. A boot reads them all and merges them by `s:n`, and writes back each segment with every event checked again
+  full. A launch goes on in the slot written last; when that one is full or past the ring it may use, it goes on in
+  the oldest slot of that ring, an empty one first, never over a slot it could not read while another is left. A boot reads them all and merges them by `s:n`, and writes back each segment with every event checked again
   against the kinds the app has now: a line that is not an event, an event of a kind the app no longer has, a field
   the kind no longer lists and an event older than `maxDays` leave the storage, not only the log. A segment that
   cannot be read is left out.
@@ -1106,14 +1107,13 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   turns at the Even app and not in Earshot. So the open segment is written only while no call to the glasses is waiting (a draw, a microphone open or
   close, a shutdown): when it has changed, at
   most every five seconds, and at once when the app goes to the background, after the draw on its way. When the page
-  is going away (`pagehide`) it is written at once, draw or not: there is no later, and a draw for a page that is
+  is going away (`pagehide`) it is written at once, draw or not, also while the log is ending or a share state is
+  being saved: there is no later, and a draw for a page that is
   leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends; if the storage
   refuses two of its writes (the size of the ring among them), it gives up; a write that went through counts toward
   nothing, and nothing that happens in between (the glasses going quiet, the network, the page going) adds a try. Each write takes the open segment first; an
   ordinary write takes at most two other slots, while one at the end or as the page goes takes them all. The next
-  write starts only once every part of the last has settled, also when one part was refused. A log the app gives to
-  more than one `Glasses` waits until each of their bridges is quiet, for as long as the log lives, so a call an ended
-  `Glasses` still makes (closing its microphone) holds the log too. `app.unclean` looks at the session the alive key
+  write starts only once every part of the last has settled, also when one part was refused. A log the app gives to more than one `Glasses` waits until each of their bridges is quiet, also for a call an ended `Glasses` still makes (closing its microphone); a bridge lets a log go once the log has ended. `app.unclean` looks at the session the alive key
   names, and at every event of it the storage holds, not only those kept in memory: also in the slots a smaller ring
   has not cleared yet.
 - **The ring's size is kept** under `earshot.log.ring`, so a launch with a smaller ring clears the segments it no

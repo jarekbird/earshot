@@ -785,6 +785,39 @@ describe('kept across launches', () => {
     log.end()
   })
 
+  it('says the last launch ended uncleanly when a slot a smaller ring has not cleared yet holds its return to the front, and keeps nothing of that slot', async () => {
+    const session = 'a'.repeat(16)
+    const line = (n: number, k: string) => JSON.stringify({ t: Date.now(), s: session, n, k, l: 'info', d: { via: 'page' }, g: n })
+    await store.set('earshot.log.0', line(2, 'app.background'))
+    await store.set('earshot.log.2', line(3, 'app.foreground'))
+    await store.set('earshot.log.ring', '5')
+    await store.set('earshot.log.alive', `${session}:${Date.now()}:3`)
+    const log = make({ maxEvents: 10 })
+    await loadedOf(log)
+    expect(kindsOf(log.entries())).toContain('app.unclean')
+    expect(
+      log
+        .entries()
+        .filter(e => e.s === session)
+        .map(e => e.k),
+    ).toEqual(['app.background'])
+    log.end()
+  })
+
+  it('goes on in an empty slot of the ring it may use rather than over one that holds events', async () => {
+    const line = (n: number, g: number) =>
+      JSON.stringify({ t: Date.now(), s: 'b'.repeat(16), n, k: 'sync.pull', l: 'info', d: { ms: n, outcome: 'ok' }, g })
+    await store.set('earshot.log.1', line(1, 5))
+    await store.set('earshot.log.2', line(2, 9))
+    const log = make({ maxEvents: 500 })
+    await loadedOf(log)
+    log.add('sync.pull', { ms: 3, outcome: 'ok' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    log.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(await store.get('earshot.log.1')).toContain('"ms":1')
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

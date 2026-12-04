@@ -2415,6 +2415,32 @@ describe("the wearer's choice, kept across launches", () => {
   })
 })
 
+describe('the end of a log', () => {
+  it('writes at once as the page goes while it ends, also while a share state is being saved', async () => {
+    const log = make({ share: relay(never).transport })
+    await loadedOf(log)
+    await vi.advanceTimersByTimeAsync(6_000)
+    const writes: string[] = []
+    let release = () => {}
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => {
+      writes.push(key)
+      if (key === 'earshot.log.share') await new Promise<void>(go => (release = go))
+      return set(key, value)
+    }
+    void log.sharing(true)
+    await settle()
+    expect(writes).toContain('earshot.log.share')
+    log.add('sync.pull', { n: 7 })
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect(writes.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
+    release()
+    await vi.advanceTimersByTimeAsync(5_000)
+  })
+})
+
 describe('the action to share, made by Earshot', () => {
   it('says what tapping it does, asks first, turns sharing on and off, and is blocked with no transport', async () => {
     const log = make({ share: relay().transport })
