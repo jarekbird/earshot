@@ -139,6 +139,7 @@ export class LogShare {
   #retried = -Infinity
   #most = BATCH_EVENTS
   #reading = false
+  #recovering = false
   #owed = false
   #guessed = false
   #status: ShareStatus = { on: false, sentAt: null, problem: null }
@@ -188,11 +189,11 @@ export class LogShare {
   }
 
   get saving(): boolean {
-    return this.#saving > 0 || this.#reading
+    return this.#saving > 0 || this.#reading || this.#recovering
   }
 
   get busy(): boolean {
-    return this.#busy || this.#saving > 0 || this.#reading || this.#flying > 0
+    return this.#busy || this.#saving > 0 || this.#reading || this.#recovering || this.#flying > 0
   }
 
   chose(choice: string | null | undefined): void {
@@ -202,6 +203,12 @@ export class LogShare {
   boot(text: string | null, stored: ReadonlySet<string> | null, earlier: boolean): void {
     if (this.#adopt(text, stored, earlier)) this.#save().catch(() => {})
     this.#restore()
+  }
+
+  #settled(): void {
+    if (!this.#recovering) return
+    this.#recovering = false
+    this.source.idle()
   }
 
   retry(now: number): boolean {
@@ -383,6 +390,7 @@ export class LogShare {
 
   async #round(life: Lifetime): Promise<void> {
     await life.guard(Promise.allSettled([this.source.loaded()]))
+    this.#recovering = !this.#state
     try {
       const text = this.#state ? null : await life.guard(this.store.get(KEY))
       if (life.ended) return
@@ -392,7 +400,9 @@ export class LogShare {
         this.#state = { ...this.#state!, install: newInstall() }
         changed = true
       }
-      if (changed || this.#dirty) await life.guard(this.#save())
+      const saving = changed || this.#dirty ? this.#save() : undefined
+      this.#settled()
+      if (saving) await life.guard(saving)
       if (life.ended) return
       if (!this.#onSaved) {
         this.#onSaved = true
@@ -401,6 +411,8 @@ export class LogShare {
     } catch (error) {
       if (error instanceof LifetimeEnded) throw error
       return this.#failed(undefined, error)
+    } finally {
+      this.#settled()
     }
     if (life.ended) return
     const transport = this.transport!

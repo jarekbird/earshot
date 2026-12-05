@@ -1235,9 +1235,10 @@ refused batch.
   is still being written forgets nothing: only a kept install id, an owed forget or a state that had to be guessed
   is something to forget.
 - Turning off while sharing is off waits for the log to load before it decides whether there is anything to
-  forget, so a fresh launch that restores "off" forgets nothing. The log's last write at `end` waits for a write of
-  the share state on its way, as its other writes do, and first tries again a join that could not be read or
-  written; only the write as the page goes does not wait.
+  forget, so a fresh launch that restores "off" forgets nothing. Every write of the log waits for a write or a read
+  of the share state on its way, also the write as the page goes, so a launch's join is saved before its segments.
+  The last write at `end` first tries again a join that could not be read or written; as the page goes, that try
+  starts only once the segment writes have reached the storage.
 - Turning off forgets on the phone. What the relay was sent stays there for up to its `logDays` and a day more; a
   forget deletes nothing on the relay.
 - **One log on a storage at a time.** A log made on the storage of a log that was ended but has not loaded, or still

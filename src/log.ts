@@ -395,6 +395,7 @@ const MAX_CHANGED = 1_000
 const QUIET_CHECK_MS = 100
 const WRITES_AT_ONCE = 2
 const CLOSING_TRIES = 2
+const EARLY_MAX = 1_000
 const LAUNCH_GAP = 2 ** 32
 const MAX_RING = 10_000
 
@@ -585,6 +586,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #over = false
   #closingRetried = false
   #awaiting = new Set<string>()
+  readonly #early: LogEvent[] = []
   #leaving = false
   #inUse = 2
   readonly #using = { calls: 0, settled: () => this.#idle(), writing: (key: string) => this.#reached(key) }
@@ -876,6 +878,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
     if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
     else if (this.#ready) this.#append(this.#stored(event))
+    else if (this.#early.push(event) > EARLY_MAX) this.#early.shift()
   }
 
   #stored(event: LogEvent): string {
@@ -972,7 +975,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (this.#open !== open || text !== read[open]) this.#openDirty = true
     this.#ready = true
     this.#numbered = true
-    for (const event of this.#events.filter(e => e.s === this.session)) {
+    for (const event of this.#early.splice(0)) {
       this.#orders.set(event, ++this.#g)
       this.#append(this.#stored(event))
     }

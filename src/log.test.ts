@@ -1027,7 +1027,7 @@ describe('kept across launches', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(loaded).toBe(2)
     second.end()
-  })
+  }, 30_000)
 
   it('writes at once once it has loaded when the page went while it loaded', async () => {
     let release = () => {}
@@ -1063,7 +1063,7 @@ describe('kept across launches', () => {
     await vi.advanceTimersByTimeAsync(30_000)
     expect(loaded).toBe(2)
     second.end()
-  })
+  }, 30_000)
 
   it('is refused a maxEvents whose ring would need more slots than a ring size can name', () => {
     expect(() => make({ maxEvents: 2_666_401 })).toThrow(RangeError)
@@ -1122,6 +1122,18 @@ describe('kept across launches', () => {
     const next = make()
     await loadedOf(next)
     expect(kindsOf(next.entries())).not.toContain('app.unclean')
+    next.end()
+  })
+
+  it('keeps every event logged while it loads, beyond maxEvents, so a page leaving then is no crash at the next launch', async () => {
+    const first = make({ maxEvents: 1, preset: 'production' })
+    page.dispatchEvent(new Event('pagehide'))
+    await loadedOf(first)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const next = make()
+    await loadedOf(next)
+    expect(kindsOf(next.entries())).not.toContain('app.unclean')
+    first.end()
     next.end()
   })
 

@@ -2436,6 +2436,41 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('as the page goes while a sharing round reads the share state again, saves its join before any segment', async () => {
+    const first = make({ share: relay(never).transport })
+    await loadedOf(first)
+    await first.sharing(true)
+    await first.sharing(false)
+    await first.sharing(true)
+    await vi.advanceTimersByTimeAsync(1_000)
+    first.end()
+    await vi.advanceTimersByTimeAsync(SEND_MS + 5_000)
+    const get = storage.getLocalStorage
+    let reads = 0
+    let release = () => {}
+    storage.getLocalStorage = async key => {
+      if (key === 'earshot.log.share' && ++reads === 1) throw new Error('The read failed.')
+      if (key === 'earshot.log.share' && reads === 2) await new Promise<void>(go => (release = go))
+      return get(key)
+    }
+    const order: string[] = []
+    const set = storage.setLocalStorage
+    storage.setLocalStorage = async (key, value) => (order.push(key), set(key, value))
+    const log = make({ share: relay(never).transport })
+    await loadedOf(log)
+    void log.sharing(true)
+    await settle()
+    log.add('sync.pull', { n: 7 })
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect([reads, order.some(key => /^earshot\.log\.\d+$/.test(key))]).toEqual([2, false])
+    release()
+    await settle()
+    const segment = order.findIndex(key => /^earshot\.log\.\d+$/.test(key))
+    expect([order.indexOf('earshot.log.share') >= 0, segment > order.indexOf('earshot.log.share')]).toEqual([true, true])
+    log.end()
+  })
+
   it('as the page goes while it loads, writes its segments only once the share state it saves at load is saved', async () => {
     const set = storage.setLocalStorage
     let release = () => {}

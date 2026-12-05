@@ -210,6 +210,8 @@ interface Send {
   abortedAt: number
   graceful: boolean
   passed: Set<string>
+  held: Set<string>
+  known: Set<string>
 }
 
 async function run(seed: number): Promise<void> {
@@ -272,6 +274,8 @@ async function run(seed: number): Promise<void> {
           abortedAt: 0,
           graceful: false,
           passed: passedBy(me),
+          held: new Set(me.log.entries().map(idOf)),
+          known: new Set(instances.flatMap(each => each.log.entries().map(idOf))),
         }
         sends.push(sent)
         const answer = r.pick(answers)
@@ -577,7 +581,10 @@ async function run(seed: number): Promise<void> {
             sent.inst.id >= launchOf(id) &&
             sent.to === live.to &&
             !sent.ids.includes(id) &&
-            !sent.inst.log.entries().some(e => idOf(e) === id),
+            sent.known.has(id) &&
+            !sent.held.has(id) &&
+            typeof sent.answer === 'number' &&
+            (sent.answer < 300 || sent.answer === 400 || (sent.answer === 413 && sent.ids.length === 1)),
         )
       page.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(SEND_MS)
