@@ -1283,8 +1283,8 @@ lists: no new host.
   `d/<UTC day>/<install>/<HHMMSSmmm>-<nonce>.jsonl`, the nonce eight hex digits.
 - `calls` may name `logs`; a relay with no log store, or whose calls leave it out, answers 404 to it. A relay with a
   log store and no upstream is made: its one call is `logs`.
-- **Kept 30 days** unless `EARSHOT_RELAY_LOG_DAYS` (`LOG_DAYS` on a Worker) says otherwise: a whole number, at
-  least one, or no relay is made. The counts say when a batch is the first of a new UTC day; the relay then has the
+- **Kept 30 days** unless `EARSHOT_RELAY_LOG_DAYS` (`LOG_DAYS` on a Worker) says otherwise: a whole number from
+  1 to 36,500, or no relay is made. The counts say when a batch is the first of a new UTC day; the relay then has the
   store delete every day before the first it keeps, today counted as one, and one more day, on both hosts: a batch
   admitted just before midnight and written just after then does not bring back a day already deleted. The Worker lists the
   days under `d/` in its bucket and deletes their batches. Because the counts say it, a Worker, which makes a relay

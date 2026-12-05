@@ -18,11 +18,11 @@ const installed = (sealed: string | undefined) => {
 }
 const readOn = (choice: string | undefined) => /"value":"on"/.test(choice ?? '')
 const SEEDS = [
-  1203008381, 1197502572, 1891000239, 5198, 5209, 573231868, 1884103483, 1871000010, 1551808206, 1861001490, 47026199, 41000872, 1753375813,
-  857344928, 708893644, 2132641823, 304701353, 766645950, 524539747, 761575114, 1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095,
-  1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233,
-  377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181,
-  6765, 10946, 7000649, 45219809, 2103073437,
+  1203008381, 1197502572, 549078354, 787836698, 1891000239, 5198, 5209, 573231868, 1884103483, 1871000010, 1551808206, 1861001490, 47026199,
+  41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747, 761575114, 1630549847, 1630549847, 1671, 1699,
+  1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21,
+  34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456,
+  1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -87,7 +87,9 @@ class Disk {
   dead = false
   readonly readers: { choice?: string }[] = []
   readonly joined = new Set<string>()
+  readonly confirmed = new Set<string>()
   everInstalled = false
+  heldAtDeath: ReadonlySet<string> | undefined
   busy = 0
   #tail: Promise<unknown> = Promise.resolve()
   readonly storage: EvenStorage
@@ -126,6 +128,8 @@ class Disk {
           }
           this.items.set(key, value)
           if (key === SHARE_KEY) for (const session of joinedIn(value)) this.joined.add(session)
+          if (key === CHOICE_KEY && readOn(value))
+            for (const session of joinedIn(this.items.get(SHARE_KEY) ?? '')) this.confirmed.add(session)
           if (key === SHARE_KEY && installed(value)) this.everInstalled = true
           return true
         }),
@@ -364,7 +368,14 @@ async function run(seed: number): Promise<void> {
         installMaybe:
           inst.disk.everInstalled ||
           installed(inst.disk.items.get(SHARE_KEY)) ||
-          instances.some(other => other !== inst && other.disk === inst.disk && other.shares && other.calls.some(each => each.on)),
+          instances.some(
+            other =>
+              other !== inst &&
+              other.disk === inst.disk &&
+              other.shares &&
+              other.calls.some(each => each.on) &&
+              (!other.ended || other.knownAt !== Infinity),
+          ),
         before: on ? new Set() : new Set([...earlier, ...marked, ...instances.flatMap(each => each.log.entries().map(idOf))]),
         step,
         outcome: 'pending',
@@ -486,6 +497,7 @@ async function run(seed: number): Promise<void> {
           was.crashed = true
           breaks.push(++clock)
           const kept = idsIn(held)
+          was.disk.heldAtDeath = kept
           for (const each of instances)
             for (const e of each.log.entries()) if (e.s === each.session && !kept.has(idOf(e))) lost.add(idOf(e))
           end(was)
@@ -540,7 +552,7 @@ async function run(seed: number): Promise<void> {
       const turnedOn = (inst: Instance) => inst.shares && inst.calls.some(call => call.on)
       const afterOff = (inst: Instance) => calls.some(call => !call.on && mayForget(call) && call.at < inst.createdAt)
       const afterGuess = (inst: Instance) => instances.some(each => each.guessed && each.createdAt <= inst.createdAt)
-      const savedOn = (inst: Instance) => inst.disk.joined.has(inst.session) || sends.some(sent => sent.inst === inst)
+      const savedOn = (inst: Instance) => inst.disk.confirmed.has(inst.session) || sends.some(sent => sent.inst === inst)
       const owes = (id: string) => {
         const from = instances.find(each => id.startsWith(`${each.session}:`))
         return (
@@ -639,6 +651,10 @@ async function run(seed: number): Promise<void> {
         }
       }
 
+      for (const each of instances) {
+        const held = each.disk.heldAtDeath
+        if (held) for (const e of each.log.entries()) if (e.s === each.session && !held.has(idOf(e))) lost.add(idOf(e))
+      }
       if (!everFaulted) {
         const forgotten = new Set([...finished, ...calls.filter(call => !call.on && mayForget(call)).flatMap(call => [...call.before])])
         const settled = new Set(

@@ -1096,6 +1096,21 @@ describe('kept across launches', () => {
     log.end()
   })
 
+  it('logs the exit of a page that goes away when the app ended the log first, in a listener of its own, so the next launch finds no crash', async () => {
+    let end = () => {}
+    page.addEventListener('pagehide', () => end())
+    const first = make()
+    end = () => first.end()
+    await loadedOf(first)
+    await vi.advanceTimersByTimeAsync(6_000)
+    page.dispatchEvent(new Event('pagehide'))
+    await vi.advanceTimersByTimeAsync(5_000)
+    const next = make()
+    await loadedOf(next)
+    expect(kindsOf(next.entries())).not.toContain('app.unclean')
+    next.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

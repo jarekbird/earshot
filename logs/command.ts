@@ -1,4 +1,4 @@
-import { installOf, jsonLine, LEVELS, line, merge, printable, type Batch, type Filter, type Level } from './events.js'
+import { installOf, jsonLine, LEVELS, line, merger, printable, type Batch, type Filter, type Level } from './events.js'
 import { bucket, folder, type Source } from './sources.js'
 
 interface Io {
@@ -54,15 +54,19 @@ function options(argv: readonly string[]): Record<string, string> | undefined {
 
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-async function readAll(source: Source, keys: string[]): Promise<Batch[]> {
-  const batches: Batch[] = []
+export async function readAll(source: Source, keys: readonly string[], add: (batch: Batch) => void): Promise<void> {
   let next = 0
+  let failure: { error: unknown } | undefined
   const reader = async () => {
-    for (let at = next++; at < keys.length; at = next++)
-      batches[at] = { install: installOf(keys[at]) ?? '', text: await source.read(keys[at]) }
+    for (let at = next++; at < keys.length && !failure; at = next++)
+      try {
+        add({ install: installOf(keys[at]) ?? '', text: await source.read(keys[at]) })
+      } catch (error) {
+        failure ??= { error }
+      }
   }
   await Promise.all(Array.from({ length: READING_AT_ONCE }, reader))
-  return batches
+  if (failure) throw failure.error
 }
 
 export async function command(argv: readonly string[], io: Io): Promise<CommandResult> {
@@ -92,7 +96,9 @@ export async function command(argv: readonly string[], io: Io): Promise<CommandR
   try {
     const keys: string[] = []
     for (const day of days(filter.since, now)) keys.push(...(await source.keys(day, filter.install ?? '')))
-    const events = merge(await readAll(source, keys), filter)
+    const merged = merger(filter)
+    await readAll(source, keys, merged.add)
+    const events = merged.events()
     const installs = new Set(events.map(e => e.i)).size
     const summary = `${counted(events.length, 'event')} from ${counted(keys.length, 'batch', 'batches')}, ${counted(installs, 'install')}, since ${new Date(filter.since).toISOString()}.`
     return { code: 0, out: events.map('jsonl' in given ? jsonLine : line), err: [summary] }

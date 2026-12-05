@@ -63,7 +63,7 @@ function eventsOf({ install, text }: Batch): ReadEvent[] {
 const byTime = (a: ReadEvent, b: ReadEvent) => a.t - b.t || cmp(a.i, b.i) || cmp(a.s, b.s) || a.n - b.n
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-export function merge(batches: readonly Batch[], filter: Filter): ReadEvent[] {
+export function merger(filter: Filter): { add: (batch: Batch) => void; events: () => ReadEvent[] } {
   const least = filter.level === undefined ? -1 : LEVELS.indexOf(filter.level)
   const kept = (e: ReadEvent) =>
     e.t >= filter.since &&
@@ -72,14 +72,15 @@ export function merge(batches: readonly Batch[], filter: Filter): ReadEvent[] {
     e.k.startsWith(filter.kind ?? '')
   const seen = new Set<string>()
   const events: ReadEvent[] = []
-  for (const batch of batches)
+  const add = (batch: Batch) => {
     for (const event of eventsOf(batch)) {
       const id = JSON.stringify([event.i, event.s, event.n])
       if (!kept(event) || seen.has(id)) continue
       seen.add(id)
       events.push(event)
     }
-  return events.sort(byTime)
+  }
+  return { add, events: () => events.sort(byTime) }
 }
 
 const escaped = (char: string) =>

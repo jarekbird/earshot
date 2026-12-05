@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { command, days, USAGE } from './command.js'
+import { command, days, readAll, USAGE } from './command.js'
 
 const A = 'a'.repeat(32)
 const B = 'b'.repeat(32)
@@ -101,6 +101,32 @@ describe('earshot-logs', () => {
     const { code, err } = await command(['--dir', join(dir, 'none')], { env: {}, now: NOW })
     expect(code).toBe(1)
     expect(err.join('\n')).toMatch(/No log folder/)
+  })
+})
+
+describe('reading the batches', () => {
+  it('starts no read once one has failed, and gives the failure only once the reads on their way have settled', async () => {
+    const started: string[] = []
+    const waiting: (() => void)[] = []
+    const source = {
+      keys: async () => [],
+      read: (key: string) => {
+        started.push(key)
+        return key === 'k0' ? Promise.reject(new Error('403')) : new Promise<string>(done => waiting.push(() => done('')))
+      },
+    }
+    let settled = false
+    const reading = readAll(
+      source,
+      Array.from({ length: 9 }, (_, i) => `k${i}`),
+      () => {},
+    ).finally(() => (settled = true))
+    reading.catch(() => {})
+    await new Promise(go => setTimeout(go, 0))
+    expect([started.includes('k8'), settled]).toEqual([false, false])
+    for (const go of waiting.splice(0)) go()
+    await expect(reading).rejects.toThrow('403')
+    expect(started.includes('k8')).toBe(false)
   })
 })
 

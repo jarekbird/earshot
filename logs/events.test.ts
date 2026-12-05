@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { installOf, jsonLine, line, merge, type Batch } from './events.js'
+import { installOf, jsonLine, line, merger, type Batch, type Filter } from './events.js'
 
 const A = 'a'.repeat(32)
 const B = 'b'.repeat(32)
@@ -8,8 +8,21 @@ const event = (n: number, t: number, more: Record<string, unknown> = {}) =>
   JSON.stringify({ t, s: 'k3f9', n, k: 'glasses.draw', l: 'info', d: { ms: n }, ...more })
 const batch = (install: string, ...lines: string[]): Batch => ({ install, text: lines.join('\n') })
 const all = { since: T - 1 }
+const merge = (batches: readonly Batch[], filter: Filter) => {
+  const merged = merger(filter)
+  for (const batch of batches) merged.add(batch)
+  return merged.events()
+}
 
 describe('the timeline earshot-logs reads', () => {
+  it('takes each batch as it comes and keeps only the events its filter takes, so the batches need not all be held at once', () => {
+    const merged = merger({ ...all, level: 'error' })
+    const big = batch(A, ...Array.from({ length: 1_000 }, (_, n) => event(n + 1, T)))
+    merged.add(big)
+    merged.add(batch(A, event(2_000, T, { l: 'error' })))
+    expect(merged.events().map(e => e.n)).toEqual([2_000])
+  })
+
   it('merges the batches of every install into one, by time, then install, session and number', () => {
     const events = merge(
       [batch(A, event(2, T + 5), event(3, T + 9)), batch(B, event(1, T + 5), event(7, T + 1)), batch(A, event(1, T + 5, { s: 'aaaa' }))],

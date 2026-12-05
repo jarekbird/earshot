@@ -462,7 +462,7 @@ const most = (values: Iterable<number>, from: number): number => {
 interface Stored {
   top: number
   newest?: LogEvent
-  lifecycle: Map<string, LogEvent>
+  lifecycle: Map<string, { n: number; clean: boolean }>
 }
 
 const orderOf = (e: LogEvent): number => {
@@ -585,6 +585,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #over = false
   #closingRetried = false
   #awaiting = new Set<string>()
+  #leaving = false
   #inUse = 2
   readonly #using = { calls: 0, settled: () => this.#idle(), writing: (key: string) => this.#reached(key) }
   #finished = () => {}
@@ -826,8 +827,10 @@ class EventLog<K extends Kinds> implements Log<K> {
     this.#closed = true
     this.#closing = true
     this.#share?.end()
-    this.#tick()
-    this.#idle()
+    queueMicrotask(() => {
+      this.#tick()
+      this.#idle()
+    })
   }
 
   #prepare(k: string, d: Record<string, unknown>): Prepared {
@@ -847,7 +850,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #commit({ k, spec, own, group, kept, unfit }: Prepared, at = Date.now()): void {
-    if (this.#closed) return
+    if (this.#closed && !(this.#leaving && k === 'app.exit' && this.#ready && !this.#over)) return
     if (k === 'app.foreground') this.#away = false
     if (k === 'app.background') {
       this.#away = this.#wasAway = true
@@ -905,6 +908,8 @@ class EventLog<K extends Kinds> implements Log<K> {
       return !!spec && whole(project(e.d, spec.fields) as Record<string, unknown>, spec.fields)
     }
     const stored: Stored = { top: 0, lifecycle: new Map() }
+    const named = (alive ?? '').split(':')[0] ?? ''
+    const only = SESSION.test(named) && named !== this.session ? named : undefined
     const take = (text: string | null | undefined) => {
       for (const e of parseLines(text)) {
         stored.top = Math.max(stored.top, orderOf(e))
@@ -912,7 +917,8 @@ class EventLog<K extends Kinds> implements Log<K> {
         const newest = stored.newest
         if (e.s !== this.session && (!newest || (orderOf(e) - orderOf(newest) || e.t - newest.t) > 0)) stored.newest = e
         const last = stored.lifecycle.get(e.s)
-        if (LIFECYCLE.includes(e.k) && (!last || e.n > last.n)) stored.lifecycle.set(e.s, e)
+        if (LIFECYCLE.includes(e.k) && (!only || e.s === only) && (!last || e.n > last.n))
+          stored.lifecycle.set(e.s, { n: e.n, clean: CLEAN_ENDS.includes(e.k) })
       }
     }
     for (const text of read) take(text)
@@ -989,7 +995,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const named = SESSION.test(aliveSession ?? '') && aliveSession !== this.session
     const session = named && aliveSession ? aliveSession : stored.newest?.s
     const last = session ? stored.lifecycle.get(session) : undefined
-    if (session && !(last && CLEAN_ENDS.includes(last.k))) {
+    if (session && !last?.clean) {
       const ago = session === aliveSession && Number(aliveAt) > 0 ? Math.round((Date.now() - Number(aliveAt)) / 60_000) : NaN
       this.#add('app.unclean', Number.isFinite(ago) && ago >= 0 ? { aliveMinutesAgo: ago } : {})
     }
@@ -1019,7 +1025,9 @@ class EventLog<K extends Kinds> implements Log<K> {
     life.listen(window, 'pagehide', () => {
       this.#forcing = true
       this.#rouse()
+      this.#leaving = true
       this.#add('app.exit', { why: 'unload' })
+      this.#leaving = false
       if (this.#closing) this.#tick()
       else this.#flush(true)
     })
