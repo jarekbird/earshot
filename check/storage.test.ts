@@ -70,8 +70,12 @@ describe("what a build writes to the web view's storage itself", () => {
     expect(count('function init(localStorage, value = localStorage.setItem("theme", "dark")) {}')).toBe(0)
   })
 
-  it('does not follow a write through a value that holds the storage, as a store’s web place makes its own', () => {
+  it('does not follow a write through a value that holds the storage', () => {
     expect(count('const place = s => ({ write: (k, t) => (s ?? localStorage).setItem(k, t) })')).toBe(0)
+  })
+
+  it('does not follow a write through a function that gives the storage, as a store’s web place makes its own', () => {
+    expect(count('const place = () => { const web = () => localStorage; return { write: (k, t) => web().setItem(k, t) } }')).toBe(0)
   })
 
   it('reads the scripts written into a page, and nothing a page only says in its words or its comments', () => {
