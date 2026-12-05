@@ -784,7 +784,11 @@ class EventLog<K extends Kinds> implements Log<K> {
         session: this.session,
         seq: () => this.#seq,
         first: () => this.#first,
-        idle: () => (this.#closing && !this.#life.ended ? this.#tick() : undefined, this.#idle()),
+        idle: () => {
+          if (this.#closing && !this.#life.ended) this.#tick()
+          else if (this.#forcing && !this.#share?.saving) this.#flush(true)
+          this.#idle()
+        },
       },
       this.#online,
       SHARE_EVERY_MS,
@@ -974,7 +978,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     }
     if (this.#forcing) {
       if (this.#closing) this.#tick()
-      else this.#flush(true)
+      else if (!this.#share?.saving) this.#flush(true)
     }
     this.#idle()
   }

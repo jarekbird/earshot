@@ -2436,6 +2436,30 @@ describe("the wearer's choice, kept across launches", () => {
 })
 
 describe('the end of a log', () => {
+  it('as the page goes while it loads, writes its segments only once the share state it saves at load is saved', async () => {
+    const set = storage.setLocalStorage
+    let release = () => {}
+    let held = false
+    const order: string[] = []
+    storage.setLocalStorage = async (key, value) => {
+      order.push(key)
+      if (key === 'earshot.log.share' && !held) {
+        held = true
+        await new Promise<void>(go => (release = go))
+      }
+      return set(key, value)
+    }
+    const log = make({ share: relay(never).transport })
+    page.dispatchEvent(new Event('pagehide'))
+    await loadedOf(log)
+    await settle()
+    expect([held, order.some(key => /^earshot\.log\.\d+$/.test(key))]).toEqual([true, false])
+    release()
+    await settle()
+    expect(order.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
+    log.end()
+  })
+
   it('as the page goes while it ends, tries a share state again only after the open segment, also when a retired slot is cleared first', async () => {
     storage.items.set('earshot.log.ring', JSON.stringify({ earshot: 1, at: Date.now(), value: '3' }))
     const set = storage.setLocalStorage

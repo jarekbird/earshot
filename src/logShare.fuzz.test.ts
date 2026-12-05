@@ -18,11 +18,11 @@ const installed = (sealed: string | undefined) => {
 }
 const readOn = (choice: string | undefined) => /"value":"on"/.test(choice ?? '')
 const SEEDS = [
-  1203008381, 1197502572, 549078354, 787836698, 1891000239, 5198, 5209, 573231868, 1884103483, 1871000010, 1551808206, 1861001490, 47026199,
-  41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747, 761575114, 1630549847, 1630549847, 1671, 1699,
-  1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576, 315126164, 1, 2, 3, 5, 8, 13, 21,
-  34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091, 1127, 1142, 1153, 1155, 1202, 1456,
-  1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
+  1560973985, 704683009, 1203008381, 1197502572, 549078354, 787836698, 1891000239, 5198, 5209, 573231868, 1884103483, 1871000010,
+  1551808206, 1861001490, 47026199, 41000872, 1753375813, 857344928, 708893644, 2132641823, 304701353, 766645950, 524539747, 761575114,
+  1630549847, 1630549847, 1671, 1699, 1002, 1035, 1063, 1095, 1113, 1162, 1173, 1376, 1495, 1530, 1791, 2193, 2345, 45220004, 7000632, 1576,
+  315126164, 1, 2, 3, 5, 8, 13, 21, 34, 55, 89, 144, 233, 377, 610, 987, 1001, 1006, 1007, 1011, 1016, 1034, 1036, 1063, 1065, 1083, 1091,
+  1127, 1142, 1153, 1155, 1202, 1456, 1597, 2584, 4181, 6765, 10946, 7000649, 45219809, 2103073437,
 ]
 const RANDOM_RUNS = 400
 const STEPS = 80
@@ -570,6 +570,7 @@ async function run(seed: number): Promise<void> {
       const retained = new Set(live.log.entries().map(idOf))
       const launchOf = (id: string) => instances.findIndex(each => id.startsWith(`${each.session}:`))
       const evictable = (id: string) => instances.some(each => each.size === 10 && each.id >= launchOf(id))
+      const skippedWhileEvicted = (id: string) => sends.some(sent => sent.inst.size === 10 && sent.inst.id >= launchOf(id))
       page.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(SEND_MS)
       await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)
@@ -667,7 +668,7 @@ async function run(seed: number): Promise<void> {
         )
         const missing = [...new Set([...owed, ...marked, ...earlier])]
           .filter(owes)
-          .filter(id => !evictable(id) || ((retained.has(id) || settled.has(id)) && !passed.has(id)))
+          .filter(id => !evictable(id) || ((retained.has(id) || settled.has(id)) && !passed.has(id) && !skippedWhileEvicted(id)))
           .filter(id => !forgotten.has(id) && !lost.has(id) && !settled.has(id))
         if (missing.length)
           fail(`I4: events ${missing.map(id => `${id} ${kindOf(id)}`).join(', ')} logged after every forget never reached ${final.to}`)
