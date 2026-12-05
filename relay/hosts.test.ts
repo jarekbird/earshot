@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { createServer, request } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import { build } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { Miniflare } from '../workerd/runtime.js'
@@ -518,7 +518,10 @@ describe('the Node server and the Worker keep logs alike', () => {
     const [first, later] = [old(40), old(9)]
     const root = mkdtempSync(join(tmpdir(), 'earshot-logs-'))
     onTestFinished(() => rmSync(root, { recursive: true, force: true }))
-    const files = () => readdirSync(root, { recursive: true, encoding: 'utf8' }).filter(file => file.endsWith('.jsonl'))
+    const files = () =>
+      readdirSync(root, { recursive: true, encoding: 'utf8' })
+        .filter(file => file.endsWith('.jsonl'))
+        .map(file => file.split(sep).join('/'))
     const plant = (key: string) => {
       mkdirSync(dirname(join(root, key)), { recursive: true })
       writeFileSync(join(root, key), '{}\n')

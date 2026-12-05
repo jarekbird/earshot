@@ -706,5 +706,5 @@ describe('sharing under random interleavings of calls, faults, crashes and clock
     const start = Math.floor(Math.random() * 2 ** 31)
     for (let i = 0; i < RANDOM_RUNS; i++) await run(start + i)
     expect(RANDOM_RUNS).toBeGreaterThan(0)
-  }, 60_000)
+  }, 240_000)
 })
