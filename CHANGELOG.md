@@ -6,6 +6,25 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.70 (2026-12-04)
+
+- Every app keeps a log on the phone, and a wearer can share it with the app's developer. `createLog` keeps typed
+  events in the Even app's storage for `maxDays` (3) and up to `maxEvents` (8,000), with no content: free text goes
+  through `scrub`, `errorFields` or `failureFields`. Earshot logs its own work (launch, an unclean end, the network,
+  input, draws, holds, speech, the navigator, errors nothing caught and each action the wearer runs); an app adds its
+  own kinds with `kind`, and names the actions whose id may be logged with `actions`. `Glasses` makes a log for an app
+  that passes none.
+- Sharing is off until the wearer turns it on: `relayLogs` sends to the app's own relay, and `log.shareAction()` is a
+  ready-made action that asks first. Turned off, nothing logged before is ever sent.
+- The relay keeps what it is sent with `logs` and `logDays` (30, from 1 to 36,500), in a folder or an R2 bucket, and
+  `pruneLogs` deletes old days. `npx earshot-logs` reads them back as one timeline.
+- When the row or label a confirmation was about says something else by the tap, the tap now runs nothing and the
+  shell says the action is unavailable, so the wearer picks it again, instead of asking again in place.
+- **An app must** move any values it keeps in the Even app's storage under keys that start with `earshot.log.`
+  before it updates: the log writes there. An app that wants no log in storage passes a log made with
+  `storage: null` to `Glasses`. Code that calls `getLocalStorage` through `EvenStorage` must take `null`. A relay
+  that builds the settings it gives `relayOptions` itself must add `logs` and `logDays`; `undefined` keeps no logs.
+
 ## 0.0.69 (2026-12-04)
 
 - An app that builds with Vite and keeps a store with `webPlace()` now passes `earshot-check`. Vite's production

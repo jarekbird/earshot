@@ -31,7 +31,7 @@ The design is in [`docs/design.md`](docs/design.md).
 Not on npm yet. Pin a tag from GitHub:
 
 ```sh
-npm install github:jarekbird/earshot#v0.0.69
+npm install github:jarekbird/earshot#v0.0.70
 ```
 
 npm builds it as it installs. Earshot is built and tested on Node 24, and asks for that or later.
@@ -41,7 +41,7 @@ npm builds it as it installs. Earshot is built and tested on Node 24, and asks f
 `example/` is a whole app that stands alone: a list of notes, a note to read, a screen of its own boxes, hold to talk and a screen that listens. Copy it out and make it yours.
 
 ```sh
-git clone --depth 1 --branch v0.0.69 https://github.com/jarekbird/earshot
+git clone --depth 1 --branch v0.0.70 https://github.com/jarekbird/earshot
 cp -r earshot/example my-app
 cd my-app
 npm install
@@ -604,7 +604,7 @@ const share = log.shareAction() // 'Share logs' while off, 'Stop sharing logs' w
 
 The wearer's choice is kept. A launch after one that ended with sharing on turns it on by itself once the log has loaded, unless your app called `sharing` first. After the wearer turns sharing off, every launch starts clean until it is turned on again: turning on then shares the launch that turns it on, from its start (or, in the launch that turned it off, from that turning off), and never what other launches logged while it was off, nor what came before a turning off, as long as the storage took either its choice of off or its forgetting (when it took neither, a relaunch can read the old choice and share again; see the design). A choice the log cannot read, or that is neither on nor off, counts as off. If your app keeps the choice itself, call `sharing` before the log has loaded; a call after it still turns sharing off at once, but a batch may have gone by then.
 
-Turned on, it makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A batch the relay refused as one it never takes (400, or 413 for a single event) is passed; a 413 for more events makes the batches smaller; any other answer but a 2xx, or none, sends it again, so a secret set right later loses nothing. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. A crash between a batch and the record of it sends that batch again at the next launch; `earshot-logs` drops the copies.
+Turned on, it makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A batch the relay refused as one it never takes (400, or 413 for a single event) is passed; a 413 for more events makes the batches smaller; any other answer but a 2xx, or none, sends it again, so a secret set right later loses nothing. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. A crash between a batch and the record of it sends that batch again at the next launch, and so may a launch that could not read that record; `earshot-logs` drops the copies.
 
 Turned off, it forgets: it drops the install id, and nothing logged before is ever sent again under any id, whatever the clock did and whatever the log could read, as long as the storage took either its choice of off or its forgetting (above). Events logged after it in the same launch are sent if the wearer turns it on again in that launch; later launches start clean (below). `sharing(false)` resolves once that is saved; if it could not be, it rejects and nothing is sent until it is. Turned off when there is nothing to forget, it forgets nothing, so you can restore the wearer's "off" at every launch. The calls take effect one at a time, in order. A notice comes on a later tick, one for what changed at once. With no `share`, and in `test`, every call does nothing and `on` stays false; `log.end()` stops sharing and forgets nothing. Make one log at a time on a storage: one made after another's `end` touches the storage once that one has written its last. Events of the same launch share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on, and that turning it off deletes nothing the relay already has: the relay keeps it for up to its `logDays` and one day more (31 by default).
 
