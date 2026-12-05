@@ -588,6 +588,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   #awaiting = new Set<string>()
   readonly #early: LogEvent[] = []
   #leaving = false
+  #latest = () => true
   #inUse = 2
   readonly #using = { calls: 0, settled: () => this.#idle(), writing: (key: string) => this.#reached(key) }
   #finished = () => {}
@@ -736,6 +737,7 @@ class EventLog<K extends Kinds> implements Log<K> {
       }
     })
     users.set(storage, entry)
+    this.#latest = () => users.get(storage) === entry
     this.#life.own(() => this.#idle())
   }
 
@@ -856,7 +858,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #commit({ k, spec, own, group, kept, unfit }: Prepared, at = Date.now()): void {
-    if (this.#closed && !(this.#leaving && k === 'app.exit' && !this.#over)) return
+    if (this.#closed && !(this.#leaving && k === 'app.exit' && !this.#over && this.#latest())) return
     if (k === 'app.foreground') this.#away = false
     if (k === 'app.background') {
       this.#away = this.#wasAway = true
@@ -878,7 +880,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     if (this.#events.length > this.#maxEvents) this.#events.splice(0, this.#events.length - this.#maxEvents)
     if (this.preset === 'test') this.#console(`${LOG_TAG} ${line}`)
     else if (this.#ready) this.#append(this.#stored(event))
-    else if (this.#early.push(event) > EARLY_MAX) this.#early.shift()
+    else if (this.#early.push(event) > Math.max(EARLY_MAX, this.#maxEvents)) this.#early.shift()
   }
 
   #stored(event: LogEvent): string {

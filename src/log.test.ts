@@ -1137,6 +1137,47 @@ describe('kept across launches', () => {
     next.end()
   })
 
+  it('writes every event logged while it loads that maxEvents keeps, also more than a thousand', async () => {
+    let release = () => {}
+    const get = place.getLocalStorage
+    place.getLocalStorage = async key => {
+      if (key === 'earshot.log.0') await new Promise<void>(go => (release = go))
+      return get(key)
+    }
+    const first = make({ maxEvents: 2_000 })
+    await settle()
+    for (let i = 0; i < 1_001; i++) first.add('sync.pull', { ms: i, outcome: 'ok' })
+    place.getLocalStorage = get
+    release()
+    await loadedOf(first)
+    first.end()
+    await vi.advanceTimersByTimeAsync(5_000)
+    const next = make({ maxEvents: 2_000 })
+    await loadedOf(next)
+    const kept = next.entries().filter(e => e.k === 'sync.pull' && e.s === first.entries()[0]?.s)
+    expect(kept.length).toBe(1_001)
+    next.end()
+  })
+
+  it('logs no exit of a page leaving once a later log holds its storage, as that one numbers past it already', async () => {
+    let busy = false
+    const first = make()
+    quietWhen(first, () => !busy)
+    await loadedOf(first)
+    await vi.advanceTimersByTimeAsync(6_000)
+    first.add('sync.pull', { ms: 1, outcome: 'ok' })
+    busy = true
+    first.end()
+    await settle()
+    const second = make()
+    page.dispatchEvent(new Event('pagehide'))
+    await settle()
+    expect(first.entries().filter(e => e.k === 'app.exit' && e.s === first.entries()[0]?.s)).toEqual([])
+    busy = false
+    await vi.advanceTimersByTimeAsync(5_000)
+    second.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []
