@@ -2686,7 +2686,7 @@ describe('the end of a log', () => {
     await vi.advanceTimersByTimeAsync(5_000)
   })
 
-  it('writes at once as the page goes while it ends, also while a share state is being saved', async () => {
+  it('as the page goes while it ends, writes its segments once the share state on its way is saved, never ahead of it', async () => {
     const log = make({ share: relay(never).transport })
     await loadedOf(log)
     await vi.advanceTimersByTimeAsync(6_000)
@@ -2705,9 +2705,34 @@ describe('the end of a log', () => {
     log.end()
     page.dispatchEvent(new Event('pagehide'))
     await settle()
-    expect(writes.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
+    expect(writes.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(false)
     release()
-    await vi.advanceTimersByTimeAsync(5_000)
+    await settle()
+    expect(writes.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
+  })
+
+  it('as the page goes while it loads and the app has ended it, writes its segments only once the share state it saves at load is saved', async () => {
+    const set = storage.setLocalStorage
+    let release = () => {}
+    let held = false
+    const order: string[] = []
+    storage.setLocalStorage = async (key, value) => {
+      order.push(key)
+      if (key === 'earshot.log.share' && !held) {
+        held = true
+        await new Promise<void>(go => (release = go))
+      }
+      return set(key, value)
+    }
+    const log = make({ share: relay(never).transport })
+    log.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await loadedOf(log)
+    await settle()
+    expect([held, order.some(key => /^earshot\.log\.\d+$/.test(key))]).toEqual([true, false])
+    release()
+    await settle()
+    expect(order.some(key => /^earshot\.log\.\d+$/.test(key))).toBe(true)
   })
 })
 

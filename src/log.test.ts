@@ -1111,6 +1111,20 @@ describe('kept across launches', () => {
     next.end()
   })
 
+  it('logs the exit of a page that goes away while it loads, when the app ended the log first in a listener of its own', async () => {
+    let end = () => {}
+    page.addEventListener('pagehide', () => end())
+    const first = make()
+    end = () => first.end()
+    page.dispatchEvent(new Event('pagehide'))
+    await loadedOf(first)
+    await vi.advanceTimersByTimeAsync(5_000)
+    const next = make()
+    await loadedOf(next)
+    expect(kindsOf(next.entries())).not.toContain('app.unclean')
+    next.end()
+  })
+
   it('writes the open segment before any slot a smaller ring retires, also one whose clear was refused', async () => {
     await store.set('earshot.log.ring', '5')
     const issued: string[] = []

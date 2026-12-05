@@ -1107,8 +1107,8 @@ phone only when the wearer shares it. Not the web view's either, which may be em
   turns at the Even app and not in Earshot. So the open segment is written only while no call to the glasses is waiting (a draw, a microphone open or
   close, a shutdown): when it has changed, at
   most every five seconds, and at once when the app goes to the background, after the draw on its way. When the page
-  is going away (`pagehide`) it is written at once, draw or not (a call already waiting for quiet starts then too, and a log still loading writes as soon as it has loaded), also while the log is ending or a share state is
-  being saved, and ahead of a share state tried again then, which starts once every segment write of that moment has reached the storage: there is no later, and a draw for a page that is
+  is going away (`pagehide`) it is written at once, draw or not (a call already waiting for quiet starts then too, and a log still loading writes as soon as it has loaded), also while the log is ending; only a share state already
+  on its way goes first, since a launch's join is saved before its segments, so the events it writes stay shareable; it goes ahead of a share state tried again then, which starts once every segment write of that moment has reached the storage: there is no later, and a draw for a page that is
   leaving no longer matters. `log.end` waits for the glasses to be quiet and then writes, and ends once no batch it sent still waits for an answer (it does not wait for one to write); as the page goes, a refused write is tried again at once; if the storage
   refuses two of its writes (the size of the ring among them), it gives up; a write that went through counts toward
   nothing, and nothing that happens in between (the glasses going quiet, the network, the page going) adds a try. Each write takes the open segment first; an

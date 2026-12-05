@@ -854,7 +854,7 @@ class EventLog<K extends Kinds> implements Log<K> {
   }
 
   #commit({ k, spec, own, group, kept, unfit }: Prepared, at = Date.now()): void {
-    if (this.#closed && !(this.#leaving && k === 'app.exit' && this.#ready && !this.#over)) return
+    if (this.#closed && !(this.#leaving && k === 'app.exit' && !this.#over)) return
     if (k === 'app.foreground') this.#away = false
     if (k === 'app.background') {
       this.#away = this.#wasAway = true
@@ -1103,7 +1103,7 @@ class EventLog<K extends Kinds> implements Log<K> {
         (this.preset !== 'test' && !this.#ready) ||
         this.#writing ||
         !(this.#forcing || this.#quiet()) ||
-        (!this.#forcing && this.#share?.saving) ||
+        this.#share?.saving ||
         this.#life.ended
       )
         return
@@ -1140,7 +1140,7 @@ class EventLog<K extends Kinds> implements Log<K> {
     const due = force || this.#urgent || this.#more || now - this.#wroteAt >= WRITE_MS
     if (!(changed && due) && now - this.#aliveAt < ALIVE_MS) return []
     if (!force && !this.#closing && this.#share?.retry(now)) return []
-    if (!force && this.#share?.saving) return []
+    if (this.#share?.saving) return []
     const kept = [...this.#dirty].filter(([i]) => !(this.#openDirty && i === this.#open))
     kept.sort(([a], [b]) => Number(a >= this.#segments) - Number(b >= this.#segments))
     const writes = new Map<number, string>(changed && due && this.#openDirty ? [[this.#open, this.#lines.join('\n')]] : [])

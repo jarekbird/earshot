@@ -570,7 +570,15 @@ async function run(seed: number): Promise<void> {
       const retained = new Set(live.log.entries().map(idOf))
       const launchOf = (id: string) => instances.findIndex(each => id.startsWith(`${each.session}:`))
       const evictable = (id: string) => instances.some(each => each.size === 10 && each.id >= launchOf(id))
-      const skippedWhileEvicted = (id: string) => sends.some(sent => sent.inst.size === 10 && sent.inst.id >= launchOf(id))
+      const skippedWhileEvicted = (id: string) =>
+        sends.some(
+          sent =>
+            sent.inst.size === 10 &&
+            sent.inst.id >= launchOf(id) &&
+            sent.to === live.to &&
+            !sent.ids.includes(id) &&
+            !sent.inst.log.entries().some(e => idOf(e) === id),
+        )
       page.dispatchEvent(new Event('online'))
       await vi.advanceTimersByTimeAsync(SEND_MS)
       await vi.advanceTimersByTimeAsync(SHARE_EVERY_MS)

@@ -63,24 +63,22 @@ function eventsOf({ install, text }: Batch): ReadEvent[] {
 const byTime = (a: ReadEvent, b: ReadEvent) => a.t - b.t || cmp(a.i, b.i) || cmp(a.s, b.s) || a.n - b.n
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-export function merger(filter: Filter): { add: (batch: Batch) => void; events: () => ReadEvent[] } {
+export function merger(filter: Filter): { add: (batch: Batch, at: number) => void; events: () => ReadEvent[] } {
   const least = filter.level === undefined ? -1 : LEVELS.indexOf(filter.level)
   const kept = (e: ReadEvent) =>
     e.t >= filter.since &&
     e.i.startsWith(filter.install ?? '') &&
     (least < 0 || (e.l !== undefined && LEVELS.indexOf(e.l) >= least)) &&
     e.k.startsWith(filter.kind ?? '')
-  const seen = new Set<string>()
-  const events: ReadEvent[] = []
-  const add = (batch: Batch) => {
+  const copies = new Map<string, { at: number; event: ReadEvent }>()
+  const add = (batch: Batch, at: number) => {
     for (const event of eventsOf(batch)) {
       const id = JSON.stringify([event.i, event.s, event.n])
-      if (!kept(event) || seen.has(id)) continue
-      seen.add(id)
-      events.push(event)
+      const first = copies.get(id)
+      if (kept(event) && (!first || at < first.at)) copies.set(id, { at, event })
     }
   }
-  return { add, events: () => events.sort(byTime) }
+  return { add, events: () => [...copies.values()].map(one => one.event).sort(byTime) }
 }
 
 const escaped = (char: string) =>

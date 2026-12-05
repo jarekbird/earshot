@@ -10,16 +10,28 @@ const batch = (install: string, ...lines: string[]): Batch => ({ install, text: 
 const all = { since: T - 1 }
 const merge = (batches: readonly Batch[], filter: Filter) => {
   const merged = merger(filter)
-  for (const batch of batches) merged.add(batch)
+  batches.forEach((batch, at) => merged.add(batch, at))
   return merged.events()
 }
 
 describe('the timeline earshot-logs reads', () => {
+  it('keeps the copy of an event from the batch listed first, whichever batch was read first', () => {
+    const first = batch(A, event(1, T, { d: { ms: 1 } }))
+    const later = batch(A, event(1, T, { d: { ms: 2 } }))
+    const inOrder = merger(all)
+    inOrder.add(first, 0)
+    inOrder.add(later, 1)
+    const reversed = merger(all)
+    reversed.add(later, 1)
+    reversed.add(first, 0)
+    expect([inOrder.events()[0]?.d, reversed.events()[0]?.d]).toEqual([{ ms: 1 }, { ms: 1 }])
+  })
+
   it('takes each batch as it comes and keeps only the events its filter takes, so the batches need not all be held at once', () => {
     const merged = merger({ ...all, level: 'error' })
     const big = batch(A, ...Array.from({ length: 1_000 }, (_, n) => event(n + 1, T)))
-    merged.add(big)
-    merged.add(batch(A, event(2_000, T, { l: 'error' })))
+    merged.add(big, 0)
+    merged.add(batch(A, event(2_000, T, { l: 'error' })), 1)
     expect(merged.events().map(e => e.n)).toEqual([2_000])
   })
 

@@ -54,13 +54,13 @@ function options(argv: readonly string[]): Record<string, string> | undefined {
 
 const counted = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
 
-export async function readAll(source: Source, keys: readonly string[], add: (batch: Batch) => void): Promise<void> {
+export async function readAll(source: Source, keys: readonly string[], add: (batch: Batch, at: number) => void): Promise<void> {
   let next = 0
   let failure: { error: unknown } | undefined
   const reader = async () => {
     for (let at = next++; at < keys.length && !failure; at = next++)
       try {
-        add({ install: installOf(keys[at]) ?? '', text: await source.read(keys[at]) })
+        add({ install: installOf(keys[at]) ?? '', text: await source.read(keys[at]) }, at)
       } catch (error) {
         failure ??= { error }
       }
