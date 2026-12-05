@@ -41,9 +41,10 @@ export function evenPlace(bridge: EvenStorage): LastingPlace {
 }
 
 export function webPlace(storage?: WebStorage): Place {
+  const web = (): WebStorage => storage ?? localStorage
   return {
-    read: async key => (storage ?? localStorage).getItem(key),
-    write: async (key, text) => (storage ?? localStorage).setItem(key, text),
+    read: async key => web().getItem(key),
+    write: async (key, text) => web().setItem(key, text),
   }
 }
 

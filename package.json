@@ -1,6 +1,6 @@
 {
   "name": "earshot",
-  "version": "0.0.68",
+  "version": "0.0.69",
   "description": "A voice-first app framework for Even Realities G2 glasses: declare what your app can do, then hold and say it.",
   "license": "MIT",
   "type": "module",
@@ -75,6 +75,7 @@
     "esbuild": "0.28.2",
     "prettier": "^3.10.1",
     "typescript": "^5.7.0",
+    "vite": "^7.3.8",
     "vitest": "^3.2.7"
   }
 }

@@ -6,6 +6,13 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.69 (2026-12-04)
+
+- An app that builds with Vite and keeps a store with `webPlace()` now passes `earshot-check`. Vite's production
+  build saw that `webPlace` was never given a storage of its own and wrote `localStorage.setItem` into the app, which
+  the check reported as a write of the app's. `webPlace` now reaches the web view's storage through a function, which
+  a build does not fold to the global.
+
 ## 0.0.68 (2026-12-02)
 
 - The alerts screen tells a wearer who has no phone app yet where to get it, under the code, when the service gives
