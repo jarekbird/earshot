@@ -128,8 +128,9 @@ installed app can lose at each launch (Storage, above).
   the build's own hides it where the write is: a parameter, a variable or a property of the app's that is only named
   so is not reported, and hides the global only where the language says the name reaches: its own function or block,
   and not a parameter's default or a `switch`'s own expression for a name declared inside.
-- A write through a value that holds the storage is not followed. `webPlace` makes its own that way, as the
-  mirror of a store, which is why a store's build passes.
+- A write through a value or a function that gives the storage is not followed. `webPlace` makes its own through a
+  function, as the mirror of a store, which is why a store's build passes. A bundler that sees `webPlace` is never
+  given a storage folds the storage to the global, as Vite's does, but leaves the function's call.
 - A script file is parsed once for both scans. A script written into a page (`.html`) is read as a script, by its
   `type`, and so is what an `on…` attribute runs, for this check only: the URL scan reads a page as text, as it did.
   What a page shows as text, in a comment, in a `textarea` or in any other quoted attribute, is no script, nor is

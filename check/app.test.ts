@@ -1,6 +1,7 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { build } from 'vite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { checkApp } from './app.js'
 
@@ -107,6 +108,21 @@ describe('checking a built app', () => {
       `${join('dist', 'assets', 'app.js')}:2:37 writes to localStorage. ${lost}`,
     ])
     expect(problems.join(' ')).not.toContain('SYNTHETIC')
+  })
+
+  it("passes a store's own webPlace after a production Vite build folds its storage to the global", async () => {
+    const store = join(import.meta.dirname, '..', 'src', 'index.ts').replaceAll('\\', '/')
+    const root = project({
+      'index.html': '<script type="module" src="./main.ts"></script>',
+      'main.ts': `import { createStore, evenPlace, webPlace } from '${store}'\nconst bridge = (globalThis as never as { bridge: Parameters<typeof evenPlace>[0] }).bridge\nvoid createStore([evenPlace(bridge), webPlace()]).set('units', 'metric')\n`,
+    })
+    rmSync(join(root, 'dist'), { recursive: true })
+    await build({ root, configFile: false, logLevel: 'silent', build: { outDir: 'dist' } })
+    const assets = join(root, 'dist', 'assets')
+    expect(readdirSync(assets).map(file => readFileSync(join(assets, file), 'utf8'))).toContainEqual(
+      expect.stringMatching(/\blocalStorage\b/),
+    )
+    expect(checkApp({ root }).problems).toEqual([])
   })
 
   it('passes a build that only reads what an older build left in web storage, to move it', () => {
