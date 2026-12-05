@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { build } from 'vite'
@@ -21,7 +21,7 @@ afterEach(() => {
 })
 
 const project = (files: Record<string, string>) => {
-  const root = mkdtempSync(join(tmpdir(), 'earshot-check-'))
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'earshot-check-')))
   made.push(root)
   const all = {
     'app.json': JSON.stringify(manifest),
