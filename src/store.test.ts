@@ -222,6 +222,13 @@ describe('text saved before Earshot', () => {
     expect(await createStore([place]).get('pairing')).toBe('{"token":"abc"}')
   })
 
+  it('reads as it is a record shaped like its own whose value is not text, never as nothing saved', async () => {
+    const place = memoryPlace()
+    const text = JSON.stringify({ earshot: 1, at: 5, value: { sent: {} } })
+    await place.write('pairing', text)
+    expect(await createStore([place]).get('pairing')).toBe(text)
+  })
+
   it('takes the first place when both hold it', async () => {
     const [first, second] = [memoryPlace(), memoryPlace()]
     await first.write('pairing', 'from even')

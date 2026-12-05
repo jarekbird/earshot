@@ -1,8 +1,21 @@
+import { randomUUID } from 'node:crypto'
+import { link, lstat, mkdir, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { createServer, STATUS_CODES, type IncomingMessage, type Server } from 'node:http'
+import { dirname, join, resolve } from 'node:path'
 import { Readable, type Duplex } from 'node:stream'
 import { WebSocket as Upstream, WebSocketServer, type ServerOptions } from 'ws'
 import { GOODBYE_MS, LIVE_PATH, MAX_FRAME } from './limits.js'
-import { relay, relayOptions, type Line, type RelayOptions, type Sockets } from './relay.js'
+import {
+  count,
+  pruneLogs,
+  relay,
+  relayOptions,
+  type CountStorage,
+  type Line,
+  type LogStore,
+  type RelayOptions,
+  type Sockets,
+} from './relay.js'
 
 export interface ServeOptions extends RelayOptions {
   port?: number
@@ -10,6 +23,7 @@ export interface ServeOptions extends RelayOptions {
 }
 
 const PORT = 8787
+const PRUNE_MS = 3_600_000
 
 function requestOf(incoming: IncomingMessage): Request {
   const headers = new Headers()
@@ -23,6 +37,54 @@ function requestOf(incoming: IncomingMessage): Request {
 }
 
 const UNHEARD = () => {}
+const DAY = /^\d{4}-\d{2}-\d{2}$/
+const KEY = /^d\/\d{4}-\d{2}-\d{2}\/[0-9a-f]{32}\/\d{9}-[0-9a-f]{8}\.jsonl$/
+
+function folderLogs(folder: string): LogStore {
+  const root = resolve(folder)
+  const counts = new Map<string, unknown>()
+  const storage: CountStorage = {
+    get: async key => counts.get(key),
+    put: async entries => void Object.entries(entries).forEach(([key, value]) => counts.set(key, value)),
+    deleteAll: async () => counts.clear(),
+  }
+  let counting: Promise<unknown> = Promise.resolve()
+  return {
+    async put(key, body) {
+      if (!KEY.test(key)) throw new Error('Not a key the relay makes.')
+      const file = join(root, key)
+      const parts = dirname(key).split('/')
+      if ((await lstat(root).catch(() => undefined))?.isSymbolicLink()) throw new Error('The log folder is a link.')
+      for (let at = 1; at <= parts.length; at++) {
+        const part = await lstat(join(root, ...parts.slice(0, at))).catch(() => undefined)
+        if (part?.isSymbolicLink()) throw new Error('The log folder holds a link.')
+      }
+      await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+      if ((await realpath(dirname(file))) !== join(await realpath(root), dirname(key))) throw new Error('The log folder holds a link.')
+      const part = `${file}.${randomUUID()}.part`
+      try {
+        await writeFile(part, body, { flag: 'wx', mode: 0o600 })
+        await link(part, file)
+      } finally {
+        await rm(part, { force: true })
+      }
+    },
+    admit(install, bytes, day) {
+      const admission = counting.then(() => count(storage, install, bytes, day))
+      counting = admission.catch(() => {})
+      return admission
+    },
+    async prune(keepFrom) {
+      if ((await lstat(root).catch(() => undefined))?.isSymbolicLink()) return
+      const under = await lstat(join(root, 'd')).catch(() => undefined)
+      if (!under?.isDirectory()) return
+      const days = await readdir(join(root, 'd')).catch(() => [])
+      await Promise.all(
+        days.filter(day => DAY.test(day) && day < keepFrom).map(day => rm(join(root, 'd', day), { recursive: true, force: true })),
+      )
+    },
+  }
+}
 
 // Fact: Node's own WebSocket cannot drop a connection it is still making, so the upstream is opened with ws, which can.
 const dial: Sockets['dial'] = (url, headers, stop, opened) =>
@@ -106,10 +168,18 @@ export function serve({ port = PORT, hostname, ...options }: ServeOptions): Prom
     }
   }
   if (options.live) server.on('upgrade', upgraded)
-  server.on('listening', () => void (closing = new AbortController()))
+  const prune = () => void pruneLogs(options).catch(() => {})
+  let pruning: ReturnType<typeof setInterval> | undefined
+  server.on('listening', () => {
+    closing = new AbortController()
+    clearInterval(pruning)
+    pruning = setInterval(prune, PRUNE_MS).unref()
+    prune()
+  })
   const stop = server.close.bind(server)
   server.close = done => {
     closing.abort()
+    clearInterval(pruning)
     return stop(done)
   }
   return new Promise((resolve, reject) => {
@@ -129,6 +199,8 @@ export function settings(env: Record<string, string | undefined>): ServeOptions 
       liveModels: env.EARSHOT_RELAY_LIVE_MODELS,
       secret: env.EARSHOT_RELAY_SECRET,
       calls: env.EARSHOT_RELAY_CALLS,
+      logs: env.EARSHOT_RELAY_LOGS ? folderLogs(env.EARSHOT_RELAY_LOGS) : undefined,
+      logDays: env.EARSHOT_RELAY_LOG_DAYS,
     }),
     port: Number(env.PORT) || PORT,
     ...(env.HOST ? { hostname: env.HOST } : {}),

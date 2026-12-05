@@ -19,6 +19,9 @@ import { clipBytes, linesOf, type Box, type Brightness, type Frame, type MenuIte
 import type { Sent } from './frames.js'
 import { decode, type GlassesEvent, type Input } from './input.js'
 import { serve } from '../serve.js'
+import { createLog, inUse, quietWhen, wakeLog, whenEnded, type Log } from '../log.js'
+import type { EvenStorage } from '../store.js'
+import { GlassesLog } from './glassesLog.js'
 import { HOLD, Mic, MIC_SILENT_MS, retryDelay, type Held, type ListenOptions } from './mic.js'
 
 export { MIC_SILENT_MS }
@@ -37,7 +40,8 @@ import {
   SCREEN_HEIGHT,
   SCREEN_WIDTH,
 } from './limits.js'
-import { cleanText, fitText, textWidth, wrapText } from './text.js'
+import { cleanText } from '../clean.js'
+import { fitText, textWidth, wrapText } from './text.js'
 
 export type GlassesBridge = Pick<
   EvenAppBridge,
@@ -65,6 +69,7 @@ export interface GlassesOptions {
   now?: () => number
   trace?: boolean | ((line: string) => void)
   watch?: (drawing: Drawing) => void
+  log?: Log
 }
 
 export const FRAME_TAG = '[earshot frame]'
@@ -124,6 +129,12 @@ const layoutOf = ({ boxes, pictures }: Pick<Page, 'boxes' | 'pictures'>) =>
 const shapeOf = (page: Page) => JSON.stringify([layoutOf(page), page.menu.map(item => [item.id, item.name])])
 
 const fits = ({ w, h }: Picture) => w >= MIN_IMAGE_SIDE && w <= MAX_IMAGE_WIDTH && h >= MIN_IMAGE_SIDE && h <= MAX_IMAGE_HEIGHT
+
+const sentOf = (frame: Frame): Frame => ({
+  boxes: frame.boxes.slice(0, APP_BOXES),
+  menu: (frame.menu ?? []).slice(0, MAX_MENU_ITEMS).map(({ id, name }) => ({ id, name: clipBytes(name, MAX_MENU_NAME_BYTES) })),
+  pictures: (frame.pictures ?? []).filter(fits).slice(0, MAX_IMAGE_BOXES),
+})
 
 const CARD = { left: ' ', across: '─', side: '│', top: ['╭', '╮'], bottom: ['╰', '╯'], gap: '  ' }
 const CARD_ACROSS = Math.floor((SCREEN_WIDTH - textWidth(CARD.left)) / textWidth(CARD.across)) - 2
@@ -195,7 +206,9 @@ export const plainFrame = (frame: Frame): Frame => ({
     text,
     ...(brightness === undefined ? {} : { brightness }),
   })),
-  ...(frame.pictures ? { pictures: frame.pictures.map(({ id, x, y, w, h, key, data }) => ({ id, x, y, w, h, key, data })) } : {}),
+  ...(frame.pictures
+    ? { pictures: frame.pictures.map(({ id, x, y, w, h, key, data }) => ({ id, x, y, w, h, key, data: new Uint8Array(data) })) }
+    : {}),
   ...(frame.menu ? { menu: frame.menu.map(({ id, name }) => ({ id, name })) } : {}),
 })
 
@@ -230,12 +243,21 @@ const PROGRESS = new WeakMap<Glasses, Sent>()
 
 export const progressOf = (glasses: Glasses): Sent => PROGRESS.get(glasses) as Sent
 
+const LOGS = new WeakMap<Glasses, GlassesLog>()
+type Shared = { calls: number; idle: Set<() => boolean>; logs: Set<Log> }
+
+const BRIDGES = new WeakMap<object, Shared>()
+
+export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glasses)
+
+export const logsOn = (bridge: object): number => BRIDGES.get(bridge)?.logs.size ?? 0
+
 export class Glasses {
   readonly #life: Lifetime
   readonly #bridge: GlassesBridge
   readonly #now: () => number
   readonly #trace: ((line: string) => void) | undefined
-  readonly #watch: (drawing: Drawing) => void
+  readonly #watch: (drawing: Drawing, threw?: boolean, drawn?: Frame) => void
   #frames = 0
   readonly #listeners = new Set<{ hear: (input: Input) => void }>()
   readonly #mic: Mic
@@ -271,6 +293,8 @@ export class Glasses {
   #intact = true
   #calling = 0
   #over: string | null | undefined = null
+  #shared!: Shared
+  readonly #logged: GlassesLog
 
   constructor(parent: Lifetime, bridge: GlassesBridge, options: GlassesOptions = {}) {
     this.#life = parent.child()
@@ -278,7 +302,25 @@ export class Glasses {
     this.#bridge = bridge
     this.#now = options.now ?? Date.now
     this.#trace = options.trace === true ? line => console.info(line) : options.trace || undefined
-    this.#watch = options.watch ?? (() => {})
+    const log = options.log ?? this.#own(bridge)
+    const logged = (this.#logged = new GlassesLog(this.#life, log, this.#now))
+    LOGS.set(this, logged)
+    const watch = options.watch
+    this.#watch = (drawing: Drawing, threw = false, drawn?: Frame) => {
+      logged.drawing(drawing.at === 'ask' && drawn ? { ...drawing, page: sentOf(drawn) } : drawing, threw)
+      watch?.(drawing)
+    }
+    const shared = BRIDGES.get(bridge) ?? { calls: 0, idle: new Set<() => boolean>(), logs: new Set<Log>() }
+    BRIDGES.set(bridge, shared)
+    this.#shared = shared
+    const idle = () => !this.#drawing && this.#holds === 0
+    shared.idle.add(idle)
+    if (!shared.logs.has(log)) {
+      shared.logs.add(log)
+      quietWhen(log, () => shared.calls === 0 && [...shared.idle].every(each => each()))
+      whenEnded(log, () => shared.logs.delete(log))
+    }
+    this.#life.own(() => shared.idle.delete(idle))
     this.#life.own(bridge.onEvenHubEvent(event => this.#hear(event)))
     this.#life.own(() => {
       this.#progress.sending = 0
@@ -289,11 +331,19 @@ export class Glasses {
       this.#wanted = null
     })
     const open = () => {
-      const opening = bridge.audioControl(true, AudioInputSource.Glasses)
+      const opening = this.#calls(bridge.audioControl(true, AudioInputSource.Glasses))
       this.holdRebuilds(opening)
       return opening
     }
-    this.#mic = new Mic(this.#life, { open, close: () => bridge.audioControl(false) }, this.#now)
+    this.#mic = new Mic(this.#life, { open, close: () => this.#calls(bridge.audioControl(false)) }, this.#now)
+  }
+
+  #own(bridge: GlassesBridge): Log {
+    const has = bridge as GlassesBridge & Partial<EvenStorage>
+    const storage = has.getLocalStorage && has.setLocalStorage && !inUse(bridge) ? (has as EvenStorage) : null
+    const log = createLog({ version: 'unknown', storage, preset: 'production' })
+    this.#life.own(() => log.end())
+    return log
   }
 
   get shown(): number {
@@ -341,6 +391,16 @@ export class Glasses {
     return this.#intact && this.#calling === 0
   }
 
+  #calls<T>(call: Promise<T>): Promise<T> {
+    this.#shared.calls++
+    const done = () => {
+      this.#shared.calls--
+      this.#wake()
+    }
+    call.then(done, done)
+    return call
+  }
+
   get micOpen(): boolean {
     return this.#mic.open
   }
@@ -370,6 +430,7 @@ export class Glasses {
     this.#holds++
     const over = () => {
       this.#holds--
+      this.#wake()
       void this.#run()
     }
     Promise.resolve(until).then(over, over)
@@ -395,7 +456,7 @@ export class Glasses {
     this.#frame = asked
     this.#number = number
     this.#left = false
-    this.#watch({ at: 'ask', frame: number, page: frame })
+    this.#watch({ at: 'ask', frame: number, page: frame }, false, asked)
     if (number === this.#number) this.#place()
     return number
   }
@@ -420,6 +481,7 @@ export class Glasses {
   #place(): void {
     const over = this.#overlay === null ? null : overlayCard(this.#overlay)
     const top = (SCREEN_LINES - (over?.length ?? 0)) * LINE_HEIGHT
+    const sent = sentOf(this.#frame)
     const boxes: Placed[] = [
       {
         id: INPUT,
@@ -428,7 +490,7 @@ export class Glasses {
         text: over === null ? INPUT_BOX.text : '\n'.repeat(SCREEN_LINES - over.length) + over.join('\n'),
         brightness: MAX_BRIGHTNESS,
       },
-      ...this.#frame.boxes.slice(0, APP_BOXES).map((box, index) => ({
+      ...sent.boxes.map((box, index) => ({
         id: index + 2,
         name: box.id.slice(0, MAX_NAME_CHARS),
         box,
@@ -437,13 +499,12 @@ export class Glasses {
           over === null ? (box.brightness ?? MAX_BRIGHTNESS) : (Math.min(box.brightness ?? MAX_BRIGHTNESS, OVERLAY_DIM) as Brightness),
       })),
     ]
-    const menu = (this.#frame.menu ?? [])
-      .slice(0, MAX_MENU_ITEMS)
-      .map(({ id, name }) => ({ id, name: clipBytes(name, MAX_MENU_NAME_BYTES) }))
-    const pictures = (this.#frame.pictures ?? [])
-      .filter(fits)
-      .slice(0, MAX_IMAGE_BOXES)
-      .map((picture, index) => ({ id: FIRST_PICTURE + index, name: picture.id.slice(0, MAX_NAME_CHARS), picture }))
+    const menu = sent.menu!
+    const pictures = sent.pictures!.map((picture, index) => ({
+      id: FIRST_PICTURE + index,
+      name: picture.id.slice(0, MAX_NAME_CHARS),
+      picture,
+    }))
     this.#wanted = { frame: this.#number, from: this.#frame, left: this.#left, boxes, pictures, menu, over: this.#overlay }
     void this.#run()
   }
@@ -455,7 +516,7 @@ export class Glasses {
   }
 
   async leave(): Promise<void> {
-    await this.#bridge.shutDownPageContainer(ASK_THE_USER)
+    if (await this.#calls(this.#bridge.shutDownPageContainer(ASK_THE_USER))) this.#logged?.left()
   }
 
   #hear(event: GlassesEvent): void {
@@ -465,7 +526,11 @@ export class Glasses {
       this.#mic.heard({ pcm, speaker: SPEAKERS.get(audio.speakerRole) ?? 'unknown' })
     }
     const input = decode(event)
-    if (!input) return
+    if (!input) {
+      if (event.sysEvent || event.textEvent || event.listEvent || event.menuItemClickEvent) this.#logged?.unread(event)
+      return
+    }
+    this.#logged?.input(input, event)
     const inPlace = [...this.#listeners]
     serve(() => this.#trace?.(`${INPUT_TAG} ${JSON.stringify(input)}`), 'touchpad')
     for (const placed of inPlace) if (this.#listeners.has(placed)) serve(() => placed.hear(input), 'touchpad')
@@ -544,7 +609,12 @@ export class Glasses {
       }
     } finally {
       this.#drawing = false
+      this.#wake()
     }
+  }
+
+  #wake(): void {
+    for (const log of [...this.#shared.logs]) wakeLog(log)
   }
 
   #cut(frame: number): void {
@@ -593,14 +663,16 @@ export class Glasses {
     }
     this.#intact = false
     let got: unknown
+    let threw = false
     try {
-      got = await call()
+      got = await this.#calls(call())
     } catch (error) {
       got = error
+      threw = true
     }
-    const ok = got === accepted
+    const ok = !threw && got === accepted
     if (ok && !this.#life.ended) taken?.()
-    this.#watch({ at: 'answer', frame, op, ...named, boxes, ms: this.#now() - started, ok, got })
+    this.#watch({ at: 'answer', frame, op, ...named, boxes, ms: this.#now() - started, ok, got }, threw)
     return ok
   }
 

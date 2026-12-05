@@ -10,6 +10,10 @@ import {
   MAX_SECRET,
   MIN_SECRET,
 } from './limits.js'
+import { batchOf, DAY_MS, dayOf, LOG_BYTES, logDaysOf, logKey, LOGS_PATH, type LogStore } from './logs.js'
+
+export { count } from './logs.js'
+export type { Admission, CountStorage, LogStore } from './logs.js'
 
 export interface LiveOptions {
   upstream: string
@@ -18,7 +22,8 @@ export interface LiveOptions {
   models?: string[]
 }
 
-type Call = 'speech' | 'decide' | 'compact'
+type Forwarded = 'speech' | 'decide' | 'compact'
+type Call = Forwarded | 'logs'
 
 export interface RelayOptions {
   key?: string
@@ -27,6 +32,8 @@ export interface RelayOptions {
   secret?: string
   calls?: Call[]
   live?: LiveOptions
+  logs?: LogStore
+  logDays?: number
   maxBytes?: number
   fetch?: typeof fetch
 }
@@ -40,6 +47,8 @@ export interface RelaySettings {
   liveModels: string | undefined
   secret: string | undefined
   calls: string | undefined
+  logs: LogStore | undefined
+  logDays: string | undefined
 }
 
 export interface Line {
@@ -70,7 +79,7 @@ const listed = (list: string | undefined) => {
 }
 
 const SPEECH = '/api/v1/audio/transcriptions'
-const PATHS: Record<Call, string> = { speech: SPEECH, decide: '/api/alpha/decisions', compact: '/api/v1/chat/completions' }
+const PATHS: Record<Forwarded, string> = { speech: SPEECH, decide: '/api/alpha/decisions', compact: '/api/v1/chat/completions' }
 const FIELDS = new Map([
   [PATHS.speech, ['model', 'input_audio', 'language']],
   [PATHS.decide, ['model', 'state', 'questions']],
@@ -78,16 +87,35 @@ const FIELDS = new Map([
 ])
 
 function known(calls: readonly string[]): Call[] {
-  if (!calls.every(call => Object.hasOwn(PATHS, call))) throw new Error("The relay's calls are named speech, decide and compact.")
+  if (!calls.every(call => Object.hasOwn(PATHS, call) || call === 'logs'))
+    throw new Error("The relay's calls are named speech, decide, compact and logs.")
   return calls as Call[]
 }
 
-export function relayOptions({ key, upstream, models, liveUpstream, liveKey, liveModels, secret, calls }: RelaySettings): RelayOptions {
+function days(setting: string | undefined): { logDays?: number } {
+  const given = setting?.trim()
+  return given ? { logDays: logDaysOf(/^\d+$/.test(given) ? Number(given) : Number.NaN) } : {}
+}
+
+export function relayOptions({
+  key,
+  upstream,
+  models,
+  liveUpstream,
+  liveKey,
+  liveModels,
+  secret,
+  calls,
+  logs,
+  logDays,
+}: RelaySettings): RelayOptions {
   const named = names(calls)
   return {
     ...(key !== undefined || upstream !== undefined ? { key, upstream } : {}),
     ...listed(models),
     ...(named ? { calls: known(named) } : {}),
+    ...(logs ? { logs } : {}),
+    ...days(logDays),
     ...(liveUpstream
       ? { live: { upstream: liveUpstream, key: liveKey ?? '', secret: secret ?? '', ...listed(liveModels) } }
       : secret === undefined || secret === ''
@@ -110,6 +138,7 @@ const WAIT_MS = 10_000
 const SPEECH_WAIT_MS = 28_000
 const ANY_PAGE = { 'access-control-allow-origin': '*' }
 
+const stored = () => new Response(null, { status: 204, headers: ANY_PAGE })
 const answer = (status: number, body: string) =>
   new Response(body, { status, headers: { ...ANY_PAGE, 'content-type': 'application/json' } })
 const refuse = (status: number, error: string) => answer(status, JSON.stringify({ error }))
@@ -127,22 +156,27 @@ const firstCheck = () =>
 export const notSetUp = (request: Request): Response =>
   request.method === 'OPTIONS' ? firstCheck() : refuse(501, 'This relay is not set up.')
 
-async function read(request: Request, limit: number): Promise<string | null> {
+async function read(request: Request, limit: number, whole = false): Promise<string | null | undefined> {
   if (Number(request.headers.get('content-length')) > limit) return null
   const reader = request.body?.getReader()
   if (!reader) return ''
-  const decoder = new TextDecoder()
+  const decoder = new TextDecoder('utf-8', { fatal: whole })
   let text = ''
   let size = 0
   for (;;) {
     const { done, value } = await reader.read()
-    if (done) return text + decoder.decode()
-    size += value.length
+    size += done ? 0 : value.length
     if (size > limit) {
       await reader.cancel()
       return null
     }
-    text += decoder.decode(value, { stream: true })
+    try {
+      if (done) return text + decoder.decode()
+      text += decoder.decode(value, { stream: true })
+    } catch {
+      await reader.cancel()
+      return undefined
+    }
   }
 }
 
@@ -197,6 +231,33 @@ function sizeOf(data: unknown): number {
   if (data instanceof ArrayBuffer || ArrayBuffer.isView(data)) return data.byteLength
   const { size } = (data ?? {}) as { size?: unknown }
   return typeof size === 'number' ? size : 0
+}
+
+const keepFrom = (now: number, days: number) => dayOf(now - days * DAY_MS)
+
+export async function pruneLogs({ logs, logDays }: RelayOptions): Promise<void> {
+  if (logs) await logs.prune(keepFrom(Date.now(), logDaysOf(logDays)))
+}
+
+async function keep(request: Request, install: string, logs: LogStore, secret: string | undefined, days: number): Promise<Response> {
+  if (request.method !== 'POST') return refuse(405, 'Only POST.')
+  const text = await read(request, LOG_BYTES, true)
+  if (text === null) return refuse(413, 'Too large.')
+  const body = text === undefined ? null : parse(text)
+  if (secret !== undefined && !(typeof body?.secret === 'string' && same(body.secret, secret)))
+    return refuse(401, 'Not an app this relay knows.')
+  const now = Date.now()
+  const batch = body && batchOf(body, now)
+  if (!batch) return refuse(400, 'Not a batch of events this relay keeps.')
+  try {
+    const { admitted, newDay } = await logs.admit(install, BYTES.encode(batch).length, dayOf(now))
+    if (newDay) await logs.prune(keepFrom(now, days)).catch(() => {})
+    if (!admitted) return refuse(429, 'Past what this relay keeps today.')
+    await logs.put(logKey(install, now), batch)
+  } catch {
+    return refuse(500, 'The batch could not be kept.')
+  }
+  return stored()
 }
 
 function live(line: Line, sockets: Sockets, { upstream, key, models }: LiveOptions, secret: string): void {
@@ -262,14 +323,18 @@ function live(line: Line, sockets: Sockets, { upstream, key, models }: LiveOptio
 
 export function relay(options: RelayOptions, sockets?: Sockets): (request: Request) => Promise<Response> {
   const forwards = options.key !== undefined || options.upstream !== undefined
-  if (!forwards && !options.live) throw new Error('A relay needs an upstream: for its calls, for live speech, or for both.')
+  const calls = options.calls && known(options.calls)
+  const logs = calls && !calls.includes('logs') ? undefined : options.logs
+  if (!forwards && !options.live && !logs)
+    throw new Error('A relay needs an upstream (for its calls, for live speech, or for both), or a log store.')
   if (forwards && options.key === undefined && !options.fetch) throw new Error("The relay's calls need the key of their upstream.")
   const upstream = forwards ? sealed(options.upstream, 'https', "The relay's calls") : ''
   const speech = options.live && checked(options.live)
   const secret = secretOf(options)
   const models = new Set(options.models ?? DEFAULT_MODELS)
-  const forwarded = new Set(options.calls ? known(options.calls).map(call => PATHS[call]) : Object.values(PATHS))
+  const forwarded = new Set(calls ? calls.flatMap(call => (call === 'logs' ? [] : [PATHS[call]])) : Object.values(PATHS))
   const limit = options.maxBytes ?? MAX_BYTES
+  const logDays = logDaysOf(options.logDays)
 
   return async request => {
     const { pathname } = new URL(request.url)
@@ -281,12 +346,14 @@ export function relay(options: RelayOptions, sockets?: Sockets): (request: Reque
       live(line, sockets, speech, secret)
       return response
     }
+    const install = logs && LOGS_PATH.exec(pathname)?.[1]
+    if (logs && install) return keep(request, install, logs, secret, logDays)
     const fields = forwards && forwarded.has(pathname) ? FIELDS.get(pathname) : undefined
     if (!fields) return refuse(404, 'Not a call this relay forwards.')
     if (request.method !== 'POST') return refuse(405, 'Only POST.')
     const text = await read(request, limit)
     if (text === null) return refuse(413, 'Too large.')
-    const body = parse(text)
+    const body = parse(text ?? '')
     if (secret !== undefined && !(typeof body?.secret === 'string' && same(body.secret, secret)))
       return refuse(401, 'Not an app this relay knows.')
     if (!body) return refuse(400, 'Not a JSON object.')

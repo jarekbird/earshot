@@ -663,6 +663,8 @@ describe('the settings of live speech', () => {
       liveModels: 'a/one',
       secret: PHRASE,
       calls: undefined,
+      logs: undefined,
+      logDays: undefined,
     }
     expect(relayOptions(settings)).toEqual({ ...calls, secret: PHRASE })
   })
@@ -676,6 +678,8 @@ describe('the settings of live speech', () => {
       liveKey: undefined,
       secret: undefined,
       calls: undefined,
+      logs: undefined,
+      logDays: undefined,
     }
     expect(relayOptions({ ...settings, liveModels: ' a/one ,b/two' })).toEqual({
       live: { upstream: live.upstream, key: '', secret: '', models: ['a/one', 'b/two'] },
@@ -696,6 +700,8 @@ describe('the settings of live speech', () => {
             liveModels: undefined,
             secret: secret as string,
             calls: undefined,
+            logs: undefined,
+            logDays: undefined,
           }),
         ),
       ).toThrow('needs a secret')

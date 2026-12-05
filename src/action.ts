@@ -82,6 +82,17 @@ export interface TargetSpec<T> extends Common {
   run: (value: T) => void | Promise<void>
 }
 
+const EARSHOT = new WeakSet<Action>()
+
+export const earshotAction = <T = never>(spec: PlainSpec | TargetSpec<T>, say?: () => string): Action => {
+  const made = action(spec)
+  if (say) Object.defineProperty(made, 'say', { get: say, enumerable: true })
+  EARSHOT.add(made)
+  return made
+}
+
+export const isEarshots = (made: Action): boolean => EARSHOT.has(made)
+
 export function action<T = never>(spec: PlainSpec | TargetSpec<T>): Action {
   if (!RISKS.includes(spec.risk)) throw new RangeError('An action says its risk: safe, confirm or voice.')
   const blocked = () => spec.blocked?.() ?? null

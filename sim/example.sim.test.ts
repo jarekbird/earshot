@@ -1,12 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { build, type Plugin } from 'esbuild'
 import { afterAll, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { WebSocketServer } from 'ws'
 import { LIST_ROW_WIDTH, textWidth } from '../src/index.js'
-import { serve } from '../relay/node.js'
+import { serve, settings } from '../relay/node.js'
+import { command } from '../logs/command.js'
 import { Simulator } from './simulator.js'
 
 const SDK = '@evenrealities/even_hub_sdk'
@@ -41,6 +44,7 @@ describe('the example app in the real Even Hub simulator', () => {
   let relay: Server
   let flux: WebSocketServer
   let url: string
+  const sharesNow = new Set<string>()
   beforeAll(async () => {
     flux = new WebSocketServer({
       port: 0,
@@ -81,6 +85,7 @@ describe('the example app in the real Even Hub simulator', () => {
       define: {
         EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
         EARSHOT_TRACE: 'true',
+        EARSHOT_LOGS: 'true',
         EARSHOT_CLOUD: '""',
         EARSHOT_CLOUD_APP: '""',
       },
@@ -98,7 +103,27 @@ describe('the example app in the real Even Hub simulator', () => {
         await fetch(mine, { method: 'POST' })
       }, 200)
     </script>`
-    const pages: Record<string, string> = { [TYPED]: typed(PHRASE), [MISTYPED]: typed(`${PHRASE}, nearly`) }
+    const sharing = `<script>
+      const asking = setInterval(async () => {
+        if (!(await (await fetch('${SHARE_NOW}' + location.search)).text())) return
+        clearInterval(asking)
+        const revoke = URL.revokeObjectURL.bind(URL)
+        URL.revokeObjectURL = address => (address && console.info('revoked: ' + address), revoke(address))
+        const saved = document.getElementById('reported')
+        document.getElementById('report').click()
+        const again = setInterval(() => {
+          if (!saved.href) return
+          clearInterval(again)
+          document.getElementById('report').click()
+        }, 50)
+        document.getElementById('share').click()
+      }, 200)
+    </script>`
+    const pages: Record<string, string> = {
+      [TYPED]: typed(PHRASE),
+      [MISTYPED]: typed(`${PHRASE}, nearly`),
+      [SHARE_LATER]: `${typed(PHRASE)}${sharing}`,
+    }
     server = createServer((request, response) => {
       const address = request.url ?? ''
       if (address.startsWith(TYPED_YET)) {
@@ -106,9 +131,10 @@ describe('the example app in the real Even Hub simulator', () => {
         if (typing && request.method === 'POST') typing.done = true
         return void response.end(typing?.now ? PHRASE : '')
       }
+      if (address.startsWith(SHARE_NOW)) return void response.end(sharesNow.has(address.slice(SHARE_NOW.length)) ? 'yes' : '')
       const wanted = address === '/main.js'
       response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
-      response.end(wanted ? script : address.startsWith(TYPED_LATER) ? `${page}${later}` : (pages[address] ?? page))
+      response.end(wanted ? script : address.startsWith(TYPED_LATER) ? `${page}${later}` : (pages[address.split('?')[0]] ?? page))
     })
     await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
     url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -126,6 +152,28 @@ describe('the example app in the real Even Hub simulator', () => {
   const MISTYPED = '/with-the-secret-mistyped'
   const TYPED_LATER = '/with-the-secret-typed-later'
   const TYPED_YET = '/is-the-secret-typed-yet'
+  const SHARE_LATER = '/with-sharing-later'
+  const SHARE_NOW = '/share-now'
+  const ownLogs = async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'earshot-example-logs-'))
+    const server = await serve({ logs: settings({ EARSHOT_RELAY_LOGS: dir }).logs, calls: ['logs'], port: 0, hostname: '127.0.0.1' })
+    onTestFinished(async () => {
+      server.closeAllConnections()
+      await new Promise<void>(done => server.close(() => done()))
+      rmSync(dir, { recursive: true, force: true })
+    })
+    const batches = (): string[] => {
+      const found: string[] = []
+      const walk = (at: string) => {
+        for (const entry of readdirSync(at, { withFileTypes: true }))
+          if (entry.isDirectory()) walk(join(at, entry.name))
+          else found.push(readFileSync(join(at, entry.name), 'utf8'))
+      }
+      walk(dir)
+      return found
+    }
+    return { dir, batches, flag: `logs=${encodeURIComponent(`http://127.0.0.1:${(server.address() as AddressInfo).port}`)}` }
+  }
   const typings = new Map<string, { now: boolean; done: boolean }>()
   const start = async (more = '', mic = false, path = '/') => {
     const sim = await Simulator.start({ url: `${url}${path}#${more}`, limitSeconds: 300, mic })
@@ -137,13 +185,101 @@ describe('the example app in the real Even Hub simulator', () => {
   it('draws a list, moves the cursor, opens an item and comes back to it', async () => {
     const sim = await start()
     expect(sim.shown()).toEqual(['Earshot example', '> Welcome', 'Voice', 'A long note'])
-    expect(sim.menu()).toEqual(['Delete note', 'Tap counter', 'Listen', 'Send', 'Go back', 'Go home'])
+    expect(sim.menu()).toEqual(['Delete note', 'Tap counter', 'Listen', 'Send', 'Share logs', 'Go back', 'Go home'])
     await sim.input('down')
     await sim.shows('> Voice')
     await sim.input('tap')
     await sim.shows('Hold the touchpad and say')
     await sim.input('double')
     expect(await sim.shows('> Voice')).toEqual(['Earshot example', 'Welcome', '> Voice', 'A long note'])
+  })
+
+  it('logs what Earshot and the app did, and nothing of what the glasses show', async () => {
+    const sim = await start()
+    await sim.input('tap')
+    await sim.shows('Earshot draws this list')
+    expect((await sim.event('notes.open')).d).toEqual({ notes: 3 })
+    expect((await sim.event('app.action')).d).toMatchObject({ id: 'open', via: 'touch', risk: 'safe', outcome: 'done' })
+    expect(sim.events().some(e => e.k === 'glasses.input' && e.d.kind === 'tap')).toBe(true)
+    const kinds = sim.events().map(e => e.k)
+    expect(kinds).toEqual(expect.arrayContaining(['app.boot', 'glasses.draw']))
+    expect(JSON.stringify(sim.events())).not.toMatch(/Earshot draws|Welcome|welcome|Earshot example/)
+  })
+
+  it('sends its log to the relay only once the wearer turns sharing on, also a detail its group keeps in a shipped build, and nothing of what the glasses show', async () => {
+    const { dir, batches, flag } = await ownLogs()
+    const mine = `?${randomUUID()}`
+    const sim = await start(`shipped&${flag}`, false, `${SHARE_LATER}${mine}`)
+    await sim.input('tap')
+    await sim.shows('Earshot draws this list')
+    await new Promise(wait => setTimeout(wait, 2_000))
+    expect(batches()).toEqual([])
+    sharesNow.add(mine)
+    onTestFinished(() => void sharesNow.delete(mine))
+    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.open"'), { timeout: 20_000, interval: 250 })
+    await vi.waitFor(() => expect(batches().join('\n')).toContain('"k":"notes.report"'), { timeout: 20_000, interval: 250 })
+    const report = await sim.logged(/report: /, 10_000)
+    expect(report.message).toMatch(/report: \{"k":"log\.report","t":\d+,"v":"example","preset":"production"\} with notes\.report/)
+    expect((await sim.logged(/revoked: /, 10_000)).message).toMatch(/^revoked: blob:/)
+    expect(batches().join('\n')).not.toMatch(/Earshot draws|Welcome|Earshot example/)
+    const read = await command(['--dir', dir, '--jsonl'], { env: {} })
+    expect(read.code).toBe(0)
+    expect(read.out.map(line => JSON.parse(line).k)).toContain('notes.open')
+  })
+
+  it.runIf(process.platform === 'linux')(
+    'offers no log sharing in a build whose relay keeps no logs, and still uses its relay for voice',
+    async () => {
+      const bundle = await build({
+        entryPoints: ['example/main.ts'],
+        tsconfig: 'tsconfig.json',
+        bundle: true,
+        format: 'esm',
+        write: false,
+        logLevel: 'silent',
+        define: {
+          EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
+          EARSHOT_TRACE: 'true',
+          EARSHOT_LOGS: 'false',
+          EARSHOT_CLOUD: '""',
+          EARSHOT_CLOUD_APP: '""',
+        },
+      })
+      const page = readFileSync('example/index.html', 'utf8').replace('id="secret"', `id="secret" value="${PHRASE}"`)
+      const server = createServer((request, response) => {
+        const wanted = request.url === '/main.js'
+        response.setHeader('content-type', wanted ? 'text/javascript' : 'text/html')
+        response.end(wanted ? bundle.outputFiles[0].text : page)
+      })
+      await new Promise<void>(done => server.listen(0, '127.0.0.1', done))
+      onTestFinished(() => void server.close())
+      const sim = await Simulator.start({
+        url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/#`,
+        limitSeconds: 300,
+        mic: true,
+      })
+      onTestFinished(() => sim.stop())
+      await sim.shows('Earshot example', 60_000)
+      await sim.hold(1_200)
+      await sim.shows('Hold the touchpad and say')
+      await sim.pick('Go back')
+      await sim.shows('Earshot example')
+      await sim.pick('Share logs')
+      await sim.shows('This build shares no logs')
+    },
+  )
+
+  it('turns sharing on and off from the glasses, asking first, and shows that it sent', async () => {
+    const { flag } = await ownLogs()
+    const sim = await start(`log&${flag}`, false, TYPED)
+    await sim.pick('Share logs')
+    await sim.shows('Share logs?')
+    await sim.input('tap')
+    await sim.logged(/shared: sent, [1-9]\d* events kept/, 20_000)
+    await sim.pick('Stop sharing logs')
+    await sim.shows('Stop sharing logs?')
+    await sim.input('tap')
+    await sim.logged(/shared: off/, 10_000)
   })
 
   it("runs actions from Even's menu: says why one cannot run, and asks before one that needs it", async () => {
@@ -207,6 +343,7 @@ describe('the example app in the real Even Hub simulator', () => {
       define: {
         EARSHOT_RELAY: '""',
         EARSHOT_TRACE: 'true',
+        EARSHOT_LOGS: 'true',
         EARSHOT_CLOUD: JSON.stringify(`http://127.0.0.1:${(service.address() as AddressInfo).port}`),
         EARSHOT_CLOUD_APP: '"app_example"',
       },
@@ -311,6 +448,8 @@ describe('the example app in the real Even Hub simulator', () => {
     await sim.shows('Listening')
     const heardSome = () => (sim.shown().some(line => /: [1-9]\d* s$/.test(line)) ? true : undefined)
     await sim.until('a second of sound to be counted', heardSome, 30_000)
+    expect((await sim.event(e => e.k === 'notes.mic' && e.d.open === true)).d).toEqual({ open: true })
+    expect(sim.events().some(e => e.k === 'notes.break')).toBe(true)
     await sim.hold(1_200)
     await sim.shows('Earshot example')
   })
@@ -325,7 +464,7 @@ describe('the example app in the real Even Hub simulator', () => {
         format: 'esm',
         write: false,
         logLevel: 'silent',
-        define: { EARSHOT_RELAY: '""', EARSHOT_TRACE: 'true', EARSHOT_CLOUD: '""', EARSHOT_CLOUD_APP: '""' },
+        define: { EARSHOT_RELAY: '""', EARSHOT_TRACE: 'true', EARSHOT_LOGS: 'true', EARSHOT_CLOUD: '""', EARSHOT_CLOUD_APP: '""' },
         plugins: [closesFail(3)],
       })
       const page = readFileSync('example/index.html', 'utf8')
@@ -413,6 +552,7 @@ describe('the example app in the real Even Hub simulator', () => {
     const sim = await start('', true)
     await sim.hold(1_200)
     await sim.shows('Voice is off for now')
+    expect((await sim.event('notes.heard')).d).toMatchObject({ outcome: 'failed', err: expect.stringMatching(/Error$/) })
   })
 
   it.runIf(process.platform === 'linux')(
@@ -473,6 +613,7 @@ describe('the example app while its relay cannot reach the speech service', () =
       define: {
         EARSHOT_RELAY: JSON.stringify(`http://127.0.0.1:${(relay.address() as AddressInfo).port}`),
         EARSHOT_TRACE: 'true',
+        EARSHOT_LOGS: 'true',
         EARSHOT_CLOUD: '""',
         EARSHOT_CLOUD_APP: '""',
       },

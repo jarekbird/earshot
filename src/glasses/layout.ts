@@ -1,7 +1,8 @@
 import type { TargetInfo } from '../action.js'
 import type { Box, Brightness } from './frame.js'
 import { LINE_HEIGHT, MAX_BRIGHTNESS, MAX_TEXT_BYTES, SCREEN_HEIGHT, SCREEN_WIDTH } from './limits.js'
-import { cleanText, fitText, oneLine, textWidth, wrapText } from './text.js'
+import { cleanText, oneLine } from '../clean.js'
+import { fitText, textWidth, wrapText } from './text.js'
 
 interface ListState {
   cursor: number

@@ -5,3 +5,18 @@ workers_dev = true
 
 [vars]
 UPSTREAM = "https://openrouter.ai"
+
+[[r2_buckets]]
+binding = "LOGS"
+bucket_name = "earshot-example-logs"
+
+[[durable_objects.bindings]]
+name = "LOG_COUNTS"
+class_name = "LogCounts"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["LogCounts"]
+
+[triggers]
+crons = ["17 * * * *"]

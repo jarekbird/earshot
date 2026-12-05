@@ -3,11 +3,15 @@ import {
   action,
   alertsScreen,
   boxes,
+  createLog,
   createStore,
   earshotCloud,
+  errorFields,
+  failureFields,
   evenPlace,
   fluxLive,
   Glasses,
+  kind,
   Lifetime,
   LINE_HEIGHT,
   list,
@@ -15,6 +19,7 @@ import {
   matchWords,
   oneLine,
   openRouter,
+  relayLogs,
   Rolling,
   Router,
   SAMPLE_RATE,
@@ -22,6 +27,7 @@ import {
   scriptedLive,
   scriptedSpeech,
   SCREEN_WIDTH,
+  scrub,
   Shell,
   SURE_AT,
   text,
@@ -32,11 +38,13 @@ import {
   type Audio,
   type LiveState,
   type NavigatorModel,
+  type LogTransport,
   type PairingState,
   type Speaker,
 } from 'earshot'
 
 declare const EARSHOT_RELAY: string
+declare const EARSHOT_LOGS: boolean
 declare const EARSHOT_TRACE: boolean
 declare const EARSHOT_CLOUD: string
 declare const EARSHOT_CLOUD_APP: string
@@ -84,10 +92,77 @@ const paired = (id: string | null) => {
   if (EARSHOT_TRACE) console.info(`paired: ${id}`)
 }
 
+const kinds = {
+  'notes.open': kind({ level: 'info', detail: true, fields: { notes: 'number' } }),
+  'notes.add': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.relay': kind({ level: 'info', fields: { host: 'text' } }),
+  'notes.remove': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.mic': kind({ level: 'info', fields: { open: 'boolean' } }),
+  'notes.break': kind({ level: 'info', fields: { breaks: 'number' } }),
+  'notes.report': kind({ level: 'info', fields: { notes: 'number' } }),
+  'notes.heard': kind({ level: 'warn', fields: { outcome: ['failed'], ...failureFields } }),
+  'notes.compact': kind({
+    level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { outcome: ['done', 'failed'], ...failureFields },
+  }),
+}
+
 const life = new Lifetime()
 const bridge = await waitForEvenAppBridge()
 const store = createStore([evenPlace(bridge), webPlace()])
-const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE })
+const preset = flags.has('log') ? 'development' : EARSHOT_TRACE && !flags.has('shipped') ? 'test' : 'production'
+const LOGS = EARSHOT_LOGS ? (EARSHOT_TRACE && flags.get('logs')) || EARSHOT_RELAY : ''
+const share: LogTransport | undefined = LOGS ? relayLogs({ host: LOGS, secret: () => secret.value || undefined }) : undefined
+const log = createLog({
+  version: 'example',
+  storage: bridge,
+  kinds,
+  preset,
+  groups: { notes: 'detail' },
+  maxEvents: 2_000,
+  maxDays: 7,
+  actions: ['open', 'delete', 'send', 'count', 'counter', 'listen', 'alerts'],
+  ...(share ? { share } : {}),
+})
+life.own(() => log.end())
+if (EARSHOT_RELAY) log.add('notes.relay', { host: scrub(new URL(EARSHOT_RELAY).host, 60) })
+const glasses = new Glasses(life, bridge, { trace: EARSHOT_TRACE, log })
+const sharing = document.getElementById('share') as HTMLInputElement
+const shared = document.getElementById('shared')!
+const reporting = document.getElementById('report') as HTMLButtonElement
+let reported = ''
+life.own(() => URL.revokeObjectURL(reported))
+life.listen(reporting, 'click', async () => {
+  log.add('notes.report', { notes: notes.length })
+  const report = await log.bundle()
+  if (life.ended) return
+  const saved = document.getElementById('reported') as HTMLAnchorElement
+  URL.revokeObjectURL(reported)
+  reported = URL.createObjectURL(new Blob([report], { type: 'application/x-ndjson' }))
+  saved.href = reported
+  saved.download = 'earshot-example-report.jsonl'
+  saved.textContent = 'Save the report'
+  if (EARSHOT_TRACE)
+    console.info(`report: ${report.split('\n')[0]} ${report.includes('"k":"notes.report"') ? 'with' : 'without'} notes.report`)
+})
+life.own(glasses.onMic(open => log.changed('mic', 'notes.mic', { open })))
+sharing.disabled = !LOGS
+sharing.addEventListener('change', () => {
+  if (EARSHOT_TRACE) console.info(`sharing: ${sharing.checked ? 'on' : 'off'}`)
+  log.sharing(sharing.checked).catch(() => (shared.textContent = '(still forgetting: it will finish before sharing again)'))
+})
+life.own(
+  log.onShareChange(() => {
+    const { on, sentAt, problem } = log.shareStatus
+    const kept = log.entries().length
+    sharing.checked = on
+    shared.textContent = on
+      ? `${problem ? `(${problem})` : sentAt ? `(sent ${new Date(sentAt).toLocaleTimeString()})` : ''} ${kept} events kept`
+      : ''
+    if (EARSHOT_TRACE) console.info(`shared: ${on ? (problem ?? (sentAt ? 'sent' : 'on')) : 'off'}, ${kept} events kept`)
+  }),
+)
+const sharer = log.shareAction({ none: 'This build shares no logs' })
 const calls = (host: string, said: string) => ({ said, service: openRouter({ host, ...(said ? { secret: said } : {}) }) })
 const relayed = EARSHOT_RELAY ? { host: EARSHOT_RELAY, made: calls(EARSHOT_RELAY, secret.value) } : undefined
 const service = (from: NonNullable<typeof relayed>) => {
@@ -101,7 +176,10 @@ const open = action({
   risk: 'safe',
   hint: 'Shows one note to read',
   targets,
-  run: note => router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) }),
+  run: note => {
+    log.add('notes.open', { notes: notes.length })
+    router.open({ id: 'note', view: () => text({ title: note.title, body: note.body }) })
+  },
 })
 
 const remove = action({
@@ -109,7 +187,10 @@ const remove = action({
   say: 'Delete note',
   risk: 'confirm',
   targets,
-  run: note => void notes.splice(notes.indexOf(note), 1),
+  run: note => {
+    notes.splice(notes.indexOf(note), 1)
+    log.add('notes.remove', { notes: notes.length })
+  },
 })
 
 const send = action({ id: 'send', say: 'Send', risk: 'safe', blocked: () => 'Nothing to send', run: () => {} })
@@ -186,7 +267,10 @@ const listen = action({
         life.own(
           glasses.listen(sound => {
             heard[sound.speaker] += sound.pcm.length
-            if (sound.gap) breaks++
+            if (sound.gap) {
+              breaks++
+              log.capped('breaks', { max: 5, windowMs: 60_000 }, 'notes.break', { breaks })
+            }
             say?.(sound)
             show()
           }),
@@ -221,7 +305,7 @@ const alerting = alerts
 const router: Router = new Router({
   home: {
     id: 'notes',
-    actions: () => [open, remove, counter, listen, ...alerting, send],
+    actions: () => [open, remove, counter, listen, ...alerting, send, sharer],
     context: () => `A list of ${notes.length} notes`,
     view: () => list({ title: glasses.micLeftOn ? 'The microphone may still be on' : 'Earshot example', action: open, empty: 'No notes' }),
   },
@@ -235,13 +319,24 @@ life.own(
   }),
 )
 
-const rolling = new Rolling(life, relayed ? { compact: (words, limit) => service(relayed).compact(words, limit) } : {})
+const compacted = async (words: string, limit: number, from: NonNullable<typeof relayed>) => {
+  try {
+    const short = await service(from).compact(words, limit)
+    log.add('notes.compact', { outcome: 'done' })
+    return short
+  } catch (error) {
+    log.add('notes.compact', { outcome: 'failed', ...errorFields(error) })
+    throw error
+  }
+}
+const rolling = new Rolling(life, relayed ? { compact: (words, limit) => compacted(words, limit, relayed) } : {})
 for (const note of notes) rolling.add(open, note.id, note.body)
 const takeNote: Agent = heard => {
   const [, body] = /^remember (.+)/i.exec(heard.words) ?? []
   if (!body) return { kind: 'notMine' }
   const note = { id: `said${notes.length}`, title: wrapText(oneLine(body), LIST_ROW_WIDTH)[0].trimEnd() || body, body }
   notes.push(note)
+  log.add('notes.add', { notes: notes.length })
   rolling.add(open, note.id, note.body)
   return { kind: 'handled', say: 'Saved' }
 }
@@ -262,7 +357,14 @@ const noted = (model: NavigatorModel): NavigatorModel => ({
 const hears = scripted
   ? { transcribe: scriptedSpeech(scripted), model: noted(matchWords) }
   : relayed && {
-      transcribe: (audio: Audio, turn?: Lifetime) => service(relayed).transcribe(audio, turn),
+      transcribe: async (audio: Audio, turn?: Lifetime) => {
+        try {
+          return await service(relayed).transcribe(audio, turn)
+        } catch (error) {
+          log.add('notes.heard', { outcome: 'failed', ...errorFields(error) })
+          throw error
+        }
+      },
       model: noted({ choose: (question, turn) => service(relayed).model.choose(question, turn) }),
     }
 const shell: Shell = new Shell(

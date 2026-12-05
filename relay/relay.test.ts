@@ -121,6 +121,8 @@ describe('a relay with a secret', () => {
       liveModels: undefined,
       secret: SECRET,
       calls: undefined,
+      logs: undefined,
+      logDays: undefined,
     }
     const options = relayOptions(settings)
     expect([options.secret, options.live?.secret]).toEqual([undefined, SECRET])
@@ -140,6 +142,8 @@ describe('a relay with a secret', () => {
         liveModels: undefined,
         secret: given as unknown as string,
         calls: undefined,
+        logs: undefined,
+        logDays: undefined,
       }
       expect(() => relay(relayOptions(settings))).toThrow('needs a secret')
       expect(() => guarded([], { secret: given as unknown as string })).toThrow('needs a secret')
@@ -160,6 +164,8 @@ describe('a relay with a secret', () => {
       liveKey: undefined,
       liveModels: undefined,
       calls: undefined,
+      logs: undefined,
+      logDays: undefined,
     }
     const calls = { key: 'sk-developer', upstream: 'https://upstream.example' }
     expect(relayOptions({ ...settings, secret: SECRET })).toEqual({ ...calls, secret: SECRET })
@@ -319,6 +325,8 @@ describe('the calls the developer names', () => {
     liveKey: undefined,
     liveModels: undefined,
     secret: undefined,
+    logs: undefined,
+    logDays: undefined,
   }
 
   it('are the only ones forwarded: an app that asks for decisions alone has a relay that pays for nothing else', async () => {
@@ -351,9 +359,9 @@ describe('the calls the developer names', () => {
 
   it.each(['decisions', 'Speech', 'toString', '*'])('are not guessed: no relay is made for the name %j, by any way in', name => {
     const made = (calls: string[]) => relay({ key: 'sk-developer', upstream: 'https://upstream.example', calls: calls as never })
-    expect(() => made(['decide', name])).toThrow('speech, decide and compact')
+    expect(() => made(['decide', name])).toThrow('speech, decide, compact and logs')
     expect(() => relayOptions({ ...none, key: 'sk-developer', upstream: 'https://upstream.example', calls: `decide,${name}` })).toThrow(
-      'speech, decide and compact',
+      'speech, decide, compact and logs',
     )
   })
 
@@ -365,7 +373,7 @@ describe('the calls the developer names', () => {
     } catch (error) {
       said = String(error)
     }
-    expect(said).toContain('speech, decide and compact')
+    expect(said).toContain('speech, decide, compact and logs')
     expect(said).not.toContain(typed)
   })
 
@@ -686,6 +694,8 @@ describe('the upstream of the calls, for a host that brings its own fetch', () =
       liveModels: undefined,
       secret: undefined,
       calls: undefined,
+      logs: undefined,
+      logDays: undefined,
     }
     expect(relayOptions(settings)).toEqual({ key: '', upstream: 'https://upstream.example' })
     expect(() => relay(relayOptions(settings))).not.toThrow()

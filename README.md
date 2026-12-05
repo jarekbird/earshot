@@ -22,6 +22,7 @@ The example app in Even's simulator: its list of notes, a hold while Earshot lis
 | 4     | Navigation by [Jev](https://typesafe.ai), with speech-to-text and compaction through OpenRouter, paid by the developer through a relay | here  |
 | 5     | Listening for longer than a hold, with who spoke                                                                                       | here  |
 | 6     | Live speech: words while they are said, through the relay                                                                              | here  |
+| 8     | A log with no content of what Earshot and the app did, kept on the phone and shared through the relay when the wearer opts in          | here  |
 
 The design is in [`docs/design.md`](docs/design.md).
 
@@ -52,7 +53,7 @@ npm run sim    # in a second terminal: Even's simulator, on that address
 - To try a voice command with no service at all, give the page the words it should hear: open `http://127.0.0.1:5173/#say=open voice|go back` in the simulator, hold, make any sound and let go. Each hold hears the next of those lines.
 - `main.ts` is the app: its actions, its screens and what it does with the words. `app.json` is what the Even Hub reads; give it your own `package_id` and `name`. `package.json` has the version, which the build writes into the app.
 - `npm run typecheck` checks the types, `npm run check` runs the store check below on what was built, and `npm run pack` makes the package for the Even Hub in `build/`, which Even's own `evenhub` command then creates the app from or uploads.
-- For voice from a real service, run the relay below and build with its address: `EARSHOT_RELAY=https://relay.example.com npm run build`. `worker.ts` and `wrangler.toml` are that relay as a Cloudflare Worker.
+- For voice from a real service, run the relay below and build with its address: `EARSHOT_RELAY=https://relay.example.com npm run build`, and add `EARSHOT_RELAY_KEEPS_LOGS=1` when that relay keeps logs, so the example offers to share its log there, with `EARSHOT_RELAY_LOG_DAYS` set as on the relay so the example says how long it keeps them. `worker.ts` and `wrangler.toml` are that relay as a Cloudflare Worker.
 - For alerts, build with the address of the alerts service and your app's id there: `EARSHOT_CLOUD=https://alerts.example.com EARSHOT_CLOUD_APP=app_... npm run build`. The home screen then has an Alerts action. To try its screen with no service, open `http://127.0.0.1:5173/#alerts=waiting|paired`: each check of the code gets the next of those states, and the last one for good.
 
 ## Actions
@@ -175,7 +176,7 @@ const shell = new Shell(life, glasses, router)
 - `list({ title, action, empty })` shows the targets of one action as lines of text. A swipe moves the cursor and a tap runs the action on that item. A tap counts only while the glasses show one whole frame with the cursor on that item: one that comes while the cursor's move, or any other redraw, is still being written to them is dropped. The same holds for a gesture a screen of boxes ties to an action.
 - `text({ title, body })` shows text split into lines that fit. A swipe scrolls it two lines. With `end: true` it shows its last lines and goes on showing the last as the text grows, for a log or a transcript. A swipe up reads back, counted from the page the wearer is looking at (a swipe made before the last one is drawn goes on from that one, and text that came in the meantime is laid out after them), and the view holds that place while more comes at the end (a text that also loses lines at its start shifts under it); swiped back down to the end, it follows again. A page never holds more than the glasses take in one box: at the end the oldest lines give way, never the newest, and a swipe, or a spoken "scroll up", moves by no more than the page holds, so every line is reached.
 - `boxes(boxes, { on, pictures })` places each box yourself. `on` says which action a tap, a swipe up and a swipe down run: `{ tap: open, up: older, down: { action: open, target: 'next' } }`. A screen gets no raw touches, so whatever touch can do, voice can do too. The other way round is yours where a gesture runs an action on one target only: voice is offered every target of that action, so give touch a way to each, with a gesture for the action as a whole or a cursor of your own. A screen with no `view` lists its actions.
-- By voice, a long text scrolls a screenful ("scroll down"), a list's cursor moves ("move down") and "choose this one" runs the row it is on. The model is told which row that is, unless the row is private. Where that row is offered by its name as well, and the model is told the same of both and both ask as much before they run (the row by name of the list's very action is that same row, whatever it asks by now), the two are one choice: what the model gives "choose this one" counts for the row, so a vote split between them still runs it, and the candidates never hold both. They are two choices when the action that row's name reaches is another than the list's and has another label or hint, names the row otherwise or asks before it runs where the other does not, and when the row by name is a rolling item of another action. A vote that needed both runs the row on show, as a tap on it would; so does "choose this one" by itself. If something else is on show by the time the model answers (another row, another label or hint, another risk), or the row or its action says or asks something else at the moment it is run, the shell asks first; a row that is gone by then is said to be gone. On a list whose action you did not make with `action()` (a copy of one, or an object you built from the `Action` type), "choose this one" always asks first. A tap on "Tap to confirm" runs what the question named: if the row or its action says something else by the tap, the shell asks again. That holds for an action run through the `run` that `action()` gave it; an action you built yourself or gave a `run` of your own is run as it is. A candidate that "choose this one" gave its vote to is that row as well. That is so on a list of your screen and on the shell's list of an action's targets. On its list of candidates and behind "More…" a row is not offered under that list's own action, so nothing is joined there.
+- By voice, a long text scrolls a screenful ("scroll down"), a list's cursor moves ("move down") and "choose this one" runs the row it is on. The model is told which row that is, unless the row is private. Where that row is offered by its name as well, and the model is told the same of both and both ask as much before they run (the row by name of the list's very action is that same row, whatever it asks by now), the two are one choice: what the model gives "choose this one" counts for the row, so a vote split between them still runs it, and the candidates never hold both. They are two choices when the action that row's name reaches is another than the list's and has another label or hint, names the row otherwise or asks before it runs where the other does not, and when the row by name is a rolling item of another action. A vote that needed both runs the row on show, as a tap on it would; so does "choose this one" by itself. If something else is on show by the time the model answers (another row, another label or hint, another risk), or the row or its action says or asks something else at the moment it is run, the shell asks first; a row that is gone by then is said to be gone. On a list whose action you did not make with `action()` (a copy of one, or an object you built from the `Action` type), "choose this one" always asks first. A tap on "Tap to confirm" runs what the question named: if the row or its action says something else by the tap, it runs nothing and the shell says the action is unavailable (or gone, if the row left), so the wearer picks it again; this holds for an action made with `action()` and for one made by hand. A candidate that "choose this one" gave its vote to is that row as well. That is so on a list of your screen and on the shell's list of an action's targets. On its list of candidates and behind "More…" a row is not offered under that list's own action, so nothing is joined there.
 - A list the shell made itself (the candidates, an action's targets, "More…") closes when a row of it is said by name, as it does at a tap on that row. "Go back" said there closes the list and goes no further. Anything else that is said runs and leaves the list open.
 - A double tap goes up, to the screen the current one was opened from. From the home screen it asks Even to close the app.
 - Even's menu lists the screen's and the app's other actions. Over ten, the rest go behind "More…". An action with targets asks which one in a list, or on the app's own screen when the action has `choose`. A target can carry its own `risk`, so only the targets that write ask first.
@@ -364,33 +365,38 @@ It listens on `PORT` (8787 unless set) and on `HOST` when set. `EARSHOT_RELAY_MO
 As a Cloudflare Worker, or on anything else that speaks web requests:
 
 ```ts
-import { notSetUp, relay, relayOptions } from 'earshot/relay'
+import { notSetUp, pruneLogs, relay, relayOptions } from 'earshot/relay'
+
+const optionsOf = (env: Env) =>
+  relayOptions({
+    key: env.OPENROUTER_KEY,
+    upstream: env.UPSTREAM,
+    models: env.MODELS,
+    liveUpstream: env.LIVE_UPSTREAM,
+    liveKey: env.LIVE_KEY,
+    liveModels: env.LIVE_MODELS,
+    secret: env.SECRET,
+    calls: env.CALLS,
+    logs: bucketLogs(env.LOGS, env.LOG_COUNTS),
+    logDays: env.LOG_DAYS,
+  })
 
 export default {
   fetch(request: Request, env: Env): Response | Promise<Response> {
     try {
-      return relay(
-        relayOptions({
-          key: env.OPENROUTER_KEY,
-          upstream: env.UPSTREAM,
-          models: env.MODELS,
-          liveUpstream: env.LIVE_UPSTREAM,
-          liveKey: env.LIVE_KEY,
-          liveModels: env.LIVE_MODELS,
-          secret: env.SECRET,
-          calls: env.CALLS,
-        }),
-        sockets,
-      )(request)
+      return relay(optionsOf(env), sockets)(request)
     } catch (error) {
       console.error(error instanceof Error ? error.message : 'The settings make no relay.')
       return notSetUp(request)
     }
   },
+  scheduled(_: unknown, env: Env): Promise<void> {
+    return pruneLogs(optionsOf(env))
+  },
 }
 ```
 
-`relayOptions` names every setting a host passes, set or not, so a host cannot leave one out. `Env` is those settings as your Worker has them, and `sockets` is how a Worker takes and opens a WebSocket, for live speech: copy both from `example/worker.ts`, which is this Worker. A relay without live speech needs no `sockets`, and what `relay` gives back takes one request, as it always did. `MODELS` is the same comma-separated list as `EARSHOT_RELAY_MODELS`, and `CALLS` the same as `EARSHOT_RELAY_CALLS`. The two are one server: what the Node server does the Worker does. With settings that make no relay (no key, an upstream not named with `https`, a call it does not know) the Node server does not start and says why. A Worker cannot refuse to start, so it catches that: it writes why to its own log, and `notSetUp` answers every request with 501 and the browser's first check as a relay does, so your app's page can read the status. Earshot's own transport takes 501 as it takes a relay that is refused: the glasses say "Voice is off for now", not that a service is busy. Left uncaught, the page would see only a failed connection.
+`relayOptions` names every setting a host passes, set or not, so a host cannot leave one out. `Env` is those settings as your Worker has them, `sockets` is how a Worker takes and opens a WebSocket, for live speech, and `bucketLogs` is where it keeps logs (below): copy them from `example/worker.ts`, which is this Worker, with the class `LogCounts` it exports. A relay without live speech needs no `sockets`, and what `relay` gives back takes one request, as it always did. `MODELS` is the same comma-separated list as `EARSHOT_RELAY_MODELS`, and `CALLS` the same as `EARSHOT_RELAY_CALLS`. The two are one server: what the Node server does the Worker does. With settings that make no relay (no key, an upstream not named with `https`, a call it does not know) the Node server does not start and says why. A Worker cannot refuse to start, so it catches that: it writes why to its own log, and `notSetUp` answers every request with 501 and the browser's first check as a relay does, so your app's page can read the status. Earshot's own transport takes 501 as it takes a relay that is refused: the glasses say "Voice is off for now", not that a service is busy. Left uncaught, the page would see only a failed connection.
 
 `serve` from `earshot/relay/node` starts the same Node server from your own code. Closing that server tells its live callers it is going (1001) and lets go of their upstreams at once. A caller who does not answer a goodbye is let go of a second later. A WebSocket on a path of your own stays yours: add your `upgrade` listener to the server it returns, and have it look at the path before it takes the upgrade, since with live speech on both listeners hear every upgrade (`ws` with `noServer` and `handleUpgrade` for your path; its `{ server, path }` form answers 400 on every other path, the relay's included). With no live speech set, the server takes no WebSocket at all. It can be closed and set listening again.
 
@@ -407,10 +413,25 @@ A relay has one secret. Once it is set, with live speech or without, the three c
 
 With no upstream for it the relay has no live path. With one, no relay is made without the key and the secret, whichever way it is started. An upstream is named with `https` (`wss` for live speech), so that no key travels in the clear; one on the same machine may be plain, named `localhost`, `[::1]` or an address in 127 (`[::ffff:127.0.0.1]` too) and no other way. Turn the gateway's logs off: they are on for a new gateway, and they would keep what was said.
 
+To keep the logs wearers share with you (Log, above), give the relay a place for them. It can run with this alone, and then its one call is `logs`.
+
+| Node                     | Worker                  | What                                                                                                                 |
+| ------------------------ | ----------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `EARSHOT_RELAY_LOGS`     | `LOGS` and `LOG_COUNTS` | A folder for the logs. On a Worker, an R2 bucket and a Durable Object of the class `LogCounts` for each day's counts |
+| `EARSHOT_RELAY_LOG_DAYS` | `LOG_DAYS`              | How many days a batch is kept, today counted as one, and one more: 30 unless set. A whole number from 1 to 36,500    |
+
+The example's `wrangler.toml` binds both for the Worker, and runs its `scheduled` every hour. Create the bucket it names before you deploy (`npx wrangler r2 bucket create earshot-example-logs`), or take those lines out for a Worker that keeps no logs. A Worker with one of the two and not the other makes no relay. `earshot-logs` reads either place (Reading the logs, below).
+
+- The app's `relayLogs` posts to `/v1/logs/<install>` a JSON object, `{ secret, events }`, the secret only when the relay has one. The relay reads it whole or not at all: UTF-8 text, at most 64 KiB and 1,000 events, each with exactly the fields of an event, of the right types, its time within four days back and a day ahead. Anything else refuses the whole batch, and nothing of it is kept.
+- It keeps each batch as JSON lines at `d/<day>/<install>/<time>-<nonce>.jsonl` in the folder or the bucket, the day in UTC. Each event is written again by the relay, one line each, so a batch cannot hold anything an event does not.
+- It answers with a status alone: 204 kept, 400 not a batch it keeps, 401 without the secret, 404 when it keeps no logs (or `EARSHOT_RELAY_CALLS` does not name `logs`), 413 over 64 KiB, 429 past a cap, 500 when the folder or bucket failed. Nothing reads logs back through the relay.
+- Each UTC day it takes at most 600 batches and 8 MiB from one install, and 5,000 batches and 50 MiB from all of them; past that, 429 until the next day. That is the most a stranger who finds the relay can make you keep. The Node server counts in memory, so a restart starts the day's counts again; a Worker counts in its Durable Object.
+- It deletes the days older than it keeps, from the folder or the bucket: at the first batch of each day, and also when no batch comes. The Node server does it as it starts and every hour; a Worker does it in `scheduled` (`pruneLogs` with the relay's options), which its cron trigger runs, as the example's runs every hour.
+
 What the relay does:
 
 - It forwards only Earshot's three calls, only for the models you list, and only the fields Earshot sends. It is not a general key for anyone who finds its address.
-- It forwards only the calls you name, when you name any: `speech` (speech-to-text), `decide` (the navigator's model) and `compact` (shortening). A model can answer more than one kind of call, so the list of models alone does not keep an app that only asks for decisions from paying for speech. No relay is made with a name it does not know. Live speech has its own settings, below, and is not one of these.
+- It forwards only the calls you name, when you name any: `speech` (speech-to-text), `decide` (the navigator's model) and `compact` (shortening). `logs` names its own call, above. A model can answer more than one kind of call, so the list of models alone does not keep an app that only asks for decisions from paying for speech. No relay is made with a name it does not know. Live speech has its own settings, below, and is not one of these.
 - It refuses a request over four megabytes (`maxBytes`), and answers the cross-origin check a web view makes first.
 - It adds your key on the way out, follows the upstream to no other address, and passes back only the answer. A secret a call said stays at the relay.
 - When the upstream refuses or fails, the relay answers with the upstream's status and none of its words: an upstream may quote the request in its error, and the request holds what the user said. Earshot tells the errors apart by their status alone.
@@ -521,6 +542,71 @@ const withMine = createStore([synced, webPlace()]) // for what may go to your se
 - Changes to one key land in the order they were made.
 - Text an app saved under the same key before it used Earshot is read as it is.
 - A place is `{ read, write }`, so an app can add its own. A store's first place lasts across launches: the Even app's (`evenPlace`), or one of your own that says so with `lasts: 'launches'`. `memoryPlace` says `lasts: 'tests'`. A store whose first place does not last is refused, by the types and when it is made, so declare a place of your own with `satisfies Place`, as above: typed `: Place` it no longer says that it lasts. The store takes a place at its word: `write` resolves only once what it writes to has really kept the text (a server's error is a rejection), and `read` rejects when it cannot tell what is kept. Every place of a store gets every value of it, also on a read, which copies a value to a place that lacks it: keep a secret in a store whose places are all on the device. Between two copies saved before the app used Earshot, the first place's wins. A place that throws is taken as one that failed.
+
+## Log
+
+A record of what happened on the glasses, for when a wearer says something went wrong: what was drawn and how long it took, which inputs came, what a hold heard and what the navigator made of it, and what your app's own work did. Earshot logs its part itself; your app adds its events to the same timeline. Nothing in it is content: no words, labels, targets or text on the glasses.
+
+```ts
+import { waitForEvenAppBridge } from '@evenrealities/even_hub_sdk'
+import { createLog, errorFields, failureFields, Glasses, kind } from 'earshot'
+
+const kinds = {
+  'sync.pull': kind({
+    level: d => (d.outcome === 'failed' ? 'warn' : 'info'),
+    fields: { ms: 'number', outcome: ['ok', 'failed'], 'items?': { each: 'number' }, ...failureFields },
+  }),
+  'sync.tick': kind({ level: 'info', detail: true, fields: { waiting: 'number' } }),
+}
+const bridge = await waitForEvenAppBridge()
+const log = createLog({ version: '1.4.0', storage: bridge, kinds, actions: ['open', 'delete'], preset: 'production' }) // 'development' in a dev build, 'test' in the simulator's
+const glasses = new Glasses(life, bridge, { log })
+
+log.add('sync.pull', { ms: 240, outcome: 'ok' })
+log.add('sync.pull', { ms: 3_000, outcome: 'failed', ...errorFields(error) })
+log.changed('server', 'sync.tick', { waiting: 3 }) // only when it differs from the last one
+log.capped('pulls', { max: 10, windowMs: 10_000 }, 'sync.pull', { ms: 40, outcome: 'ok' })
+```
+
+- **A kind's fields are a schema**, and the types of `add` come from it. A field is `'number'`, `'boolean'`, `'text'`, a list of words (`['ok', 'failed']`), `{ each: … }` for a list, or fields of its own, three deep at most; a name ending in `?` may be left out. There is no field that takes any object, and no map, whose keys could be anything. When an event is logged, each value is checked against its field and anything else is left out, so an object that holds more, however it was typed, gives nothing more; `text` must be passed through `scrub` or `errorFields` (the types say so) and is scrubbed again. An event over 4,000 characters is left out, and `log.large` says which kind. The log keeps its own frozen copy of each event, from this launch or an earlier one. A kind made without `kind()` does not compile. `errorFields` keeps an error's name and the words of its message that are not quoted, so use it only for errors whose names and messages you know; Earshot's own events give an error's name only when it is one of a fixed list (`TypeError`, `AbortError`, `RelayError` and the like), `other` otherwise, and its status.
+- **A kind says its level**, `info`, `warn` or `error`, by itself or from its fields; a call never picks one. A kind's group is the word before its first dot, and an app's kinds cannot use Earshot's groups: `app`, `net`, `glasses`, `voice` and `log`.
+- **Presets.** `test` keeps the log in memory and writes each event to the console as `[earshot log] {…}`, which `earshot/sim` reads back; it never shares. `development` keeps every event in the Even app's storage. `production`, the default, keeps the slow and the failed in full and counts the rest: a kind marked `detail` (a quick text update, each input) is counted every ten minutes as `log.counts` instead, and `capped` caps. Set a group to `detail`, `summary` or `off` with `groups`, and how much is kept with `maxEvents` (8,000) and `maxDays` (3). `maxEvents` is a whole number from 1 whose ring fits 10,000 segments (up to about 2.6 million events), and `maxDays` a number above 0; `createLog` throws a `RangeError` for anything else.
+- **It is kept in the Even app's storage, and only there**, so the log leaves the phone only when the wearer shares it, whatever your own store syncs. Pass `storage: null` to keep it in memory alone. Its keys there start with `earshot.log.`, which Earshot keeps for itself: an app that stored values of its own under such keys moves them before it updates. It goes in segments of about 64 KB, written at most every five seconds and only while no call to the glasses waits, so it never holds up a draw; only as the page goes away is it written at once, draw or not, after a save of the sharing state already on its way. It is read back at the next launch, and what is older than `maxDays` is deleted then; a launch after a crash logs `app.unclean`.
+- **A report** is `await log.bundle()`, once the earlier launches have loaded: a line with the version and the preset, then every event, as JSON lines. Log what the report should say of your app as an event of your own first. Where it goes is yours.
+- **A kind's name** is `group.name`, in letters, digits, `_` and `-`, at most 64 long, as the relay takes it.
+- **Of your ids, Earshot logs only an action's**, and only one you listed in `actions` (`app.action`). Never a target's, a screen's (the glasses' events give how deep the screen is on the path instead), a box's, or a key you pass to `capped`. Caps are counted for each kind apart, so your keys never use up Earshot's.
+
+What Earshot's own events hold, for your privacy text: when the app came to the front, went to the background or exited; an error nothing caught, by its kind and the place in the code it came from, never its message; each action the wearer ran, by its name when you listed it in `actions`, by touch or voice, whether it asked first, how it ended and how long it took; the phone's network and its type; stalls of the app; the kind of each touchpad input and a menu item's number; how long each draw took, whether the glasses took it and how many boxes of a page changed; for each hold its length, whether speech-to-text and the navigator answered, how long they took and their status code, and what kind of answer the navigator gave. Never what was on the glasses, what was said, or what a target is.
+
+### Without a line of logging
+
+- **A log is made for you.** `new Glasses(life, bridge)` with no `log` makes one on the bridge's storage (in memory if another log in use holds it), with the version `unknown` and the `production` preset, and ends it with the glasses. Make your own, as above, to name your version or preset, to add your own kinds, to name your actions or to share; to write nothing, pass your own made with `storage: null`, which keeps it in memory only.
+- **Errors nothing caught** are logged as `app.error`: thrown or a promise refused, the error's kind when it is a standard one, and the script, line and column it came from (`main.js:812:14`), taken only from the event or a frame of the stack, never its message or its stack. In `production`, ten a minute at most.
+- **Every action the wearer runs** is logged as `app.action`, once it ends: `via` touch or voice, its `risk`, whether it `asked` first, its `outcome` (`done`, `failed`, `blocked`, `gone`, `unknown`, `changed`, `left` when the wearer moved off its screen before it ran, or its screen ended its work, or `cancelled`, when another lifetime of yours ended its work) and `ms`; a failed one adds the error's kind. Nothing of its target.
+- **Name your actions** as a web app names its routes: `createLog({ actions: ['open', 'delete'] })`. An action whose id is on the list is logged with its `id`; any other without one, so an id made from data, such as a private place's, never leaves the phone. Earshot's own (Go back, Go home, `earshot.share`, the moves on a screen) are named, known by how Earshot made them, so an action of yours that takes one of their ids is not; Go back, Go home and the moves are counted in `production` when they went fine.
+
+### Share it with the developer
+
+Off until the wearer turns it on. Give the log its transport when you make it, and the wearer a switch: `log.shareAction()`, an action you list with your others, or a setting on the phone, or both. A relay's `secret` may be a function, read at each send, for one the wearer types or changes after the log is made.
+
+```ts
+import { createLog, relayLogs } from 'earshot'
+
+const log = createLog({ version: '1.0.0', storage: bridge, share: relayLogs({ host: 'https://relay.example.com', secret: () => secret }) })
+await log.sharing(true) // when they turn it on: resolves at once
+await log.sharing(false) // when they turn it off: stops at once, also a batch on its way, and forgets
+log.shareStatus // { on, sentAt, problem: 'retrying' | 'refused' | null }, for the switch to show
+log.onShareChange(() => showStatus(log.shareStatus))
+const share = log.shareAction() // 'Share logs' while off, 'Stop sharing logs' while on; asks first
+```
+
+`shareAction(words?)` is `earshot.share`, risk `confirm`: tapping it, or saying it and tapping to confirm, turns sharing on or off. Without a transport it is blocked with "This app shares no logs". Its labels are Earshot's own, so they always read apart; change its blocked words: `{ none }`. If sharing changes while the glasses ask, the tap runs nothing and says the action is unavailable; the wearer picks it again.
+
+The wearer's choice is kept. A launch after one that ended with sharing on turns it on by itself once the log has loaded, unless your app called `sharing` first. After the wearer turns sharing off, every launch starts clean until it is turned on again: turning on then shares the launch that turns it on, from its start (or, in the launch that turned it off, from that turning off), and never what other launches logged while it was off, nor what came before a turning off, as long as the storage took either its choice of off or its forgetting (when it took neither, a relaunch can read the old choice and share again; see the design). A choice the log cannot read, or that is neither on nor off, counts as off. If your app keeps the choice itself, call `sharing` before the log has loaded; a call after it still turns sharing off at once, but a batch may have gone by then.
+
+Turned on, it makes a random install id, and every three minutes and when the phone is back online sends the new events to your relay, which stores them (see The relay). The relay is named with `https`, or plain `http` only on the same device. A batch the relay refused as one it never takes (400, or 413 for a single event) is passed; a 413 for more events makes the batches smaller; any other answer but a 2xx, or none, sends it again, so a secret set right later loses nothing. A transport may say what age of event it takes (`takes`); `relayLogs` takes what the relay does, four days back, so nothing older gets a batch refused, and a transport of your own that says nothing is sent every event. Each destination (`destination`; `relayLogs` names its relay) keeps its own record of what it was sent. A crash between a batch and the record of it sends that batch again at the next launch; `earshot-logs` drops the copies.
+
+Turned off, it forgets: it drops the install id, and nothing logged before is ever sent again under any id, whatever the clock did and whatever the log could read, as long as the storage took either its choice of off or its forgetting (above). Events logged after it in the same launch are sent if the wearer turns it on again in that launch; later launches start clean (below). `sharing(false)` resolves once that is saved; if it could not be, it rejects and nothing is sent until it is. Turned off when there is nothing to forget, it forgets nothing, so you can restore the wearer's "off" at every launch. The calls take effect one at a time, in order. A notice comes on a later tick, one for what changed at once. With no `share`, and in `test`, every call does nothing and `on` stays false; `log.end()` stops sharing and forgets nothing. Make one log at a time on a storage: one made after another's `end` touches the storage once that one has written its last. Events of the same launch share a session. Say in your privacy text that the log goes to your relay when the wearer turns this on, and that turning it off deletes nothing the relay already has: the relay keeps it for up to its `logDays` and one day more (31 by default).
 
 ## Alerts
 
@@ -646,5 +732,26 @@ await sim.stop()
 - Input reaches the app only when its page has a container that captures events.
 - `Simulator.start({ url, mic: true })` gives the simulator a microphone that hears a steady tone, on Linux, and `await sim.hold(1200)` holds the touchpad that long. With `transcribe: scriptedSpeech(['open voice', 'go back'])` in your app, which hears one line a recording and calls no service, that tests a voice command end to end.
 - `new Glasses(life, bridge, { trace: true })` writes what the glasses show to the console: all of it, words a voice heard and a pairing code included, so turn it on only in a build for tests. Then `await sim.shows('Threads')` waits for it, `sim.shown()` gives the lines, `sim.menu()` the items of Even's menu, and `await sim.pick('Refresh')` picks one.
+- A log made with the preset `test` writes each event to the console. `sim.events()` gives those the driver has read, in order, and `await sim.event('glasses.draw')` waits for the next event of that kind, or `sim.event(e => e.l === 'warn')` for the next one a check takes.
 - The driver is tried with the real simulator on Linux and on Windows, and on macOS with a stand-in for it.
 - The simulator is not the glasses: check fonts, scrolling and timing on the device.
+
+## Reading the logs
+
+`earshot-logs` reads what your relay kept of the logs wearers shared, from the relay's log folder or from an R2 bucket, and prints one timeline: every batch merged, sorted by time, with copies dropped.
+
+```sh
+npx earshot-logs --dir relay-logs                       # a Node relay's log folder
+npx earshot-logs --bucket my-app-logs --since 6h        # an R2 bucket, through its S3 API
+npx earshot-logs --dir relay-logs --install 3f9a --level warn --kind glasses.
+npx earshot-logs --dir relay-logs --jsonl > logs.jsonl  # the events as JSON lines, each with its install as i
+```
+
+```
+2026-12-02 09:41:07.112  3f9a0c k3f9#412  warn   glasses.slow  {"input":"tap","ms":1840,"drawMs":1610}
+```
+
+- Each line is the time in UTC, the first six characters of the install, the session and the event's number in it, the level, the kind and the fields.
+- `--since` takes minutes, hours or days (`30m`, `6h`, `2d`), a day unless you say. `--install` takes an id or its first characters, `--level` that level and worse (an event with no level, shown as `-`, only without `--level`), `--kind` the start of a kind: a group such as `voice.`, or one kind.
+- A bucket is read with an R2 API token that can read it, from `EARSHOT_LOGS_ACCESS_KEY_ID`, `EARSHOT_LOGS_SECRET_ACCESS_KEY` and `EARSHOT_LOGS_ENDPOINT` (`https://<account id>.r2.cloudflarestorage.com`). The tool prints none of them.
+- Anyone who finds the relay can post to it, so an event may be forged. A line that is not an event is skipped, and every control character is printed as its escape, so an event cannot print a second line or reach your terminal.
