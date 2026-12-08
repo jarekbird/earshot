@@ -12,7 +12,7 @@ interface MicCalls {
 }
 
 export interface Held {
-  want(sound: boolean): void
+  want(sound: boolean, still?: () => boolean): void
   letGo(): void
 }
 
@@ -34,6 +34,7 @@ interface Ear {
 
 interface Holder extends Ear {
   wants: boolean
+  still?: () => boolean
   refused: () => void
 }
 
@@ -75,6 +76,7 @@ export class Mic {
   #heardAt = 0
   #heardSinceAsked = false
   #askAnyway = false
+  #wantedTimes = 0
   #retry: Timer | undefined
   #watch: Timer | undefined
 
@@ -120,16 +122,20 @@ export class Mic {
     for (const ear of this.#ears) ear.gap = true
     this.#changed()
     return {
-      want: sound => {
-        if (this.#holder !== holder || holder.wants === sound) return
+      want: (sound, still) => {
+        if (this.#holder !== holder || (holder.wants === sound && !sound)) return
         holder.wants = sound
+        holder.still = still
         this.#askAnyway = sound
+        if (!sound && this.#retry && this.#ears.size > 0) return this.#settle()
+        if (sound) this.#wantedTimes++
         this.#changed()
       },
       letGo: () => {
         if (this.#holder !== holder) return
         this.#holder = null
         this.#askAnyway = false
+        if (this.#retry && this.#ears.size > 0) return this.#settle()
         this.#changed()
       },
     }
@@ -166,7 +172,7 @@ export class Mic {
   }
 
   #wanted(): boolean {
-    return this.#holder?.wants === true || this.#ears.size > 0
+    return (this.#holder?.wants === true && this.#holder.still?.() !== false) || this.#ears.size > 0
   }
 
   #hearing(): Ear[] {
@@ -234,6 +240,7 @@ export class Mic {
 
   async #ask(on: boolean): Promise<void> {
     this.#asking = on ? 'open' : 'close'
+    const times = this.#wantedTimes
     if (on) this.#issued = true
     if (on) this.#askAnyway = false
     this.#heardSinceAsked = false
@@ -248,17 +255,22 @@ export class Mic {
     } else if (!on && this.#ended && ++this.#closesRefused >= CLOSES_AFTER_THE_END) {
       this.#gaveUp = true
       this.#clock.end()
-    } else if (++this.#failures > 0 && on === this.#wanted()) {
+    } else if (++this.#failures > 0 && on === this.#wanted() && !(on && times !== this.#wantedTimes && this.#holder?.wants)) {
       this.#retry = this.#clock.timeout(() => {
         this.#retry = undefined
         this.#settle()
       }, retryDelay(this.#failures))
     }
+    const was = this.#open
+    if (on && !done && !this.#heardSinceAsked) {
+      if (this.#wanted()) this.#capturing = false
+      this.#set(false)
+    }
     if (on && this.#wanted()) {
       if (done) this.#set(true)
       else if (!this.#open) {
-        this.#tell('open', false)
-        if (this.#holder?.wants) serve(this.#holder.refused)
+        if (!was) this.#tell('open', false)
+        if (this.#holder?.wants && times === this.#wantedTimes) serve(this.#holder.refused)
       }
     }
     if (!on) this.#leave(!done && !this.#wanted())

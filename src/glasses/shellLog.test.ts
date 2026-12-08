@@ -83,6 +83,22 @@ describe('a hold in the log', () => {
     expect(JSON.stringify(log.entries())).not.toMatch(/private|Ben|thread about/)
   })
 
+  it('logs a covered hold that a new press of its touchpad replaced as called off, and the new one as recorded', async () => {
+    const { fake, log } = world({ transcribe: async () => 'open ben' })
+    await settle()
+    fake.hold('right')
+    await settle(50)
+    fake.sound(tone(400))
+    fake.foreground()
+    fake.hold('right')
+    await settle(50)
+    fake.sound(tone(800))
+    fake.background()
+    fake.release('right')
+    await settle(50)
+    expect(of(log, 'voice.hold').map(e => e.d.outcome)).toEqual(['calledOff', 'recorded'])
+  })
+
   it('logs a hold the app left by changing the screen while it recorded', async () => {
     const { fake, log, router } = world({ transcribe: async () => 'open ben' })
     await settle()

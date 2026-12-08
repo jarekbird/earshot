@@ -44,9 +44,10 @@ const SOURCES: Partial<Record<EventSourceType, HoldSource>> = {
 
 const MOST_PARTS = 1_000
 
-function said(data: unknown): { types: unknown[]; items: unknown[] } | undefined {
+function said(data: unknown): { types: unknown[]; items: unknown[]; sources: unknown[] } | undefined {
   const types: unknown[] = []
   const items: unknown[] = []
+  const sources: unknown[] = []
   const seen = new Set<unknown>()
   const open = [data]
   let read = 0
@@ -62,10 +63,11 @@ function said(data: unknown): { types: unknown[]; items: unknown[] } | undefined
       const name = normalizeLooseKey(key)
       if (name === 'eventtype') types.push(value)
       else if (name === 'itemid') items.push(value)
+      else if (name === 'eventsource') sources.push(value)
       if (value && typeof value === 'object') open.push(value)
     }
   }
-  return { types, items }
+  return { types, items, sources }
 }
 
 export function decode(event: GlassesEvent): Input | null {
@@ -91,6 +93,11 @@ export function decode(event: GlassesEvent): Input | null {
   const kind = KINDS[type]
   if (!kind) return null
   if (kind !== 'hold' && kind !== 'release') return { kind }
-  const source = EventSourceType.fromJson(envelopes[0].eventSource)
+  const given = envelopes.map(({ eventSource }) => eventSource).filter(named => named !== undefined)
+  if (host.sources.length && !given.length) return null
+  const read = [...given, ...host.sources].map(named => EventSourceType.fromJson(named))
+  const known: unknown[] = Object.values(EventSourceType)
+  if (read.some(source => !known.includes(source)) || new Set(read).size > 1) return null
+  const [source] = read
   return { kind, source: (source === undefined ? undefined : SOURCES[source]) ?? 'unknown' }
 }
