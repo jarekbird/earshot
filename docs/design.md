@@ -163,7 +163,12 @@ read, which would otherwise be taken for item 0.
   a bounce on the box that takes the swipes. The overlay goes there, on the last lines, so the overlay
   costs no box: an app has seven of the eight text boxes. Earshot sets the front-to-back order of all of them.
 - `overlay(text)` lowers the brightness of the page in place and draws the text, bright, in a card in that box.
-- Input is one type: tap, double, up, down, hold, release, menu, foreground, background, exit.
+- Input is one type: tap, double, up, down, hold, release, menu, foreground, background, exit. A hold or a release
+  whose parts name two different touchpads, or a touchpad Earshot cannot read, is no input (E14), and so is one whose
+  touchpad only the raw data names; one that names none is of an `unknown` touchpad.
+- The Even app gives the page each event of the glasses as a task of its own, never inside a call the page makes to
+  it. So no input of the glasses comes while the shell handles another, and the covered hold below is not built for
+  one that does: a fake bridge can send an event from inside a call, but the glasses cannot.
 
 `Shell` draws the router's current screen and runs actions from touch.
 
@@ -216,7 +221,8 @@ What the simulator showed, which the code follows where it differs from Even's p
   page of a text holds the rows that fit in those bytes, whole, and the wearer swipes to the rest: a page is never
   cut short in the middle of a row. A swipe or a screenful moves by the rows a page holds, so no row is skipped.
 - It reports `foreground` when Even's menu opens and `background` when it closes, so Earshot keeps drawing through
-  both and only reports them.
+  both and only reports them. Real glasses report a phone's notification on the lens the same way, and a log of
+  them showed every `background` come a few seconds after a `foreground`.
 - A second create is refused, so a reloaded web view takes its old page over with a rebuild.
 - Even's menu opens with its first item chosen and wraps at both ends. It ignores a press while it is closing, and
   taps do not reach the app until it has closed.
@@ -247,7 +253,48 @@ hold without a release ends after a minute, and an answer that takes over forty-
 a question is up calls the question off. A hold whose screen changes under it ends there, before the release: what it
 heard was for a screen that is gone, so it lets go of the microphone and takes "Listening" away at once, and nothing
 says the glasses listen while they do not, or hides that they do. The same press starts no other hold. Leaving the
-app, to the background or for good, ends the hold and what still waits on its words. For as long as
+app ends the hold and what still waits on its words. The glasses' state is one of three, kept beside them: in front,
+covered, or left. In front, a `foreground` means something covers the app and a `background` that the app is left;
+covered, a `background` means what covered the app went away, and the app is in front again; left, a `foreground`
+means the wearer came back. An exit leaves for good. What covers the app is Even's menu or a phone's notification,
+and its going away ends nothing. While something
+covers the app the wearer may lift the finger, and the glasses give that release to the cover, not to the app. So a
+hold that something covered, or that began under it, records on to its release, and the shell asks for the
+microphone again as the cover goes, since the phone may have suspended the app under it. It is sent only at a
+release that names the touchpad its press named; a release that names none (`unknown`) can be of any touchpad. A
+hold whose press named none cannot be followed through a cover at all: it ends as the cover goes, and the shell lets go
+of the touchpads, as before (E14). The real glasses name the touchpad of a press: a log of them showed each touch
+event carry its source. It is dropped at any other touch, at a release that does not name its
+touchpad, or at its longest length. A press that drops it starts a new hold, and the microphone stays open from the
+old hold to the new one, so the first word is not lost; any other touch that drops it does nothing more, but
+a pick from Even's menu, which is handled as when nothing covers the app. Only a
+release or a new press naming that same touchpad shows that its finger was lifted: a tap or a swipe does not say
+where it was made, and a release that names none could be of any: while another touchpad is in doubt, such a release
+drops the hold on show and lets go of nothing. A fresh press of a touchpad in doubt ends the doubt,
+as it names that touchpad, and starts a hold of its own, unless a hold of another touchpad that nothing covered
+records: then it starts nothing, as any press made while another touchpad records; a touchpad that named none is never in doubt, since
+its hold ends as the cover goes. Until one comes, or what covered the app goes away while no hold records, the listeners hear
+nothing. The shell keeps this for each touchpad on its own, through any number of covers. A second hold event of a
+touchpad still down is that press only while nothing covers the app and no cover came or went since it was pressed,
+also after a change of screen ended its hold. Otherwise it is a new press: the glasses send one hold event for each press (a log of them
+showed none sent again, even in a hold of five minutes), and a cover may have kept the release of the first. A press made while another
+touchpad records starts nothing, and nor does a second event of it, unless a cover reached that recording: then the
+press is new and replaces it, under the cover or after it. While a cover is up or a covered hold records, or for a
+touchpad that was down when a cover came or went, a release that names a touchpad not down, which Earshot would take
+for one that named none, lets go of nothing, and drops a covered hold; while a cover is up or a covered hold records,
+so does a release that names none. A release that names none and so drops a hold leaves its touchpad held, and the
+next hold event of it is a new press. A covered hold is not sent at a release that comes after its longest length,
+though the shell has not ended it yet, since the phone may hold timers back; the time is that of a clock the
+device's time setting does not move. A cover going away after that time drops the hold, lets go of the touchpads as when no
+hold records, and asks nothing of the microphone; nor does an open asked for before go on for a hold past that time.
+The doubt of a touchpad runs out on the same clock, also before the shell's own timer for it runs. While
+something covers the app, no tap, swipe or double tap calls off a command being decided either: a double tap there
+may be the wearer dismissing a notification. A pick from Even's menu or a hold calls it off, as before. While something covers the app no tap, swipe or double tap
+acts on what the app shows (E15), but one drops a covered hold. A pick from Even's menu, the cover itself, is not held
+back: after it drops a covered hold, it is handled as when nothing covers the app, so a pick while a question is up
+or a command is decided calls that off and runs nothing, as before. Whether the app is in front, covered or left is
+kept beside the glasses from their first event, so a shell that begins while something covers the app knows it.
+For as long as
 a hold records, "Listening" is what the shell has the glasses show, and nothing is drawn over it: a hold that cannot
 go on ends and lets go of the microphone, and a notice in that time is written as a line
 under it, for the notice's own time, and is shown on for what is left of that time when the hold ends by a change of screen: once the next screen is on show, and only if nothing newer was shown since the old one was left, so a notice the next screen gives as it is entered is the one that stays. So does whatever the shell came to show while the hold was being ended (a notice given as the microphone closed, the "Listening" of a hold that began just then): its card is not taken away and nothing is carried over it. Nor is a notice carried over a card that is not the shell's, which the next screen put on the glasses itself. And when the time of a notice is up, the shell takes away only a card that is still its own: one the app has put up since stays. What is kept is the time at which the notice ends, as it was set when the notice was given, and what it has left is counted when it is shown, at the move as at the leave: a next screen that took long to enter, or one that came only after another could not be entered, shows it for less, or not at all. The microphone opens at the press, before the glasses have drawn anything, so that the first word is not lost.
@@ -495,7 +542,8 @@ gesture for the whole action or a cursor of its own. Everything else a test prov
 runs every action, on each of its targets, through a row, a gesture, Even's menu or the list behind "More…". The shell
 adds its own for what its views do by touch: scroll a long text, move a list's cursor, choose the row under it. The
 row under the cursor goes to the model as context unless it is private. A pick from Even's menu is ignored while the
-glasses still show another screen's menu. While a command is being decided, a touch only calls it off: an agent's
+glasses still show another screen's menu. While a command is being decided, a touch only calls it off, save a tap, swipe or
+double tap while something covers the app (see the hold section): an agent's
 pending work ends with the turn's lifetime, and a new hold starts over. A submenu is one sentence: an action with
 targets is offered to the model once for each target that is not private, named "action: target", and an action with a
 single target is offered only as that. Beside its targets the action alone is offered as "action (show the list)":
@@ -534,7 +582,16 @@ The microphone is open while anything listens. A hold is one listener; an app th
   news meant for others, such as the close a departing listener asked for, cannot fail it. Only the shell can take it: the way in is not part of the public API. A hold whose microphone did not
   open still keeps the listeners from hearing until its release, and so does one that was called off or reached its
   longest length. A release can be lost, and a session must not go deaf for it: the listeners hear again after twice
-  the longest hold, or when the app leaves the foreground.
+  the longest hold, when the app is left, or when what covered the app goes away while no hold records. The
+  touchpad of a hold that something covered counts as let go only at a release or a new press that names it, or
+  twice its longest length after a cover last reached a hold of it; the press's own deadline does not end that
+  sooner.
+- An open that is refused with no sound since it was asked for leaves the microphone taken for closed, also when it
+  was taken for open before: the phone may have stopped capture without a word. A hold is told of a refusal only for
+  an open asked for since it wanted the microphone; an older one that is refused is asked again at once, for it, while
+  the hold still wants the microphone; otherwise the retry waits as for any refusal, also when the hold stops
+  wanting the microphone or lets it go while a retry for a listener waits. An open refused with no sound since it was
+  asked for is reported as the microphone not open, also when nothing wants it any more; its close is still asked for then.
 - When the phone suspends the app, capture stops and nothing says so. So each listener has a time without sound after
   which Earshot takes the microphone for closed and asks for it again: three seconds unless it says otherwise (from
   half a second to a day, or never). Only those that hear now count, and the time is worked out again whenever they change.
@@ -558,7 +615,9 @@ The microphone is open while anything listens. A hold is one listener; an app th
   nothing that is hearing, and capture that proves to be on with nobody listening is closed. A sound is handed out
   before its news is told, and only to those who were to hear it when it came.
 - `micOpen` says whether Earshot takes it for open; `onMic` is told each change in the order it happened, and `false`
-  again each time an open is refused. False means not hearing, which silence alone can make it: the sure sign that the
+  again each time an open is refused while something wants the microphone and no sound came since it was asked for
+  (sound shows that it is open); one refused after the last hold or
+  listener that wanted it went is told only when the microphone was taken for open. False means not hearing, which silence alone can make it: the sure sign that the
   glasses' microphone is closed is the promise of the function that stopped the last listener. A microphone that
   opens after the last listener left is closed and not told of.
 - `micLeftOn` says that a close failed while nothing wanted the microphone, so it may still be on; `onMicLeftOn` is
@@ -576,7 +635,11 @@ The microphone is open while anything listens. A hold is one listener; an app th
 - Each listener gets its own copy of a sound. A listener that throws stops nothing. Earshot reports that one threw
   and not what, to the page's error reporting or the console, since the error may carry what was heard.
 - A hold ends at the release of the touchpad that was held. A release that names another, or none when the hold
-  named one, does not end it: it would let the rest of a command reach the app's listeners.
+  named one, does not end it: it would let the rest of a command reach the app's listeners. A hold that something
+  covered is the exception: such a release drops its recording, since its own release may be lost, while its
+  touchpad still keeps the listeners from hearing until a release or a press names it, or twice its longest length
+  has passed since a cover last reached a hold of it. So is a release that names none while a touchpad other than
+  the hold's is in doubt: it drops the hold on show, covered or not.
 
 Still to try on real glasses: whether sound keeps arriving while nobody speaks, whether asking for an open
 microphone again is harmless, and whether a hold and its release always name the same touchpad. If the glasses send nothing in silence, a lasting listener asks again every three

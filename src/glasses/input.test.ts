@@ -27,6 +27,20 @@ describe('decode', () => {
     expect(decode({ sysEvent: { eventType: 10 } })).toEqual({ kind: 'release', source: 'unknown' })
   })
 
+  it('E14: reads no hold or release whose parts name two different touchpads, or one it cannot read', () => {
+    expect(decode({ jsonData: { eventType: 10, eventSource: 3 }, sysEvent: { eventType: 10, eventSource: 1 } })).toBeNull()
+    expect(decode({ jsonData: { eventType: 9, eventSource: 'nowhere' }, sysEvent: { eventType: 9, eventSource: 1 } })).toBeNull()
+    expect(decode(evenHubEventFromJson({ type: 'sysEvent', jsonData: { eventType: 10, eventSource: 'nowhere' } }))).toBeNull()
+    expect(decode({ sysEvent: { eventType: 10 }, jsonData: { eventType: 10, imuData: { eventSource: 1 } } })).toBeNull()
+    for (const eventType of [9, 10])
+      expect(decode(evenHubEventFromJson({ type: 'sysEvent', jsonData: { eventType, eventSource: 1.5 } }))).toBeNull()
+    expect(decode(evenHubEventFromJson({ type: 'sysEvent', jsonData: { eventType: 10 } }))).toEqual({ kind: 'release', source: 'unknown' })
+    expect(decode({ jsonData: { eventType: 10, eventSource: 1 }, sysEvent: { eventType: 10, eventSource: 1 } })).toEqual({
+      kind: 'release',
+      source: 'right',
+    })
+  })
+
   it('reads a pick from the menu', () => {
     expect(decode({ jsonData: { itemID: 8 }, menuItemClickEvent: { itemID: 8 } })).toEqual({ kind: 'menu', item: 8 })
   })

@@ -6,6 +6,20 @@ that starts with **An app must** says what an app written against the version be
 Earshot's API will change until two apps run on it. Before 0.0.37 these notes were written after the fact, from what
 each version's commits say: they name what a version added, and may miss a change an app had to make.
 
+## 0.0.71 (2026-12-07)
+
+- A hold to talk lives through a phone's notification on the lens, and through Even's menu. The glasses report each
+  as `foreground` when it opens and `background` when it closes, and the shell took that `background` for leaving the
+  app: it dropped what the wearer had said, also a command it was still deciding. Now a `background` is leaving the
+  app only when nothing covers it, and an exit leaves for good. A hold that something covered records on to its release.
+  The glasses can give a release made under a notification to the notification, so such a hold is sent only at a
+  release that names the touchpad its press named, and dropped at any other touch or at its longest length; a press
+  that drops it starts a new hold. A hold whose press named no touchpad ends as the cover goes, as before.
+- A hold or a release whose parts name two different touchpads, or one Earshot cannot read, or one only its raw data names, is no input. While Even's menu or a notification
+  covers the app, no tap, swipe or double tap acts on the screen under it.
+- A microphone the phone stopped without a word, whose open is then refused, is reported as not open, and a hold is
+  no longer failed by the refusal of an open that was asked for before it.
+
 ## 0.0.70 (2026-12-04)
 
 - Every app keeps a log on the phone, and a wearer can share it with the app's developer. `createLog` keeps typed

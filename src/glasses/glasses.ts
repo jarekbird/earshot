@@ -252,6 +252,12 @@ export const logOf = (glasses: Glasses): GlassesLog | undefined => LOGS.get(glas
 
 export const logsOn = (bridge: object): number => BRIDGES.get(bridge)?.logs.size ?? 0
 
+type Cover = 'front' | 'covered' | 'away'
+
+const COVERS = new WeakMap<Glasses, Cover>()
+
+export const coverOf = (glasses: Glasses): Cover => COVERS.get(glasses) ?? 'front'
+
 export class Glasses {
   readonly #life: Lifetime
   readonly #bridge: GlassesBridge
@@ -534,6 +540,9 @@ export class Glasses {
     const inPlace = [...this.#listeners]
     serve(() => this.#trace?.(`${INPUT_TAG} ${JSON.stringify(input)}`), 'touchpad')
     for (const placed of inPlace) if (this.#listeners.has(placed)) serve(() => placed.hear(input), 'touchpad')
+    const cover = coverOf(this)
+    if (input.kind === 'foreground') COVERS.set(this, cover === 'away' ? 'front' : 'covered')
+    if (input.kind === 'background') COVERS.set(this, cover === 'covered' ? 'front' : 'away')
     if (input.kind === 'exit') this.#life.end()
   }
 

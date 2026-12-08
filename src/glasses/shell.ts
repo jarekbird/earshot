@@ -36,7 +36,7 @@ import { serve } from '../serve.js'
 import { list, type Bound, type View } from '../view.js'
 import type { Box, Picture } from './frame.js'
 import { after, copied, Frames, type Aims, type Gesture, type Read } from './frames.js'
-import { logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
+import { coverOf, logOf, OVERLAY, plainFrame, progressOf, WHOLE, type Glasses } from './glasses.js'
 import { actionNameOf, failureOf, type Scrubbed } from '../log.js'
 import type { GlassesLog } from './glassesLog.js'
 import type { HoldSource, Input } from './input.js'
@@ -143,10 +143,13 @@ interface Recording {
   chunks: Uint8Array[]
   showing: object | undefined
   source: HoldSource
+  covered: boolean
+  longest: number
+  endsAt: number
   hear: (sound: Sound) => void
   noted: () => Noted | undefined
   note: (text: string) => void
-  end: () => void
+  end: (keepMic?: boolean) => void
 }
 
 interface Drawn {
@@ -254,6 +257,8 @@ export class Shell {
   #drawn: Drawn | null = null
   #asking: { yes: () => void; no?: () => void } | null = null
   #overlaid = false
+  readonly #doubts = new Map<HoldSource, { timer: Timer; until: number }>()
+  readonly #crossed = new Set<HoldSource>()
   #ofTurn = false
   #over: string | null = null
   #slow: Timer | undefined
@@ -643,13 +648,46 @@ export class Shell {
   #input(input: Input): void {
     if (this.#life.ended) return
     this.#inputs++
-    if (input.kind === 'foreground') return
+    if (input.kind === 'foreground') {
+      if (coverOf(this.#glasses) === 'away') return
+      for (const pad of this.#down.keys()) this.#crossed.add(pad)
+      const recording = this.#recording
+      if (recording) {
+        recording.covered = true
+        if (recording.source !== 'unknown') this.#doubt(recording.source, recording.longest)
+      }
+      return
+    }
+    if (input.kind === 'background' && coverOf(this.#glasses) === 'covered') {
+      const recording = this.#recording
+      if (!recording || (recording.covered && recording.source === 'unknown')) {
+        this.#letGo()
+        return recording ? this.#callOff() : undefined
+      }
+      for (const pad of this.#down.keys()) this.#crossed.add(pad)
+      if (this.#late(recording)) {
+        this.#letGo()
+        return this.#callOff()
+      }
+      if (recording.covered) this.#held?.want(true, () => !this.#late(recording))
+      return
+    }
     if (input.kind === 'background' || input.kind === 'exit') {
       this.#letGo()
       return this.#recording || this.#deciding ? this.#callOff() : undefined
     }
-    if (input.kind === 'hold') return this.#hold(input.source)
     if (input.kind === 'release') return this.#release(input.source)
+    const recording = this.#recording
+    if (input.kind === 'hold') {
+      const again = this.#down.has(input.source) && !this.#crossed.has(input.source) && !this.#covered()
+      if (again) return this.#hold(input.source)
+      return this.#press(input.source)
+    }
+    if (recording?.covered) {
+      this.#callOff()
+      if (input.kind !== 'menu') return
+    }
+    if (this.#covered() && input.kind !== 'menu') return
     if (this.#recording || this.#deciding) {
       if (!this.#recording || input.kind === 'double') this.#callOff()
       return
@@ -735,30 +773,80 @@ export class Shell {
     if (noted && ms > 0 && progressOf(this.#glasses).card() === this.#over) this.#show(noted.text, ms)
   }
 
+  #late(recording: Recording): boolean {
+    return recording.covered && performance.now() >= recording.endsAt
+  }
+
+  #covered(): boolean {
+    return coverOf(this.#glasses) === 'covered'
+  }
+
   #letGo(): void {
     for (const lost of this.#down.values()) lost.cancel()
     this.#down.clear()
     this.#spent.clear()
     this.#held?.letGo()
     this.#held = null
+    for (const doubt of this.#doubts.values()) doubt.timer.cancel()
+    this.#doubts.clear()
+    this.#crossed.clear()
   }
 
-  #lift(source: HoldSource): void {
-    const touchpad = this.#down.has(source) ? source : this.#down.has('unknown') ? 'unknown' : undefined
-    if (touchpad === undefined) return
+  #doubt(pad: HoldSource, longest: number): void {
+    this.#doubts.get(pad)?.timer.cancel()
+    const timer = this.#life.timeout(() => {
+      this.#doubts.delete(pad)
+      if (this.#recording?.source !== pad && this.#down.has(pad)) this.#lift(pad)
+    }, 2 * longest)
+    this.#doubts.set(pad, { timer, until: performance.now() + 2 * longest })
+  }
+
+  #undoubt(pad: HoldSource): void {
+    this.#doubts.get(pad)?.timer.cancel()
+    this.#doubts.delete(pad)
+  }
+
+  #inDoubt(pad: HoldSource | undefined): boolean {
+    const doubt = pad === undefined ? undefined : this.#doubts.get(pad)
+    return doubt !== undefined && performance.now() < doubt.until
+  }
+
+  #press(source: HoldSource): void {
+    const recording = this.#recording
+    this.#crossed.delete(source)
+    this.#spent.delete(source)
+    this.#undoubt(source)
+    if (!recording?.covered) return this.#hold(source)
+    recording.end(true)
+    this.#callOff()
+    this.#hold(source)
+    if (!this.#recording) this.#held?.want(false)
+  }
+
+  #padOf(source: HoldSource): HoldSource | undefined {
+    return this.#down.has(source) ? source : this.#down.has('unknown') ? 'unknown' : undefined
+  }
+
+  #lift(touchpad: HoldSource): void {
     this.#down.get(touchpad)?.cancel()
     this.#down.delete(touchpad)
     this.#spent.delete(touchpad)
-    const mine = this.#recording?.source === touchpad
+    this.#undoubt(touchpad)
+    this.#crossed.delete(touchpad)
     if (this.#down.size === 0) this.#letGo()
-    if (mine) this.#finish()
+  }
+
+  #lost(touchpad: HoldSource): void {
+    const recording = this.#recording
+    if (!this.#inDoubt(touchpad)) this.#lift(touchpad)
+    if (recording?.source === touchpad && !recording.covered) this.#finish()
   }
 
   #pressed(source: HoldSource, longest: number): void {
     this.#down.get(source)?.cancel()
     this.#down.set(
       source,
-      this.#life.timeout(() => this.#lift(source), 2 * longest),
+      this.#life.timeout(() => this.#lost(source), 2 * longest),
     )
   }
 
@@ -785,7 +873,7 @@ export class Shell {
       this.#logged?.log.add('voice.hold', { outcome: 'noVoice' })
       return this.notice(this.#words.noVoice)
     }
-    if (this.#recording) return
+    if (this.#recording) return void this.#spent.add(source)
     this.#callOff()
     if (moves !== this.#moves) return void this.#spent.add(source)
     const chunks: Uint8Array[] = []
@@ -796,11 +884,14 @@ export class Shell {
     const listening = () =>
       this.#show(`${this.#words.listening} ${bars.join('')}${noted === undefined ? '' : `\n${noted}`}`, undefined, true)
     let meter: Timer | undefined
-    const limit = this.#life.timeout(() => this.#finish(), longest)
+    const limit = this.#life.timeout(() => (recording.covered ? this.#callOff() : this.#finish()), longest)
     const recording = {
       chunks,
       showing,
       source,
+      covered: this.#covered(),
+      longest,
+      endsAt: performance.now() + longest,
       noted: () => (noted === undefined ? undefined : { text: noted, gone }),
       note: (text: string) => {
         fading?.cancel()
@@ -821,24 +912,37 @@ export class Shell {
           listening()
         }, METER_MS)
       },
-      end: () => {
+      end: (keepMic = false) => {
         limit.cancel()
         meter?.cancel()
         fading?.cancel()
         if (this.#recording !== recording) return
         this.#recording = null
-        this.#held?.want(false)
+        if (!keepMic) this.#held?.want(false)
       },
     }
     this.#recording = recording
+    if (this.#covered() && source !== 'unknown') this.#doubt(source, longest)
     this.#spent.add(source)
-    this.#held.want(true)
+    this.#held.want(true, () => !this.#late(recording))
     listening()
     voice.onListen?.()
   }
 
   #release(source: HoldSource): void {
-    this.#lift(source)
+    const recording = this.#recording
+    const touchpad = this.#padOf(source)
+    const named = source !== 'unknown' && touchpad === source
+    const unsure = source === 'unknown' && [...this.#doubts.keys()].some(pad => pad !== touchpad && this.#inDoubt(pad))
+    const late = recording !== null && this.#late(recording)
+    const send = recording !== null && touchpad === recording.source && (!recording.covered || named) && !unsure && !late
+    if (recording && (recording.covered || unsure) && !send) this.#callOff()
+    if (recording && unsure) this.#crossed.add(recording.source)
+    if (touchpad === undefined || unsure) return
+    const under = recording?.covered === true || this.#covered()
+    if ((touchpad !== source && (under || this.#crossed.has(touchpad))) || (!named && under)) return
+    if (named || !this.#inDoubt(touchpad)) this.#lift(touchpad)
+    if (send) this.#finish()
   }
 
   #finish(): void {
