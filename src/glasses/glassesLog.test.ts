@@ -215,6 +215,16 @@ describe("the glasses' input in the log", () => {
     expect(of(log, 'app.foreground')[0].d).toEqual({ via: 'glasses' })
   })
 
+  it('logs no leaving or coming back for something the glasses laid over the app, and logs a leave and a return after it', async () => {
+    const { log, fake } = setup()
+    fake.foreground()
+    fake.background()
+    expect([of(log, 'app.foreground'), of(log, 'app.background')]).toEqual([[], []])
+    fake.background()
+    fake.foreground()
+    expect([of(log, 'app.background').length, of(log, 'app.foreground').length]).toEqual([1, 1])
+  })
+
   it('tells an abnormal exit from a system one, and from the app leaving on its own', async () => {
     const first = setup()
     first.fake.emit({ sysEvent: { eventType: 6 } })

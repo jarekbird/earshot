@@ -257,7 +257,8 @@ app ends the hold and what still waits on its words. The glasses' state is one o
 covered, or left. In front, a `foreground` means something covers the app and a `background` that the app is left;
 covered, a `background` means what covered the app went away, and the app is in front again; left, a `foreground`
 means the wearer came back. An exit leaves for good. What covers the app is Even's menu or a phone's notification,
-and its going away ends nothing. While something
+and its going away ends nothing. The log notes only the leaving and coming back, not a cover's coming and going, so a
+cover is never taken for a clean end of the app; a covered hold that a new press replaced is logged as called off. While something
 covers the app the wearer may lift the finger, and the glasses give that release to the cover, not to the app. So a
 hold that something covered, or that began under it, records on to its release, and the shell asks for the
 microphone again as the cover goes, since the phone may have suspended the app under it. It is sent only at a

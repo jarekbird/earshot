@@ -817,6 +817,7 @@ export class Shell {
     this.#spent.delete(source)
     this.#undoubt(source)
     if (!recording?.covered) return this.#hold(source)
+    this.#logged?.log.add('voice.hold', { outcome: 'calledOff' })
     recording.end(true)
     this.#callOff()
     this.#hold(source)

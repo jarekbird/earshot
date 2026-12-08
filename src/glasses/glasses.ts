@@ -536,11 +536,12 @@ export class Glasses {
       if (event.sysEvent || event.textEvent || event.listEvent || event.menuItemClickEvent) this.#logged?.unread(event)
       return
     }
-    this.#logged?.input(input, event)
+    const cover = coverOf(this)
+    const covering = (input.kind === 'foreground' && cover !== 'away') || (input.kind === 'background' && cover === 'covered')
+    if (!covering) this.#logged?.input(input, event)
     const inPlace = [...this.#listeners]
     serve(() => this.#trace?.(`${INPUT_TAG} ${JSON.stringify(input)}`), 'touchpad')
     for (const placed of inPlace) if (this.#listeners.has(placed)) serve(() => placed.hear(input), 'touchpad')
-    const cover = coverOf(this)
     if (input.kind === 'foreground') COVERS.set(this, cover === 'away' ? 'front' : 'covered')
     if (input.kind === 'background') COVERS.set(this, cover === 'covered' ? 'front' : 'away')
     if (input.kind === 'exit') this.#life.end()
